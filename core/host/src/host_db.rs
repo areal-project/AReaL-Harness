@@ -4,7 +4,7 @@ use areal_local_service::storage;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
     fs::{self, File},
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -25,13 +25,29 @@ fn connect(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-fn verify_files(path: &Path) -> Result<()> {
+fn verify_files(path: &Path, activating: bool) -> Result<()> {
     for file in family(path) {
         match file.symlink_metadata() {
-            Ok(m) => ensure!(
-                m.is_file() && m.nlink() == 1 && m.uid() == unsafe { libc::geteuid() },
-                "unsafe Host database"
-            ),
+            Ok(m) => {
+                ensure!(
+                    m.is_file() && m.nlink() == 1 && m.uid() == unsafe { libc::geteuid() },
+                    "unsafe Host database"
+                );
+                if activating && m.mode() & 0o7777 != 0o600 {
+                    let handle = File::options()
+                        .read(true)
+                        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                        .open(&file)?;
+                    let current = handle.metadata()?;
+                    ensure!(
+                        current.ino() == m.ino() && current.dev() == m.dev(),
+                        "Host database changed"
+                    );
+                    handle.set_permissions(fs::Permissions::from_mode(0o600))?;
+                } else {
+                    ensure!(m.mode() & 0o7177 == 0, "unsafe Host database permissions");
+                }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             Err(e) => return Err(e.into()),
         }
@@ -40,7 +56,7 @@ fn verify_files(path: &Path) -> Result<()> {
 }
 pub(crate) fn open(dir: &Path) -> Result<Connection> {
     let path = dir.join("host.db");
-    verify_files(&path)?;
+    verify_files(&path, false)?;
     #[cfg(test)]
     if !path.try_exists()? {
         static INIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -128,7 +144,7 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
     storage::private_dir(&dir)?;
     let dir = dir.canonicalize()?;
     let path = dir.join("host.db");
-    verify_files(&path)?;
+    verify_files(&path, true)?;
     let mut recovered = false;
     let mut recovery_backup = None;
     if path.try_exists()? {
@@ -142,6 +158,7 @@ pub(crate) fn activate(home: &Path, lock: &File) -> Result<bool> {
             Ok(true) => {
                 let db = connect(&path)?;
                 db.execute_batch(include_str!("host_db/worktrees.sql"))?;
+                db.execute_batch(include_str!("host_db/credentials.sql"))?;
                 // A damaged schedule schema must reach the domain checks without
                 // aborting Host startup. Upgrade intact legacy tables under host.lock.
                 if db
@@ -233,6 +250,7 @@ fn stage(dir: &Path, source: Option<&Path>, recovery: Option<(&Path, Option<&str
         db.execute_batch(include_str!("swarm/schema.sql"))?;
         db.execute_batch(include_str!("host_db/domains.sql"))?;
         db.execute_batch(include_str!("host_db/worktrees.sql"))?;
+        db.execute_batch(include_str!("host_db/credentials.sql"))?;
         if let Some(src) = source {
             import::load(&db, src)?;
         }

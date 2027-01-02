@@ -34,8 +34,11 @@ import {
   type SharedTheme,
 } from "../controls";
 import type { SettingsCopy, SettingsPageId } from "../copy";
+import type { WorkbenchProviderStatus } from "../../../../client-ts/generated/host-protocol";
 import {
+  ModelsController,
   executeGuardedSettingsWrite,
+  type NativeSettingsProjectItem,
   type PendingSettingsUnknown,
   type ResolvedNativeSettingsCapabilities,
   type SkillDraftBinding,
@@ -156,9 +159,180 @@ function AppUpdateRow(props: { updates: AppUpdates; beta: boolean; locked: boole
   );
 }
 
+const AUTO_DEFAULT_MODEL_VALUE = "__auto__";
+
+function GeneralModelDefaultsGroup(props: {
+  ctx: SharedSettingsPageContext;
+  projects?: () => readonly NativeSettingsProjectItem[];
+  activeProjectId?: () => string | undefined;
+  onError: (msg: string) => void;
+  onSaved: (msg: string) => void;
+}) {
+  const providerStatus = signal<WorkbenchProviderStatus | null>(null);
+  const savingDefault = signal(false);
+
+  const resolveTarget = () => {
+    const list = props.projects?.() ?? [];
+    const active = props.activeProjectId?.();
+    const project = (active ? list.find((p) => p.projectId === active) : undefined) ?? list[0];
+    return {
+      sourceId: props.ctx.sourceId?.() ?? project?.alias?.sourceId ?? "local",
+      projectId: project?.alias?.projectId ?? project?.projectId,
+    };
+  };
+
+  let modelsCtrl = new ModelsController(props.ctx.host, resolveTarget());
+  let disposed = false;
+  cleanup(() => {
+    disposed = true;
+  });
+
+  const refreshProviders = async () => {
+    if (disposed || !props.ctx.host.workbenchRead) return;
+    try {
+      const target = resolveTarget();
+      if (
+        target.sourceId !== modelsCtrl.target.sourceId ||
+        target.projectId !== modelsCtrl.target.projectId
+      ) {
+        modelsCtrl = new ModelsController(props.ctx.host, target);
+      }
+      const res = await modelsCtrl.list(false);
+      if (!disposed) providerStatus.set(res);
+    } catch {
+      // Fixtures without providers.read stay calmly in automatic mode without error noise.
+    }
+  };
+
+  queueMicrotask(() => {
+    if (!disposed) void refreshProviders();
+  });
+
+  const applyDefaultModel = async (next: { providerId: string; modelId: string } | null) => {
+    const st = providerStatus();
+    if (!st || !props.ctx.caps().canWriteProvidersDefault || savingDefault()) return;
+    savingDefault.set(true);
+    props.onError("");
+    props.onSaved("");
+    try {
+      const updated = (await modelsCtrl.command({
+        operation: "default",
+        expectedRevision: st.revision,
+        model: next,
+      })) as WorkbenchProviderStatus;
+      if (disposed) return;
+      providerStatus.set(updated);
+      props.onSaved(props.ctx.copy().saved);
+      props.ctx.onModelsChanged?.();
+    } catch (error) {
+      if (!disposed) {
+        props.onError(statusText(error instanceof Error ? error.message : String(error)));
+      }
+    } finally {
+      if (!disposed) savingDefault.set(false);
+    }
+  };
+
+  const l = (en: string, zh: string) => (props.ctx.locale() === "zh-CN" ? zh : en);
+
+  return (
+    <View>
+      {() => {
+        const st = providerStatus();
+        const options: Array<{ value: string; title: string }> = [
+          {
+            value: AUTO_DEFAULT_MODEL_VALUE,
+            title: l("Automatic (remember last used)", "自动（记住上次切换）"),
+          },
+        ];
+        if (st) {
+          for (const p of st.data) {
+            if (p.enabled === false) continue;
+            for (const m of p.models) {
+              if (m.enabled === false) continue;
+              const label = m.displayName?.trim() || m.id;
+              options.push({
+                value: `${p.id}::${m.id}`,
+                title: `${label} · ${p.name}`,
+              });
+            }
+          }
+        }
+        const currentDefault = st?.defaultModel ?? null;
+        const selectedValue = currentDefault
+          ? `${currentDefault.providerId}::${currentDefault.modelId}`
+          : AUTO_DEFAULT_MODEL_VALUE;
+        if (currentDefault && !options.some((o) => o.value === selectedValue)) {
+          options.push({
+            value: selectedValue,
+            title: `${currentDefault.modelId} · ${currentDefault.providerId}`,
+          });
+        }
+        const disabled =
+          !st || !props.ctx.caps().canWriteProvidersDefault || props.ctx.caps().readOnly || savingDefault();
+
+        return (
+          <SettingsGroup
+            testID="settings.general.modelDefaultsGroup"
+            title={l("Model Defaults", "默认模型")}
+          >
+            <SettingsRow
+              testID="settings.general.defaultModel"
+              title={l("Default chat model", "默认对话模型")}
+              description={l(
+                "Used for new conversations; switching in the composer still remembers your last pick.",
+                "用于新建对话；在输入框中切换模型时仍会记住上次选择。",
+              )}
+              disabled={disabled}
+              control={
+                <View class="flex-row items-center gap-1.5">
+                  <Select
+                    testID="settings.general.defaultModel.select"
+                    size="sm"
+                    value={selectedValue}
+                    disabled={disabled}
+                    items={options}
+                    onChange={(e) => {
+                      if (!e.value || e.value === selectedValue) return;
+                      if (e.value === AUTO_DEFAULT_MODEL_VALUE) {
+                        void applyDefaultModel(null);
+                        return;
+                      }
+                      const sep = e.value.indexOf("::");
+                      if (sep > 0) {
+                        void applyDefaultModel({
+                          providerId: e.value.slice(0, sep),
+                          modelId: e.value.slice(sep + 2),
+                        });
+                      }
+                    }}
+                  />
+                  {currentDefault ? (
+                    <Button
+                      testID="settings.general.defaultModel.clear"
+                      variant="ghost"
+                      size="sm"
+                      disabled={disabled}
+                      onPress={() => void applyDefaultModel(null)}
+                    >
+                      {l("Clear", "清除")}
+                    </Button>
+                  ) : null}
+                </View>
+              }
+            />
+          </SettingsGroup>
+        );
+      }}
+    </View>
+  );
+}
+
 export function GeneralPage(props: {
   ctx: SharedSettingsPageContext;
   librarySettings: () => Record<string, unknown>;
+  projects?: () => readonly NativeSettingsProjectItem[];
+  activeProjectId?: () => string | undefined;
   onSavedLibrary: (key: string, value: unknown) => void;
   onLocaleChange: (locale: SettingsLocale) => void;
   onPickFolder?: () => Promise<string | null>;
@@ -453,6 +627,14 @@ export function GeneralPage(props: {
           }
         />
       </SettingsGroup>
+
+      <GeneralModelDefaultsGroup
+        ctx={props.ctx}
+        projects={props.projects}
+        activeProjectId={props.activeProjectId}
+        onError={(msg) => errorText.set(msg)}
+        onSaved={(msg) => savedNotice.set(msg)}
+      />
 
       <SettingsGroup title={props.ctx.copy().general.workspaceGroup}>
         <SettingsRow

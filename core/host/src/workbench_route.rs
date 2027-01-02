@@ -84,7 +84,7 @@ pub(super) fn manage_capability(method: &str, params: &Value) -> Option<&'static
 #[derive(Default)]
 pub(super) struct Supervisor {
     analytics: Rc<super::analytics::Analytics>,
-    providers: Rc<super::provider_catalog::Providers>,
+    pub(super) providers: Rc<super::provider_catalog::Providers>,
     model_network: tokio::sync::Mutex<
         std::collections::BTreeMap<String, (Value, crate::network::NetworkInput)>,
     >,

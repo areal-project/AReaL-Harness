@@ -504,6 +504,8 @@
         "core/host/src/vault.rs",
         "core/host/src/vault_reset.rs",
         "core/host/src/credential_io.rs",
+        "core/host/src/credential_migration.rs",
+        "core/host/src/sqlite_credentials.rs",
         "core/host/src/auth_binding.rs",
         "core/host/src/browser_auth.rs",
         "core/engine/src/desktop/model_configuration.rs",

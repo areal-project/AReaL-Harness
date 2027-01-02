@@ -205,3 +205,31 @@ fn upgrade_existing_host_before_returning_under_lock() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn credentials_upgrade_secures_database_and_live_wal_files() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let lock = storage::open_private(&home.join("host.lock"), true)?;
+    let dir = home.join("host");
+    activate(home, &lock)?;
+    let path = dir.join("host.db");
+    assert_eq!(dir.metadata()?.mode() & 0o777, 0o700);
+    assert_eq!(path.metadata()?.mode() & 0o777, 0o600);
+    open(&dir)?.execute_batch("DROP TABLE credentials; DROP TABLE credential_migrations;")?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+    assert!(open(&dir).is_err());
+    activate(home, &lock)?;
+    let db = open(&dir)?;
+    db.execute(
+        "INSERT INTO credentials VALUES ('entry','slot','provider_api_key',x'01',42)",
+        [],
+    )?;
+    for suffix in ["", "-wal", "-shm"] {
+        assert_eq!(
+            dir.join(format!("host.db{suffix}")).metadata()?.mode() & 0o777,
+            0o600
+        );
+    }
+    Ok(())
+}

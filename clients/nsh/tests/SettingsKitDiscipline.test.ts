@@ -1355,6 +1355,21 @@ export async function runSettingsKitDisciplineChecks(): Promise<{
       'features/settings/pages/ChatGPTSubscriptionSection.tsx: user-facing copy must not contain internal jargon "Native V1"',
     );
   }
+  const providerIconsSource = await readFile(
+    "features/settings/pages/providerIcons.ts",
+    "utf8",
+  );
+  for (const [label, src] of [
+    ["features/settings/pages/ChatGPTSubscriptionSection.tsx", chatgptSectionSource],
+    ["features/settings/pages/ProviderCard.tsx", providerCardSource],
+    ["features/settings/pages/providerIcons.ts", providerIconsSource],
+  ] as const) {
+    if (src.includes("data:image/png")) {
+      designGuardViolations.push(
+        `${label}: must use monochrome currentColor SVG icons, never base64 PNGs`,
+      );
+    }
+  }
 
   const allViolations = [
     ...colorViolations,

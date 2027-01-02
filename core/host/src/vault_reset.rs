@@ -8,6 +8,8 @@ struct ResetPlan {
     #[serde(default)]
     completed: bool,
     missing_master: bool,
+    #[serde(default)]
+    sqlite: bool,
     entries: BTreeSet<String>,
     slots: Vec<ResetSlot>,
     #[serde(default)]
@@ -80,6 +82,7 @@ impl Vault {
         let mut plan = ResetPlan {
             completed: false,
             missing_master: global,
+            sqlite: self.sqlite_credentials() && !global,
             entries: BTreeSet::new(),
             slots: vec![],
             setups: Default::default(),
@@ -183,7 +186,24 @@ impl Vault {
             )
             .collect();
         let mut clear = plan.entries.clone();
-        if !ids.is_empty() {
+        if plan.sqlite {
+            // Capture immutable IDs in the plan before revoking anything. A replay
+            // after interruption must never delete a newer replacement.
+            clear.extend(ids);
+            plan.entries = clear.clone();
+            let db = self.credential_db()?;
+            let mut prior = db.prepare(
+                "SELECT entry_id FROM credentials WHERE slot_id=?1
+                 UNION SELECT entry_id FROM credential_migrations WHERE slot_id=?1",
+            )?;
+            for state in &states {
+                for entry in
+                    prior.query_map([state.slot.database_id()?], |r| r.get::<_, String>(0))?
+                {
+                    plan.entries.insert(entry?);
+                }
+            }
+        } else if !ids.is_empty() {
             let mut batch = self.without_interaction(|v| v.read_entries_batch(&ids, true))?;
             for entry in ids.into_iter().collect::<BTreeSet<_>>() {
                 match batch
@@ -320,7 +340,19 @@ impl Vault {
                 setup::revoke_for_reset(&self.home, &id, &entry)?;
             }
         }
-        if !plan.entries.is_empty() {
+        if plan.sqlite {
+            let mut db = self.credential_db()?;
+            let tx = db.transaction()?;
+            for entry in &plan.entries {
+                wire::request_id(entry)?;
+                tx.execute(
+                    "DELETE FROM credentials WHERE entry_id=? AND kind='provider_api_key'",
+                    [entry],
+                )?;
+                tx.execute("UPDATE credential_migrations SET status='discarded' WHERE entry_id=? AND kind='provider_api_key'",[entry])?;
+            }
+            tx.commit()?;
+        } else if !plan.entries.is_empty() {
             durable_directory(&host, &archive)?;
             for entry in &plan.entries {
                 wire::request_id(entry)?;
@@ -400,7 +432,7 @@ impl Vault {
                     let plan = worker.plan_reset(
                         owners,
                         targets.setup_entries,
-                        worker.missing_master()?,
+                        !worker.sqlite_credentials() && worker.missing_master()?,
                     )?;
                     if plan.slots.is_empty() && plan.entries.is_empty() && plan.setups.is_empty() {
                         return Ok(0);

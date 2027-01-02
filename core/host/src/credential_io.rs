@@ -116,8 +116,18 @@ struct Invocation {
 #[serde(deny_unknown_fields)]
 struct Reply {
     status: i32,
+    // A stored JSON null is a completed revocation, distinct from an absent entry.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
     value: Option<Value>,
     diagnostic: Option<String>,
+}
+
+fn present_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
 }
 
 fn write_all_with_deadline(
@@ -998,7 +1008,11 @@ where
             entry_is_owned(&home, entry)?,
             "credential entry has no Host admission evidence"
         ),
-        Request::ReadBatch { entries, .. } | Request::Authorize { entries } => {
+        Request::ReadBatch { entries, .. } => ensure!(
+            entries.len() <= MAX_BATCH_ENTRIES,
+            "credential batch exceeds limit"
+        ),
+        Request::Authorize { entries } => {
             ensure!(
                 entries.len() <= MAX_BATCH_ENTRIES,
                 "credential batch exceeds limit"
@@ -1236,7 +1250,20 @@ fn read_sealed_batch(
     })
 }
 
-fn read_batch_with_key(
+#[cfg(test)]
+pub(crate) fn seed_sealed(
+    home: &Path,
+    key: &[u8; 32],
+    entry: &str,
+    value: &Value,
+) -> Result<PathBuf> {
+    let path = sealed_path(home, entry);
+    storage::private_dir(path.parent().unwrap())?;
+    storage::write_bytes(&path, &seal(key, &serde_json::to_vec(value)?)?)?;
+    Ok(path)
+}
+
+pub(crate) fn read_batch_with_key(
     home: &Path,
     service: &str,
     entries: &[String],
@@ -1246,7 +1273,11 @@ fn read_batch_with_key(
     let cached_key = std::cell::LazyCell::new(key);
     let mut results = serde_json::Map::new();
     for entry in entries {
-        let reply = match storage::read_bytes(&sealed_path(home, entry)) {
+        let sealed = entry_is_owned(home, entry).and_then(|owned| {
+            ensure!(owned, "credential entry has no Host admission evidence");
+            storage::read_bytes(&sealed_path(home, entry))
+        });
+        let reply = match sealed {
             Err(cause) => credential_reply(Err(cause)),
             Ok(Some(sealed)) => match &*cached_key {
                 Ok(key) => credential_reply(unseal_json(key, &sealed).map(Some)),
@@ -1258,10 +1289,17 @@ fn read_batch_with_key(
                     )))
                 }
             },
-            // 重置预检不能在归档清单落盘前迁移或删除旧钥匙串项。
-            // 过渡：到 0.2.0 删；仅检查旧项是否可读。
+            // SQLite 导入和重置预检只读，不重封或删除旧钥匙串项。
             Ok(None) if inspect_only => {
-                credential_reply(legacy_secret(home, entry).map(|v| v.map(|_| Value::Bool(true))))
+                credential_reply(legacy_secret(home, entry).and_then(|value| {
+                    value
+                        .map(|bytes| {
+                            serde_json::from_slice(&bytes).map_err(|_| {
+                                error("envelopeCorrupted", "invalid stored credential")
+                            })
+                        })
+                        .transpose()
+                }))
             }
             Ok(None) => credential_reply(read_sealed(home, service, entry)),
         };
@@ -2032,9 +2070,19 @@ fn read_batch_retains_healthy_entries_around_a_file_error() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path();
     let key = [7; MASTER_KEY_BYTES];
-    let ids = ["one".into(), "unreadable".into(), "two".into()];
-    storage::private_dir(&sealed_path(home, "unreadable")).unwrap();
-    for id in ["one", "two"] {
+    let ids: [String; 4] = std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
+    let [one, unreadable, unowned, two] = &ids;
+    let slots = home.join("host/vault-slots");
+    storage::private_dir(&slots).unwrap();
+    for id in [one, unreadable, two] {
+        storage::write(
+            &slots.join(format!("{id}.json")),
+            &serde_json::json!({"entryId":id}),
+        )
+        .unwrap();
+    }
+    storage::private_dir(&sealed_path(home, unreadable)).unwrap();
+    for id in [one, unowned, two] {
         storage::write_bytes(
             &sealed_path(home, id),
             &seal(&key, &serde_json::to_vec(id).unwrap()).unwrap(),
@@ -2043,11 +2091,12 @@ fn read_batch_retains_healthy_entries_around_a_file_error() {
     }
     let raw = read_batch_with_key(home, "fixture", &ids, true, || Ok(key)).unwrap();
     let batch = parse_batch_reply(Some(raw)).unwrap();
-    for id in ["one", "two"] {
+    assert!(batch[unowned].is_err());
+    for id in [one, two] {
         assert_eq!(batch[id].as_ref().unwrap().as_ref().unwrap(), id);
     }
     assert_eq!(
-        batch["unreadable"]
+        batch[unreadable]
             .as_ref()
             .unwrap_err()
             .downcast_ref::<crate::wire::Error>()
