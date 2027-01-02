@@ -65,18 +65,17 @@ export function materialPalette(
 }
 
 /** Longbridge menus retain their own defaults unless the caller requests a specific finish. */
-type FloatingMaterial = "popover" | "modal" | "elevated" | "outlined" | "native";
+type FloatingMaterial = "popover" | "opaquePopover" | "modal" | "elevated" | "outlined" | "native";
 
 export function floatingMaterialStyle(
   scheme: "light" | "dark",
   material: FloatingMaterial = "popover",
 ): ViewStyle {
+  if (material === "native") return {};
   const palette = surfacePalette(scheme);
   const line = hairlineTokens(scheme);
   const shadows = surfaceShadows(scheme);
   switch (material) {
-    case "native":
-      return {};
     case "outlined":
       return {
         backgroundColor: palette.popoverBg,
@@ -96,9 +95,10 @@ export function floatingMaterialStyle(
         borderColor: line.strong,
         boxShadow: [...shadows.modal],
       };
+    case "opaquePopover":
     case "popover":
       return {
-        backgroundColor: transparentNavigation()
+        backgroundColor: material === "popover" && transparentNavigation()
           ? withHexAlpha(palette.popoverBg, MATERIAL_TOKENS.floatingAlpha)
           : palette.popoverBg,
         borderWidth: line.width,

@@ -113,8 +113,7 @@ export function ComposerCandidateMenu(props: {
             role="group"
             accessibilityLabel={triggerHeading(trig.symbol)}
             style={{
-              ...floatingMaterialStyle(scheme),
-              backgroundColor: palette.popoverBg,
+              ...floatingMaterialStyle(scheme, "opaquePopover"),
               width: props.width?.() || "100%",
               borderRadius: tokens.radius.md,
             }}

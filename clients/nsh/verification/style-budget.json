@@ -1,20 +1,25 @@
 {
-  "styles": 1212,
-  "layoutNumbers": 898,
-  "overlaps": 4,
+  "styles": 844,
+  "layoutNumbers": 568,
+  "overlaps": 3,
   "features": {
+    "bookmarks": {
+      "styles": 0,
+      "layoutNumbers": 0,
+      "overlaps": 0
+    },
     "browser": {
-      "styles": 44,
-      "layoutNumbers": 37,
+      "styles": 0,
+      "layoutNumbers": 0,
       "overlaps": 0
     },
     "chat": {
-      "styles": 593,
-      "layoutNumbers": 514,
-      "overlaps": 1
+      "styles": 347,
+      "layoutNumbers": 282,
+      "overlaps": 0
     },
     "diff": {
-      "styles": 36,
+      "styles": 34,
       "layoutNumbers": 36,
       "overlaps": 0
     },
@@ -23,9 +28,14 @@
       "layoutNumbers": 0,
       "overlaps": 0
     },
+    "overview": {
+      "styles": 0,
+      "layoutNumbers": 0,
+      "overlaps": 0
+    },
     "settings": {
-      "styles": 312,
-      "layoutNumbers": 112,
+      "styles": 287,
+      "layoutNumbers": 102,
       "overlaps": 0
     },
     "side": {
@@ -34,8 +44,8 @@
       "overlaps": 2
     },
     "sidebar": {
-      "styles": 33,
-      "layoutNumbers": 31,
+      "styles": 25,
+      "layoutNumbers": 11,
       "overlaps": 0
     },
     "swarm": {
@@ -55,6 +65,11 @@
     },
     "trajectory": {
       "styles": 1,
+      "layoutNumbers": 0,
+      "overlaps": 0
+    },
+    "worktree": {
+      "styles": 0,
       "layoutNumbers": 0,
       "overlaps": 0
     }
