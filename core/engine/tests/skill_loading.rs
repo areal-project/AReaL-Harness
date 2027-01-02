@@ -249,6 +249,122 @@ impl areal_engine::tools::DynamicToolHost for SwarmHost {
     }
 }
 
+async fn bind_swarm(engine: &Arc<Engine>, id: &str) {
+    let tools = ["swarm_manage", "board_read", "board_post", "swarm_wait"].map(|name| {
+        serde_json::from_value(
+            json!({"name":name,"description":"fixture","inputSchema":{"type":"object"}}),
+        )
+        .unwrap()
+    });
+    engine
+        .bind_swarm_host(id, Arc::new(SwarmHost), 1, Some(tools.into()))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn native_swarm_plugin_attachment_keeps_implicit_collisions_out_of_turn() {
+    use super::codex_plugins;
+    let model = Script::new(|step, messages| match step {
+        0 | 1 => {
+            let skills: Value = if step == 0 {
+                let prompt = messages
+                    .iter()
+                    .find(|m| m.role == "system")
+                    .unwrap()
+                    .text_content();
+                let line = prompt
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Available skills: "))
+                    .unwrap();
+                serde_json::from_str(line).unwrap()
+            } else {
+                last(messages)["data"].clone()
+            };
+            let names: Vec<_> = skills
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(names, ["One", "Setup"]);
+            if step == 0 {
+                call("skill_list", json!({}))
+            } else {
+                call("skill_load", json!({"skill":{"id":"swarm","revision":REV}}))
+            }
+        }
+        2 | 3 => {
+            assert_eq!(
+                last(messages)["error"]["message"],
+                "skill is not selected for this Turn"
+            );
+            if step == 2 {
+                call(
+                    "skill_load",
+                    json!({"skill":{"id":"alma-swarm","revision":REV}}),
+                )
+            } else {
+                done()
+            }
+        }
+        _ => unreachable!(),
+    });
+    let fixture = Fixture::with_skills(
+        b"instructions",
+        model,
+        Limits::default(),
+        &[("swarm", "Swarm", REV), ("alma-swarm", "Alma", REV)],
+    )
+    .await;
+    let engine = &fixture.engine;
+    let id = &fixture.thread.id;
+    let market = codex_plugins::fixture();
+    let store = Arc::new(
+        areal_plugins::Store::open(market.path().join("plugins"), market.path().into(), None)
+            .unwrap(),
+    );
+    engine.install_plugin_store(store.clone()).unwrap();
+    let plugin = codex_plugins::install(engine, &store).await;
+    let skill = |name: &str| {
+        codex_plugins::reference(
+            plugin["skills"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["name"] == name)
+                .unwrap(),
+        )
+    };
+    let setup = skill("Setup");
+    let attachment = format!(
+        "<skill id={} revision={}>setup</skill>",
+        json!(setup.id),
+        json!(setup.revision)
+    );
+    bind_swarm(engine, id).await;
+    assert!(
+        fixture
+            .thread
+            .desktop
+            .as_ref()
+            .unwrap()
+            .configuration
+            .selected_skills
+            .is_none()
+    );
+    let turn = engine
+        .start(id, vec![Input::text(attachment)])
+        .await
+        .unwrap();
+    assert_eq!(
+        turn.configuration.unwrap().selected_skills,
+        Some(vec![skill("One"), setup])
+    );
+    completed(&engine.wait(id).await.unwrap());
+    engine.shutdown().await;
+}
+
 #[tokio::test]
 async fn native_swarm_filters_only_implicit_collisions_for_the_bound_thread() {
     let model = Script::new(|step, messages| {
@@ -320,16 +436,7 @@ async fn native_swarm_filters_only_implicit_collisions_for_the_bound_thread() {
     .await;
     let engine = &fixture.engine;
     let id = &fixture.thread.id;
-    let tools = ["swarm_manage", "board_read", "board_post", "swarm_wait"].map(|name| {
-        serde_json::from_value(
-            json!({"name":name,"description":"fixture","inputSchema":{"type":"object"}}),
-        )
-        .unwrap()
-    });
-    engine
-        .bind_swarm_host(id, Arc::new(SwarmHost), 1, Some(tools.into()))
-        .await
-        .unwrap();
+    bind_swarm(engine, id).await;
     completed(&fixture.run().await);
     assert_eq!(
         engine.skills(id).await.unwrap()["data"]

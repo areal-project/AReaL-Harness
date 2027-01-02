@@ -346,8 +346,12 @@ impl Engine {
             };
             candidate.goals.goal = Some(goal.clone());
             changed(&mut candidate.goals);
-            let (mut candidate, turn) =
-                engine.prepare_turn(&candidate, vec![Input::text(request.objective)])?;
+            let scope = desktop::SkillScope::for_model(&*cell.bindings.read().await);
+            let (mut candidate, turn) = engine.prepare_turn_in_scope(
+                &candidate,
+                vec![Input::text(request.objective)],
+                scope,
+            )?;
             let permit = engine.reserve_active_turn()?;
             engine
                 .check_bind_goal_task(&request.request_id, &goal)

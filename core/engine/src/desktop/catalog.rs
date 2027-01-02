@@ -1658,13 +1658,14 @@ impl Engine {
         config: &mut EffectiveConfig,
         input: &[Input],
         ordinary: bool,
+        scope: SkillScope,
     ) -> Result<()> {
-        let mut scope = config.clone();
+        let mut scope_cfg = config.clone();
         if ordinary {
-            scope.selected_skills = None;
+            scope_cfg.selected_skills = None;
         }
-        let allowed = self.effective_skill_refs(&scope, SkillScope::Profile);
-        let mut selected = self.effective_skill_refs(config, SkillScope::Model);
+        let allowed = self.effective_skill_refs(&scope_cfg, SkillScope::Profile);
+        let mut selected = self.effective_skill_refs(config, scope);
         let mut attached = false;
         for item in input {
             let Input::Text {
