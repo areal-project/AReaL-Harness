@@ -1,0 +1,25 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_07e6f242cdfd6a::t_5192368d01b596 39-40,2953-2961,2964-2965,2967-2981,2983-3025,3029-3085,3087-3104,3106-3252
+  s_07e6f242cdfd6a::t_360a0eac280a7d 3253-3277,3475-3481
+clients/nsh/app-shell/WorkspaceContent.tsx
+  s_07e6f242cdfd6a::t_5192368d01b596 1-219
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a31d308c3120c181d7881b687643501c47b89e5f",
+  "prompts": {},
+  "sessions": {
+    "s_07e6f242cdfd6a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d718-32e9-7271-aa59-c61fee001217",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5192368d01b596": 1
+  }
+}
