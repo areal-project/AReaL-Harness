@@ -88,6 +88,7 @@ async fn if_idle_refuses_swarm_delivery_then_running_member_turn() {
         .run_until(async {
             let mut f = Fixture::new().await;
             let (id, peer) = f.open_swarm(false).await;
+            crate::server::tests::activation_recovery::seed_dead_host_stop(&f.host).unwrap();
             let feed = f.swarm_feed(&id).await;
             let host = f.host.clone();
             let send = tokio::task::spawn_local(async move {

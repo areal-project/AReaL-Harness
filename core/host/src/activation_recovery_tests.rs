@@ -2004,19 +2004,10 @@ async fn v2_stop_rechecks_granted_dispatch_with_only_stopped_predecessor() -> Re
     Ok(())
 }
 
-fn post_cutover_host(root: &std::path::Path) -> Result<(Host, PathBuf, Vec<std::fs::File>)> {
-    post_cutover_host_with_peer(root, "peer")
-}
-
-fn post_cutover_host_with_peer(
-    root: &std::path::Path,
-    peer: &str,
-) -> Result<(Host, PathBuf, Vec<std::fs::File>)> {
+fn post_cutover_host(root: &std::path::Path) -> Result<(Host, PathBuf)> {
     let host = schedules::tests::fixture(root);
-    let mut routes = vec![];
     let mut targets = vec![];
-    let mut locks = vec![];
-    for project in ["project", peer] {
+    for project in ["project", "peer"] {
         let new = ProjectRegistration {
             project_id: project.into(),
             data_dir: host.home.join("projects").join(project).join("state"),
@@ -2030,33 +2021,10 @@ fn post_cutover_host_with_peer(
             ..new.clone()
         };
         let instance = Host::service_id(&old);
-        let registry = storage::registry(&host.home, &instance)?;
-        storage::private_dir(&registry)?;
-        storage::private_dir(&old.data_dir)?;
-        use std::os::unix::fs::PermissionsExt;
-        let mode = if project == "project" { 0o755 } else { 0o750 };
-        std::fs::set_permissions(&old.data_dir, std::fs::Permissions::from_mode(mode))?;
-        for path in [
-            registry.join("start.lock"),
-            old.data_dir.join("service.lock"),
-            old.data_dir.join("owner.lock"),
-        ] {
-            locks.push(storage::open_private(&path, true)?);
-        }
-        routes.push(json!({"old":old,"new":new,"old_binding":crate::workbench_cutover::binding(&old)?,"new_binding":crate::workbench_cutover::binding(&new)?}));
         targets.push(json!({"projectId":project,"serviceId":instance,"serviceGeneration":id(),"requestId":id(),"dispatch":"started","receipt":{"state":"admissionUnknown"}}));
     }
     storage::open_private(&host.home.join("host.lock"), true)?;
     lifecycle_v2::bootstrap(&host.home, &host.slots.borrow())?;
-    let job = id();
-    storage::write(
-        &host.home.join("host/cutover-v2.json"),
-        &json!({"version":2,"phase":"committed","host_owner_id":host.identity.host_id,"job":job,"projects":2}),
-    )?;
-    storage::write(
-        &host.home.join("host/workbench-identities-v2.json"),
-        &json!({"version":2,"host_owner_id":host.identity.host_id,"job":job,"routes":routes}),
-    )?;
     let original = id();
     let path = wire::operation_path(&host.home, &original);
     crate::records::write(
@@ -2067,193 +2035,150 @@ fn post_cutover_host_with_peer(
             evidence: Value::Null,
         },
     )?;
-    Ok((host, path, locks))
+    Ok((host, path))
 }
 
-#[tokio::test]
-async fn only_remapped_stop_failures_emit_retirement_faults() -> Result<()> {
-    use fs2::FileExt;
-    let root = tempfile::tempdir()?;
-    let peer = id();
-    let (host, path, locks) = post_cutover_host_with_peer(root.path(), &peer)?;
-    let _gate = host.gate(&peer)?.write_owned().await;
-    let mut op: Operation = crate::records::read(&path)?;
-    let target = &mut op.receipt["projects"][1];
-    let old_id = target["serviceId"].take();
-    target["serviceId"] = json!(Host::service_id(&host.slots.borrow()[&peer].registration));
-    let faults = || {
-        crate::fault_events::snapshot()
-            .into_iter()
-            .filter(|e| e.scope == "host.retireRemappedStop" && e.resource_id == peer)
-            .map(|e| e.code)
-            .collect::<Vec<_>>()
+pub(in crate::server) fn seed_dead_host_stop(host: &Host) -> Result<Operation> {
+    let original = id();
+    let previous = id();
+    let target = |project: &str| {
+        json!({
+            "projectId":project,"serviceId":Host::data_service_id(&host.home.join("old").join(project)),"serviceGeneration":id(),"requestId":id(),
+            "dispatch":"started","receipt":{"state":"admissionUnknown"}
+        })
     };
-    crate::records::write(&path, &op)?;
-    host.reconcile_pending_blockers_locked(&peer, &id()).await?;
-    assert!(faults().is_empty(), "{:?}", faults());
-    assert!(!host.remapped_stop_retired(&op, &op.receipt["projects"][1])?);
-
-    op.receipt["projects"][1]["serviceId"] = old_id;
-    op.receipt["state"] = json!("acceptedPending");
-    crate::records::write(&path, &op)?;
-    host.reconcile_pending_blockers_locked(&peer, &id()).await?;
-    assert!(faults().is_empty(), "{:?}", faults());
-
-    op.receipt["state"] = json!("admissionUnknown");
-    crate::records::write(&path, &op)?;
-    let lock = locks.last().unwrap();
-    lock.try_lock_exclusive()?;
-    host.reconcile_pending_blockers_locked(&peer, &id()).await?;
-    assert_eq!(faults(), ["remappedStopLockBusy"]);
-    assert!(!host.remapped_stop_retired(&op, &op.receipt["projects"][1])?);
-
-    FileExt::unlock(lock)?;
-    host.slots
-        .borrow_mut()
-        .get_mut(&peer)
-        .unwrap()
-        .uncertain_start = true;
-    host.reconcile_pending_blockers_locked(&peer, &id()).await?;
-    let expected = ["remappedStopLockBusy", "remappedStopUnverified"];
-    assert_eq!(faults(), expected);
-    assert!(!host.remapped_stop_retired(&op, &op.receipt["projects"][1])?);
-
-    host.slots
-        .borrow_mut()
-        .get_mut(&peer)
-        .unwrap()
-        .uncertain_start = false;
-    host.reconcile_pending_blockers_locked(&peer, &id()).await?;
-    assert!(host.remapped_stop_retired(&op, &op.receipt["projects"][1])?);
-    std::fs::remove_file(host.home.join("host/cutover-v2.json"))?;
-    host.reconcile_pending_blockers_locked(&peer, &id()).await?;
-    assert!(!host.remapped_stop_retired(&op, &op.receipt["projects"][1])?);
-    assert_eq!(faults(), expected);
-    Ok(())
+    let op = Operation {
+        digest: "fixture".into(),
+        receipt: json!({"version":VERSION,"hostId":host.identity.host_id,"generation":previous,
+            "requestId":original,"strategy":"ifIdle","state":"admissionUnknown",
+            "projects":[target("project"),target("removed")]}),
+        evidence: Value::Null,
+    };
+    host.write_operation(&original, &op)?;
+    Ok(op)
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn post_cutover_activation_rechecks_old_and_current_stop_targets() -> Result<()> {
-    use fs2::FileExt;
+async fn dead_host_stop_is_history_for_activation_and_idle_shutdown() -> Result<()> {
     let root = tempfile::tempdir()?;
-    let (host, path, mut locks) = post_cutover_host(root.path())?;
-    let host = Rc::new(host);
-    let bytes = crate::records::fixture::read(&path);
-    let op: Operation = crate::records::read(&path)?;
+    let mut host = schedules::tests::fixture(root.path());
+    let _lease = hold_host_lease(&mut host);
+    host.stop_admission.inventory_required = true;
+    lifecycle_v2::bootstrap(&host.home, &host.slots.borrow())?;
+    let op = seed_dead_host_stop(&host)?;
     let original = op.receipt["requestId"].as_str().unwrap();
-    let current = host.slots.borrow()["project"].registration.clone();
-    locks.push(storage::open_private(
-        &current.data_dir.join("service.lock"),
-        false,
-    )?);
-    let request = input(&host);
-    let live = host.install_live_ensure("project", &request.request_id)?;
-    let activate = || host.admit_ensure(&request, false, None, Some(&live.entry));
-    for lock in locks {
-        lock.try_lock_exclusive()?;
-        let error = activate().await.unwrap_err();
-        assert!(format!("{error:#}").contains(original), "{error:#}");
-        assert!(!live.entry.admitted.get());
-    }
-    let mut service = cleaned_service(&host);
-    let file = storage::registry(&host.home, &service.identity.service_id)?.join("service.json");
-    service.host_pid = std::process::id();
-    service.core_pid = i32::MAX as u32;
-    storage::write(&file, &service)?;
-    assert!(activate().await.unwrap_err().to_string().contains(original));
-    service.host_pid = i32::MAX as u32;
-    storage::write(&file, &service)?;
-    let (_guard, _, prior) = activate().await?;
-    assert!(prior.is_none() && live.entry.admitted.get());
+    let path = wire::operation_path(&host.home, original);
+    let bytes = crate::records::fixture::read(&path);
+    host.rebuild_recovery()?;
+    assert!(host.home.join("host/host.db").is_file());
+    assert!(!storage::available(&host.home.join("host.lock"))?);
+    let saved = host.read_operation(original)?.unwrap();
+    assert_eq!(saved.receipt, op.receipt);
+    assert_eq!(
+        saved.evidence["stopTombstone"]["boot_uuid"],
+        op.receipt["generation"]
+    );
+    assert_eq!(
+        saved.evidence["stopTombstone"]["outcome"],
+        "unknown_historical"
+    );
+    let view = host.lifecycle_response("host.operation", json!({"operation":saved.receipt}));
+    let view = &view["operation"];
+    assert_eq!(view["operationOutcome"], "unknown_historical");
+    assert_eq!(view["observationGeneration"], host.identity.generation);
+    assert_eq!(view["blocksLifecycle"], false);
+    assert_eq!(view["blockScope"], "none");
+    assert_eq!(view["livePhase"], "idle");
+    host.check_send_recovery("project").await?;
+    assert!(host.pending_operations("project")?.is_empty());
+    assert!(host.pending_operations("removed")?.is_empty());
     assert_eq!(crate::records::fixture::read(&path), bytes);
+    let stopped = host.stop_host(quit(&host)).await?;
+    assert_eq!(stopped["state"], "completed", "{stopped}");
+    assert_eq!(stopped["generation"], host.identity.generation);
+    assert_ne!(stopped["requestId"], original);
+    assert_eq!(stopped["projects"], json!([]));
+    assert_eq!(crate::records::fixture::read(&path), bytes);
+    let historical = host.reconcile(original).await?.unwrap();
+    assert_eq!(historical["state"], "admissionUnknown");
+    assert_eq!(historical["generation"], op.receipt["generation"]);
+    assert_eq!(historical["requestId"], original);
+    assert!(host.pending_operations("project")?.is_empty());
+    for target in historical["projects"].as_array().unwrap() {
+        assert_eq!(target["receipt"]["state"], "admissionUnknown");
+        assert!(!storage::registry(&host.home, target["serviceId"].as_str().unwrap())?.exists());
+    }
     Ok(())
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn post_cutover_embedded_stop_requires_exact_cleanup_and_both_directories() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let (host, path, locks) = post_cutover_host(root.path())?;
-    let bytes = crate::records::fixture::read(&path);
-    let op: Operation = crate::records::read(&path)?;
-    let target = &op.receipt["projects"][0];
-    let mut service = cleaned_service(&host);
-    service.owner = Some(host.owner());
-    service.endpoint = format!("in-process://{}", service.identity.generation);
-    service.host_pid = std::process::id();
-    service.core_pid = std::process::id();
-    let dir = storage::registry(&host.home, &service.identity.service_id)?;
-    let file = dir.join("service.json");
-    let cleanup = dir.join("cleanup.json");
-    let mut proof: storage::CleanupReceipt = storage::read(&cleanup)?;
-    proof.owner = service.owner.clone();
-    storage::write(&file, &service)?;
-    let gate = host.gate("project")?.write_owned().await;
-    let check = async |expected: bool| {
-        host.reconcile_pending_blockers_locked("project", &id())
-            .await?;
-        assert_eq!(host.remapped_stop_retired(&op, target)?, expected);
-        assert_eq!(host.check_send_recovery("project").await.is_ok(), expected);
-        Ok::<_, anyhow::Error>(())
-    };
-    storage::write(&cleanup, &proof)?;
-    check(true).await?;
-    std::fs::remove_file(&cleanup)?;
-    check(false).await?;
-    let mut wrong = json!(proof);
-    wrong["identity"]["generation"] = json!(id());
-    storage::write(&cleanup, &wrong)?;
-    check(false).await?;
-    storage::write(&cleanup, &proof)?;
-    for field in ["endpoint", "owner", "corePid", "hostPid"] {
-        let mut changed = json!(service);
-        match field {
-            "endpoint" => changed[field] = json!(format!("in-process://{}", id())),
-            "owner" => {
-                changed[field]["generation"] = json!(id());
-                let mut other = json!(proof);
-                other[field] = changed[field].clone();
-                storage::write(&cleanup, &other)?;
+async fn unresolved_host_stop_requires_the_same_host_and_a_distinct_boot() -> Result<()> {
+    for case in ["current", "sameUuid", "foreign", "invalid", "otherMethod"] {
+        let root = tempfile::tempdir()?;
+        let (mut host, path) = post_cutover_host(root.path())?;
+        let _lease = hold_host_lease(&mut host);
+        host.stop_admission.inventory_required = true;
+        let mut op: Operation = crate::records::read(&path)?;
+        let original = op.receipt["requestId"].as_str().unwrap().to_owned();
+        host.rebuild_recovery()?;
+        assert!(host.pending_operations("project")?.is_empty());
+        match case {
+            "current" => op.receipt["generation"] = json!(host.identity.generation),
+            "sameUuid" => {
+                op.receipt["generation"] = json!(host.identity.generation.replace('-', ""))
             }
-            _ => changed[field] = json!(i32::MAX),
+            "foreign" => op.receipt["hostId"] = json!(id()),
+            "invalid" => op.receipt["generation"] = json!("invalid"),
+            _ => op.receipt["method"] = json!("another.operation"),
         }
-        storage::write(&file, &changed)?;
-        check(false).await?;
-        storage::write(&cleanup, &proof)?;
+        host.write_operation(&original, &op)?;
+        let bytes = crate::records::fixture::read(&path);
+        assert_eq!(host.pending_operations("project")?.len(), 1);
+        let error = host.check_send_recovery("project").await.unwrap_err();
+        assert!(format!("{error:#}").contains(&original), "{error:#}");
+        let stop = host.stop_host(quit(&host)).await?;
+        assert_eq!(stop["state"], "blocked", "{case}: {stop}");
+        assert_eq!(stop["hostBlocked"], true);
+        assert_eq!(stop["blocker"]["blockerRequestId"], original);
+        assert_eq!(stop["blocker"]["generation"], op.receipt["generation"]);
+        assert_eq!(stop["projects"], json!([]));
+        assert_eq!(crate::records::fixture::read(&path), bytes);
+        host.admission()?;
     }
-    storage::write(&file, &service)?;
-    let inherited = storage::open_private(&service.identity.data_dir.join("service.lock"), false)?;
-    inherited.try_lock_exclusive()?;
-    check(false).await?;
-    drop(inherited);
-    let mut old = service.clone();
-    old.identity.service_id = target["serviceId"].as_str().unwrap().into();
-    old.identity.generation = target["serviceGeneration"].as_str().unwrap().into();
-    old.identity.data_dir = host.home.join("old/project");
-    old.endpoint = format!("in-process://{}", old.identity.generation);
-    let old_file = storage::registry(&host.home, &old.identity.service_id)?.join("service.json");
-    storage::write(&old_file, &old)?;
-    check(false).await?;
-    std::fs::remove_file(old_file)?;
-    check(true).await?;
-    let route = host.home.join("host/workbench-identities-v2.json");
-    let original: Value = storage::read(&route)?;
-    let mut changed = original.clone();
-    changed["routes"][0]["old_binding"] = Value::Null;
-    storage::write(&route, &changed)?;
-    check(false).await?;
-    storage::write(&route, &original)?;
-    check(true).await?;
-    drop(gate);
+    Ok(())
+}
 
-    locks.last().unwrap().try_lock_exclusive()?;
-    let stopped = host.stop_host(quit(&host)).await?;
-    assert_eq!(stopped["state"], "blocked", "{stopped}");
-    assert_eq!(stopped["blocker"]["projectId"], "peer");
-    assert_eq!(
-        stopped["blocker"]["blockerRequestId"],
-        op.receipt["requestId"]
-    );
-    assert!(!host.remapped_stop_retired(&op, &op.receipt["projects"][1])?);
+#[tokio::test(flavor = "current_thread")]
+async fn dead_host_stop_never_releases_current_project_locks() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (mut host, path) = post_cutover_host(root.path())?;
+    let _lease = hold_host_lease(&mut host);
+    host.stop_admission.inventory_required = true;
+    let bytes = crate::records::fixture::read(&path);
+    let current = host.slots.borrow()["project"].registration.clone();
+    let registry = storage::registry(&host.home, &Host::service_id(&current))?;
+    for lock in [
+        registry.join("start.lock"),
+        current.data_dir.join("service.lock"),
+        current.data_dir.join("owner.lock"),
+    ] {
+        let external = storage::open_private(&lock, false)?;
+        external.try_lock_exclusive()?;
+        let request = quit(&host);
+        let request_id = request.request_id.clone();
+        let error = host.stop_host(request).await.unwrap_err();
+        assert!(
+            error.to_string().contains("unidentified project owner"),
+            "{error:#}"
+        );
+        assert!(!storage::available(&lock)?);
+        assert!(host.receipt(&request_id)?.is_none());
+        assert!(host.stop.borrow().is_none());
+        assert_eq!(crate::records::fixture::read(&path), bytes);
+        host.admission()?;
+    }
+    let stop = host.stop_host(quit(&host)).await?;
+    assert_eq!(stop["state"], "completed");
     assert_eq!(crate::records::fixture::read(&path), bytes);
     Ok(())
 }
@@ -2272,13 +2197,14 @@ async fn post_cutover_real_peer_launch_and_stop() -> Result<()> {
 
 async fn run_post_cutover_activation(project: &str) -> Result<()> {
     let root = tempfile::tempdir_in("/tmp")?;
-    let (mut host, path, _) = post_cutover_host(root.path())?;
+    let (mut host, path) = post_cutover_host(root.path())?;
     let _lease = hold_host_lease(&mut host);
     let bytes = crate::records::fixture::read(&path);
     let bin = PathBuf::from(std::env::var_os("AREAL_CORE_BIN").unwrap());
     host.bin = bin.parent().unwrap().canonicalize()?;
     let host = Rc::new(host);
-    write_activation_inputs(&host, project)?;
+    let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    write_activation_inputs(&host, project, provider.local_addr()?.port())?;
     let runner = tokio::task::spawn_local(schedule_connection::run(host.clone()));
     let mut session = gateway_owner::LocalSession::new(host.clone(), id())?;
     session.set_activation_errors(true);
@@ -2316,10 +2242,18 @@ async fn run_post_cutover_activation(project: &str) -> Result<()> {
         host.ready_generation(project).unwrap()
     );
     host.check_send_recovery(project).await?;
-    let generation = activated["serviceGeneration"].as_str().unwrap();
-    assert!(areal_local_service::retirement::engine_generation_present(
-        generation
-    ));
+    let active = host.slots.borrow()[project].service.clone().unwrap();
+    assert_eq!(active.identity.generation, activated["serviceGeneration"]);
+    assert!(areal_local_service::engine(&active).is_ok());
+    assert!(!storage::available(
+        &active.identity.data_dir.join("service.lock")
+    )?);
+    if project == "project" {
+        Box::pin(assert_busy_engine_survives_idle_stop(
+            &host, &active, provider,
+        ))
+        .await?;
+    }
     let mut stop = quit(&host);
     stop.project_id = Some(project.into());
     stop.service_generation = host.ready_generation(project);
@@ -2333,9 +2267,10 @@ async fn run_post_cutover_activation(project: &str) -> Result<()> {
     assert_eq!(service.host_pid, std::process::id());
     assert_eq!(service.core_pid, std::process::id());
     assert_eq!(service.identity.generation, activated["serviceGeneration"]);
-    assert!(!areal_local_service::retirement::engine_generation_present(
-        generation
-    ));
+    assert!(areal_local_service::engine(&active).is_err());
+    assert!(storage::available(
+        &active.identity.data_dir.join("service.lock")
+    )?);
     if project == "project" {
         let mut retry = request.clone();
         retry["id"] = json!("reactivate");
@@ -2361,30 +2296,59 @@ async fn run_post_cutover_activation(project: &str) -> Result<()> {
     Ok(())
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn post_cutover_peer_start_preserves_retirement_under_contention() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let (host, path, _) = post_cutover_host(root.path())?;
-    let bytes = crate::records::fixture::read(&path);
-    let op: Operation = crate::records::read(&path)?;
-    let target = &op.receipt["projects"][1];
-    assert_eq!(target["projectId"], "peer");
-    let _peer = host.gate("peer")?.write_owned().await;
-    host.reconcile_pending_blockers_locked("peer", &id())
-        .await?;
-    assert!(host.remapped_stop_retired(&op, target)?);
-    host.begin_project_activation("peer", "launch", None, false);
-    assert_eq!(host.slots.borrow()["peer"].state, "starting");
-    assert!(host.slots.borrow()["peer"].writer.is_none());
-    let _project = host.gate("project")?.write_owned().await;
-    host.reconcile_pending_blockers_locked("project", &id())
-        .await?;
-    ensure!(
-        host.remapped_stop_retired(&op, target)?,
-        "lost peer retirement under contention"
+// Hold a real model request open until the idle stop has returned. Only an explicit
+// interrupt may end this turn, even with an unresolved stop from the previous boot.
+async fn assert_busy_engine_survives_idle_stop(
+    host: &Host,
+    service: &Service,
+    provider: tokio::net::TcpListener,
+) -> Result<()> {
+    use areal_local_service::rpc;
+    let created = rpc(
+        service,
+        "areal/thread/start",
+        json!({
+            "requestId":id(), "cwd":service.identity.workspace
+        }),
+    )
+    .await?;
+    let thread = &created["thread"]["id"];
+    let started = rpc(
+        service,
+        "areal/turn/start",
+        json!({
+            "requestId":id(), "threadId":thread,
+            "expectedConfigRevision":created["thread"]["desktop"]["configuration"]["revision"],
+            "input":[{"type":"text","text":"hold this turn"}]
+        }),
+    )
+    .await?;
+    let turn = &started["turn"]["id"];
+    assert!(turn.is_string());
+    let _connection = tokio::time::timeout(Duration::from_secs(10), provider.accept()).await??;
+    let refused = host.stop_host(quit(host)).await?;
+    assert_eq!(refused["state"], "blocked", "{refused}");
+    assert_eq!(
+        refused["projects"][0]["serviceGeneration"],
+        service.identity.generation
     );
-    host.check_send_recovery("peer").await?;
-    assert_eq!(crate::records::fixture::read(&path), bytes);
+    assert_eq!(refused["projects"][0]["receipt"]["state"], "blocked");
+    host.admission()?;
+    let inspect = || rpc(service, "areal/thread/inspect", json!({"threadId":thread}));
+    assert_eq!(inspect().await?["activeTurnId"], *turn);
+    rpc(
+        service,
+        "turn/interrupt",
+        json!({"threadId":thread,"turnId":turn}),
+    )
+    .await?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while inspect().await?["activeTurnId"] == *turn {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
     Ok(())
 }
 
@@ -2419,7 +2383,7 @@ async fn fail_cold_activation(host: &Host) -> Result<()> {
 async fn post_cutover_cold_failure_allows_retry_and_shutdown() -> Result<()> {
     for retry in [true, false] {
         let root = tempfile::tempdir()?;
-        let (mut host, path, _) = post_cutover_host(root.path())?;
+        let (mut host, path) = post_cutover_host(root.path())?;
         let _lease = hold_host_lease(&mut host);
         let bytes = crate::records::fixture::read(&path);
         fail_cold_activation(&host).await?;
@@ -2435,18 +2399,20 @@ async fn post_cutover_cold_failure_allows_retry_and_shutdown() -> Result<()> {
     Ok(())
 }
 
-fn write_activation_inputs(host: &Host, project: &str) -> Result<()> {
+fn write_activation_inputs(host: &Host, project: &str, port: u16) -> Result<()> {
     let r = host.slots.borrow()[project].registration.clone();
     let config = host.home.join("config.toml");
     std::fs::write(
         &config,
-        r#"schema_version = 1
+        format!(
+            r#"schema_version = 1
 [model]
 name = "fixture"
 [model.providers.default]
 protocol = "chat-completions"
-endpoint = "http://127.0.0.1:9"
-"#,
+endpoint = "http://127.0.0.1:{port}"
+"#
+        ),
     )?;
     let inputs = LaunchInputs {
         workspace: r.workspace.clone(),
@@ -2519,7 +2485,7 @@ async fn real_cold_send(case: ColdSend) -> Result<()> {
         .unwrap()
         .canonicalize()?;
     let host = Rc::new(host);
-    write_activation_inputs(&host, "project")?;
+    write_activation_inputs(&host, "project", 9)?;
     let runner = tokio::task::spawn_local(schedule_connection::run(host.clone()));
     let outcome = tokio::time::timeout(
         Duration::from_secs(60),

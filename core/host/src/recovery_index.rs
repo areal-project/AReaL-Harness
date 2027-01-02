@@ -39,9 +39,14 @@ fn target(set: &mut BTreeSet<Resource>, value: &Value) {
     }
 }
 
-fn resources(op: &Operation) -> BTreeSet<Resource> {
+fn resources(op: &Operation, identity: Option<&HostIdentity>) -> BTreeSet<Resource> {
     let mut keys = BTreeSet::new();
-    if op.settled() {
+    // 持有 host.lock 的新 Host 已排除旧代写者。保留原回执和未决结果，
+    // 但旧停机不再占用本代资源，即使原项目已迁移或删除。离线核对不作此推断。
+    if op.settled()
+        || (op.evidence["schedulingIntentPending"] != true
+            && identity.is_some_and(|host| host.previous_generation_stop(&op.receipt)))
+    {
         return keys;
     }
     let r = &op.receipt;
@@ -100,7 +105,7 @@ struct Index {
     pending: BTreeMap<Resource, BTreeSet<String>>,
 }
 impl Index {
-    fn load(home: &Path) -> Result<Self> {
+    fn load(home: &Path, identity: Option<&HostIdentity>) -> Result<Self> {
         let dir = home.join("host/operations");
         let before = stamp(&dir)?;
         let mut index = Index::default();
@@ -118,14 +123,20 @@ impl Index {
             let modified = crate::records::time(
                 crate::records::modified(&path)?.context("missing operation")?,
             );
-            index.put(path, &op, modified)?;
+            index.put(path, &op, modified, identity)?;
         }
         ensure!(stamp(&dir)? == before, "readError: operations changed");
         index.revision = Some(before);
         Ok(index)
     }
 
-    fn put(&mut self, path: PathBuf, op: &Operation, modified: SystemTime) -> Result<()> {
+    fn put(
+        &mut self,
+        path: PathBuf,
+        op: &Operation,
+        modified: SystemTime,
+        identity: Option<&HostIdentity>,
+    ) -> Result<()> {
         let id = op.receipt["requestId"]
             .as_str()
             .context("readError: missing requestId")?;
@@ -141,7 +152,7 @@ impl Index {
                 }
             }
         }
-        let keys = resources(op);
+        let keys = resources(op, identity);
         for key in &keys {
             self.pending
                 .entry(key.clone())
@@ -213,7 +224,8 @@ pub(super) fn stop_pointer(home: &Path, allow_quarantine: bool) -> Result<Option
         allow_quarantine,
         error("readError", "cannot verify managed stop intent")
     );
-    let index = Index::load(home).map_err(|_| error("readError", "unreadable operation ledger"))?;
+    let index =
+        Index::load(home, None).map_err(|_| error("readError", "unreadable operation ledger"))?;
     ensure!(
         index.entries.values().all(|entry| entry.settled)
             && updates::protected_update_operation_ids(home).complete,
@@ -275,7 +287,7 @@ impl Host {
         Ok(())
     }
     pub(super) fn rebuild_recovery(&self) -> Result<()> {
-        let index = Index::load(&self.home)?;
+        let index = Index::load(&self.home, Some(&self.identity))?;
         // 正常裁剪只删除已结算项。运行中消失的未决记录不得在第二次查询时变成 notFound。
         let mut prior = self.recovery.index.borrow_mut();
         ensure!(
@@ -324,7 +336,11 @@ impl Host {
         };
         let time = crate::records::time(crate::records::put(&path, op)?);
         // 落盘已完成，派生索引异常只能使其失效，不能把本次写入报告为未发生。
-        if continuous && op.receipt["requestId"] == id && index.put(path.clone(), op, time).is_ok()
+        if continuous
+            && op.receipt["requestId"] == id
+            && index
+                .put(path.clone(), op, time, Some(&self.identity))
+                .is_ok()
         {
             index.revision = stamp(dir).ok();
         }
@@ -350,7 +366,7 @@ impl Host {
                     .is_none_or(|loc| {
                         loc.path != path
                             || loc.settled != record.settled()
-                            || loc.keys != resources(record)
+                            || loc.keys != resources(record, Some(&self.identity))
                     })
                 && self.rebuild_recovery().is_err()
             {
@@ -417,7 +433,7 @@ impl Host {
             lifecycle_v2::validate(&record)?;
             if record.receipt["requestId"] != *id
                 || record.settled() != loc.settled
-                || resources(&record) != loc.keys
+                || resources(&record, Some(&self.identity)) != loc.keys
             {
                 drop(index);
                 self.rebuild_recovery()?;
@@ -503,7 +519,8 @@ impl Host {
             let op: Operation =
                 crate::records::read(&entry.path).context("readError: cold operation")?;
             ensure!(
-                op.receipt["requestId"] == *id && resources(&op) == entry.keys,
+                op.receipt["requestId"] == *id
+                    && resources(&op, Some(&self.identity)) == entry.keys,
                 "readError: stale cold operation"
             );
             entry.next = Some((

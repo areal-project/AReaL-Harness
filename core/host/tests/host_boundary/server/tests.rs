@@ -713,18 +713,6 @@ async fn check_fresh_host_stop(case: OldStop) {
         .register(&uuid::Uuid::new_v4().to_string(), registration)
         .await
         .unwrap();
-    if case == OldStop::WrongStrategy {
-        let failure = client
-            .ensure(
-                &uuid::Uuid::new_v4().to_string(),
-                "project",
-                None,
-                BTreeMap::new(),
-            )
-            .await
-            .unwrap_err();
-        assert!(format!("{failure:#}").contains("admissionUnknown"));
-    }
     let result = client
         .with_stop_blockers()
         .stop(
@@ -735,11 +723,18 @@ async fn check_fresh_host_stop(case: OldStop) {
         .await
         .unwrap();
     if case == OldStop::WrongStrategy {
-        assert_eq!(result["state"], "blocked");
-        assert_eq!(result["blocker"]["blockerRequestId"], request);
-        task.abort();
-        assert!(matches!(task.await, Err(error) if error.is_cancelled()));
-        return;
+        // The mismatched child cannot settle the old request or reserve the new Host.
+        let after: Operation = operations::read(&home, &request).unwrap();
+        assert_eq!(after.receipt["state"], "admissionUnknown");
+        assert_eq!(
+            after.receipt["projects"][0]["receipt"]["state"],
+            "admissionUnknown"
+        );
+        assert_eq!(after.receipt["generation"], generation);
+        assert_eq!(after.receipt["strategy"], "ifIdle");
+        assert_eq!(result["generation"], status.generation);
+        assert_ne!(result["requestId"], request);
+        assert!(result.get("blocker").is_none());
     }
     assert_eq!(result["state"], "completed");
     task.await.unwrap().unwrap();
