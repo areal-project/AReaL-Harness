@@ -93,9 +93,7 @@ impl Host {
             inv.hold_relay().context("independent Relay writer")?;
         }
         for (id, slot) in self.slots.borrow().iter() {
-            let service = storage::registry(&self.home, &Self::service_id(&slot.registration))?
-                .join("service.json");
-            if !service.try_exists()? && slot.live_ensure.is_none() && slot.writer.is_none() {
+            if slot.live_ensure.is_none() && slot.writer.is_none() {
                 inv.hold_project(id).context("unidentified project owner")?;
             }
         }
@@ -152,61 +150,6 @@ impl Host {
         inv.hold_project(project).ok()
     }
 
-    // 空项目的旧 release 在写完 accepted 后也可能崩溃。只允许同一 Host 的已知、
-    // 不派发项目工作的请求越过新停机门，不忽略来历不明的全局记录。
-    pub(super) fn retired_global(&self, record: &Operation) -> bool {
-        let r = &record.receipt;
-        r["version"] == VERSION
-            && r["hostId"] == self.identity.host_id
-            && r["generation"]
-                .as_str()
-                .is_some_and(|g| g != self.identity.generation && uuid::Uuid::parse_str(g).is_ok())
-            && r["requestId"]
-                .as_str()
-                .is_some_and(|id| wire::request_id(id).is_ok())
-            && r["method"] == "host.release"
-            && r["projectId"] == ""
-            && r.get("projects").is_none()
-            && matches!(
-                r["state"].as_str(),
-                Some("admissionUnknown" | "acceptedPending")
-            )
-            && self.verify_live_owners().is_ok()
-    }
-
-    pub(super) fn retired(&self, project: &str, record: &Operation) -> bool {
-        self.historical_project(project, record) && self.offline_project(project).is_some()
-    }
-
-    fn historical_project(&self, project: &str, record: &Operation) -> bool {
-        let r = &record.receipt;
-        let slots = self.slots.borrow();
-        let Some(slot) = slots.get(project) else {
-            return false;
-        };
-        if record.evidence["schedulingIntentPending"] == true
-            || r["hostId"] != self.identity.host_id
-            || r["generation"]
-                .as_str()
-                .is_none_or(|g| g == self.identity.generation || uuid::Uuid::parse_str(g).is_err())
-        {
-            return false;
-        }
-        if r["method"] == "project.ensure" {
-            record
-                .historical_owner(&self.identity, &slot.registration)
-                .is_some()
-                && (record.evidence["continuousLaunch"] == true
-                    || record.evidence["launchHandoff"]["state"] != "granted")
-        } else {
-            matches!(
-                r["method"].as_str(),
-                Some("project.stop" | "project.runtimeDrain")
-            ) && r["projectId"] == project
-                && r["serviceId"] == Self::service_id(&slot.registration)
-        }
-    }
-
     fn unavailable(&self, inv: &Inventory) -> Vec<String> {
         self.slots
             .borrow()
@@ -246,7 +189,9 @@ impl Host {
             _ => return value,
         };
         let is_stop = matches!(method, "host.stop" | "host.operation");
-        let previous = is_stop && self.identity.previous_generation_stop(view);
+        let previous = is_stop
+            && (view["generation"] != self.identity.generation
+                || view["hostId"] != self.identity.host_id);
         let current = self.stop.borrow();
         let observed = if is_stop {
             Some(&*view)
@@ -293,7 +238,8 @@ impl Host {
             .as_ref()
             .map(|inv| self.unavailable(inv))
             .unwrap_or_default();
-        let blocked = survivor
+        let blocked = self.stop_admission.busy()
+            || survivor
             || pending
             || self.stop_admission.update_reserved.get()
             || self.registry.vault.idle().is_err()
@@ -309,27 +255,12 @@ impl Host {
                             .is_ok_and(|op| op.is_some_and(|o| o.settled()))
                     })
             });
-        let project_write = !blocked
-            && !previous
-            && !is_stop
-            && unavailable.is_empty()
-            && inventory.is_some()
-            && self.slots.borrow().iter().any(|(id, slot)| {
-                slot.migration.is_none()
-                    && self.pending_operations(id).is_ok_and(|ops| {
-                        ops.iter().any(|(_, op)| {
-                            op.receipt["method"] == "project.ensure"
-                                && self.historical_project(id, op)
-                        })
-                    })
-            });
         let outcome = if complete {
             "completed"
         } else if refusal {
             "refused"
         } else if previous
             || remote
-            || project_write
             || !unavailable.is_empty()
             || (observed.is_some() && !self.stop_admission.stopping.get())
         {
@@ -353,11 +284,9 @@ impl Host {
         if !pending || previous || refusal {
             view["operationOutcome"] = json!(outcome);
         }
-        view["blocksLifecycle"] = json!(blocked || remote || project_write);
+        view["blocksLifecycle"] = json!(blocked || remote);
         view["blockScope"] = json!(if blocked {
             "host_shutdown"
-        } else if project_write {
-            "project_write"
         } else if remote {
             "remote_domain"
         } else {
