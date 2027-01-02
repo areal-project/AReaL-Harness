@@ -41,6 +41,11 @@ impl NativeCoreAdapter {
             result["nativeRequestId"] = record["operationId"].clone();
         }
         if let Some(error) = record.get("error") {
+            if error["stage"] == "pre_dispatch" {
+                result["error"] = json!({"code":error_code(error["code"].as_str().unwrap_or_default()),
+                    "stage":"pre_dispatch","message":"命令未发送，请检查后重试"});
+                return;
+            }
             let core = error["coreCode"]
                 .as_i64()
                 .or_else(|| error["code"].as_i64());

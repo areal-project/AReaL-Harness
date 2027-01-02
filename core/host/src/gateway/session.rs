@@ -26,6 +26,9 @@ const BROWSER_METHODS: &[&str] = &[
 mod activate;
 #[path = "artifacts.rs"]
 mod artifacts;
+#[path = "composer_envelope.rs"]
+mod composer_envelope;
+pub(in crate::server) use composer_envelope::Composer;
 #[path = "controls.rs"]
 pub(super) mod controls;
 #[path = "create.rs"]
@@ -156,12 +159,15 @@ impl gateway_owner::LocalSession {
         reply: &mut Value,
     ) {
         let method = request["method"].as_str().unwrap_or_default();
+        if let Some(composer) = Composer::parse(request) {
+            return composer.refuse(&self.0, Some(error), reply, false).await;
+        }
         // 禁用期间这两个方法在解析项目和查日志前就已拒绝，不能依赖项目可用性。
         let disabled = !self.0.deferred_send
             && DEFERRED_METHODS.contains(&method)
             && reply["code"] == "CAPABILITY_UNAVAILABLE";
         let deferred = self.0.deferred_send && DEFERRED_METHODS.contains(&method);
-        if !disabled && !deferred && !matches!(method, "session.create" | "session.send") {
+        if !disabled && !deferred {
             return;
         }
         let (Some(project), Some(command)) = (
@@ -189,44 +195,77 @@ impl gateway_owner::LocalSession {
             reply["submissionUnknown"] = json!(!absent || submission_unknown(code, error));
             return;
         }
-        let connection_error = method == "session.create"
+        if uuid::Uuid::parse_str(command).is_ok() {
+            reply["commandId"] = json!(command);
+            reply["submissionUnknown"] = json!(false);
+        }
+    }
+}
+
+const UNKNOWN_SUBMISSION_CODE: &str = "SUBMISSION_UNKNOWN";
+
+fn reply_submission_unknown(reply: &Value) -> bool {
+    reply["submissionUnknown"] == true
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ComposerDisposition {
+    Rejected,
+    Unknown,
+}
+
+impl ComposerDisposition {
+    fn attach(self, reply: &mut Value) {
+        reply["submissionUnknown"] = json!(self == Self::Unknown);
+    }
+}
+
+impl Composer<'_> {
+    async fn classify(
+        &self,
+        session: &Session,
+        error: Option<&anyhow::Error>,
+        reply: &mut Value,
+        duplicate: bool,
+    ) -> (ComposerDisposition, &'static str) {
+        let pending = error.is_some_and(|e| e.is::<crate::journal::PendingTarget>());
+        let uncertain = !pending
             && matches!(
                 reply["code"].as_str(),
-                Some("CORE_UNAVAILABLE" | "CORE_CONNECTION_TIMEOUT")
+                Some(
+                    UNKNOWN_SUBMISSION_CODE | "admissionUnknown" | "readError" | "COMMAND_CONFLICT"
+                )
             );
-        // 项目未就绪的专用错误已查过日志。其他拒绝也可能来自同 ID 的重复请求。
-        let deterministic = matches!(
-            reply["code"].as_str(),
-            Some(
-                "FORBIDDEN"
-                    | "INVALID_PARAMS"
-                    | "TARGET_CHANGED"
-                    | "CAPABILITY_UNAVAILABLE"
-                    | "CREATION_FAILED"
-                    | "SUBMISSION_PENDING"
-            )
-        ) || (method == "session.create" && reply["code"] == "RESYNC_REQUIRED");
-        let prechecked = error.is::<ProjectUnavailableBeforeAdmission>();
-        if !(prechecked || deterministic || connection_error)
-            || uuid::Uuid::parse_str(command).is_err()
-        {
-            return;
+        let unknown = duplicate || uncertain || !matches!(self.absent(session).await, Ok(true));
+        if pending && !unknown {
+            reply["code"] = json!("SUBMISSION_PENDING");
+            reply["retryable"] = json!(true);
         }
-        let absent = prechecked
-            || disabled
-            || matches!(self.0.command_record(project, command).await, Ok(None));
-        // 连接错误也可能来自已受理命令。查不到确切证据时显式保留未知，不能允许重试。
-        if absent || connection_error {
-            reply["commandId"] = json!(command);
-            reply["submissionUnknown"] = json!(!absent);
-        }
+
+        let stage = if reply["reason"] == "commandQueueFull" {
+            "queue_full"
+        } else if pending || reply["code"] == "SUBMISSION_PENDING" {
+            "admit_pending"
+        } else if unknown {
+            "reconcile"
+        } else {
+            "pre_admit"
+        };
+        (
+            if unknown {
+                ComposerDisposition::Unknown
+            } else {
+                ComposerDisposition::Rejected
+            },
+            stage,
+        )
     }
 }
 
 fn submission_unknown(code: &str, error: &anyhow::Error) -> bool {
     matches!(
         code,
-        "CORE_UNAVAILABLE" | "SUBMISSION_UNKNOWN" | "admissionUnknown" | "readError"
+        "CORE_UNAVAILABLE" | UNKNOWN_SUBMISSION_CODE | "admissionUnknown" | "readError"
     ) && !error.is::<ProjectUnavailableBeforeAdmission>()
 }
 
@@ -400,7 +439,7 @@ pub(crate) fn error_code(message: &str) -> &str {
         | "REMOTE_CREDENTIAL_UNSUPPORTED"
         | "BOT_MODEL_AUTH_REQUIRED"
         | "PROVIDER_MANAGED"
-        | "SUBMISSION_UNKNOWN" => message,
+        | UNKNOWN_SUBMISSION_CODE => message,
         _ => "CORE_UNAVAILABLE",
     }
 }
@@ -1024,7 +1063,7 @@ impl Session {
                         crate::log_timestamp()
                     );
                 }
-                let response = session.format_error_response(&request, &error.into());
+                let response = session.remote_error(&request, &error.into()).await;
                 wire::write_json(&mut writer, &serde_json::to_vec(&response)?, limits).await?;
                 continue;
             }
@@ -1129,7 +1168,7 @@ impl Session {
             let result = session.request(&request).await;
             let response = match result {
                 Ok(result) => json!({"id":request["id"],"result":result}),
-                Err(error) => session.format_error_response(&request, &error),
+                Err(error) => session.remote_error(&request, &error).await,
             };
             wire::write_json(&mut writer, &serde_json::to_vec(&response)?, limits).await?;
         }
@@ -1212,34 +1251,36 @@ impl Session {
         } else if let Some(classified) = &classified_read {
             error_obj["retryable"] = json!(classified.retryable);
         }
-        let log_cause = if error.downcast_ref::<serde_json::Error>().is_some() {
-            "invalid_json_params".to_owned()
-        } else if let Some(err) = wire_err {
-            err.detail
-                .as_deref()
-                .map(crate::wire::sanitize_detail)
-                .unwrap_or_else(|| err.code.to_owned())
-        } else if let Some(classified) = &classified_read {
-            classified.code.to_owned()
-        } else if matches!(
-            code,
-            "INVALID_PARAMS" | "FORBIDDEN" | "RESYNC_REQUIRED" | "RESOURCE_UNAVAILABLE"
-        ) {
-            code.to_owned()
-        } else {
-            crate::wire::sanitize_detail(&message)
-        };
-        let log_method = method
-            .filter(|name| Self::known_method(name))
-            .unwrap_or("<unknown>");
-        let log_project = request["context"]["projectId"]
-            .as_str()
-            .and_then(|supplied| self.verified_project_label(supplied))
-            .unwrap_or_else(|| "-".into());
-        eprintln!(
-            "Host gateway request failed: diagnosticId={diag_id} method={log_method} project={log_project} code={code} stage={} cause={log_cause}",
-            error_obj["stage"].as_str().unwrap_or("-"),
-        );
+        if Composer::parse(request).is_none() {
+            let log_cause = if error.downcast_ref::<serde_json::Error>().is_some() {
+                "invalid_json_params".to_owned()
+            } else if let Some(err) = wire_err {
+                err.detail
+                    .as_deref()
+                    .map(crate::wire::sanitize_detail)
+                    .unwrap_or_else(|| err.code.to_owned())
+            } else if let Some(classified) = &classified_read {
+                classified.code.to_owned()
+            } else if matches!(
+                code,
+                "INVALID_PARAMS" | "FORBIDDEN" | "RESYNC_REQUIRED" | "RESOURCE_UNAVAILABLE"
+            ) {
+                code.to_owned()
+            } else {
+                crate::wire::sanitize_detail(&message)
+            };
+            let log_method = method
+                .filter(|name| Self::known_method(name))
+                .unwrap_or("<unknown>");
+            let log_project = request["context"]["projectId"]
+                .as_str()
+                .and_then(|supplied| self.verified_project_label(supplied))
+                .unwrap_or_else(|| "-".into());
+            eprintln!(
+                "Host gateway request failed: diagnosticId={diag_id} method={log_method} project={log_project} code={code} stage={} cause={log_cause}",
+                error_obj["stage"].as_str().unwrap_or("-"),
+            );
+        }
         let mut response = json!({"id":request["id"],"error":error_obj});
         if self.gui_read
             && matches!(
@@ -1861,6 +1902,11 @@ impl Session {
         self.authorize(Some(&alias), "observe")
     }
     async fn request(&mut self, request: &Value) -> Result<Value> {
+        let mut result = self.handle_request(request).await?;
+        self.composer_result(request, &mut result);
+        Ok(result)
+    }
+    async fn handle_request(&mut self, request: &Value) -> Result<Value> {
         ensure!(
             exact(request, &["id", "method", "context", "params", "commandId"])
                 && request["id"]
@@ -2374,15 +2420,13 @@ impl Session {
         Ok(None)
     }
 
-    async fn resync_rejection(&self, project: &str, command: &str) -> Result<Value> {
-        // 只有确认原命令没有持久记录，才能把代际变化判定为未受理。
-        if !matches!(self.command_record(project, command).await, Ok(None)) {
-            return Err(fail("SUBMISSION_UNKNOWN"));
+    async fn resync_rejection(&self, request: &Value) -> Result<Value> {
+        let composer = Composer::parse(request).context("INVALID_PARAMS")?;
+        if !matches!(composer.absent(self).await, Ok(true)) {
+            return Err(fail(UNKNOWN_SUBMISSION_CODE));
         }
-        let mut result = Self::command_ack(command, "rejected");
-        result["error"] =
-            json!({"code":"RESYNC_REQUIRED","message":"项目状态已变化，请刷新后重试"});
-        Ok(result)
+        Ok(composer
+            .rejected(json!({"code":"RESYNC_REQUIRED","message":"项目状态已变化，请刷新后重试"})))
     }
 
     fn command_ack(command: &str, status: &str) -> Value {

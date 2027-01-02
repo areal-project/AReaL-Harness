@@ -210,9 +210,9 @@ impl Session {
                 if write
                     && existing.is_none()
                     && error.to_string() == "RESYNC_REQUIRED"
-                    && let Some(command) = command =>
+                    && command.is_some() =>
             {
-                self.resync_rejection(project, command).await
+                self.resync_rejection(request).await
             }
             Err(error) => Err(error),
             _ => Err(fail("INVALID_RESPONSE")),
@@ -389,6 +389,9 @@ impl Session {
         let scope = self.creation_command_scope(&self.project_id(project)?);
         let mut remote = json!(binding);
         remote.as_object_mut().unwrap().extend(json!({"hostId":self.host_peer,"projectId":project,"devicePeerId":self.peer,"commandId":command,"method":method,"capability":capability,"admittedGrantRevision":self.grant["revision"],"semanticDigest":semantic,"target":{"threadId":thread}}).as_object().unwrap().clone());
+        if method == "session.send" {
+            remote["target"]["expectedConfigRevision"] = params["expectedConfigRevision"].clone();
+        }
         let row = json!({"remote":remote,"operationId":operation,"method":method,"params":{"threadId":thread},"dispatchStarted":true});
         ensure!(
             serde_json::to_vec(&row)?.len() <= self.command_pending_bytes(),
@@ -398,7 +401,17 @@ impl Session {
             .journal
             .native_admit(&scope, row.clone(), method == "session.send")
             .await?;
-        self.authorize(Some(project), capability)?;
+        if let Err(error) = self.authorize(Some(project), capability) {
+            // No adapter received this operation. Finish our own slot even
+            // when the former caller can no longer observe its receipt.
+            let mut rejected = row.clone();
+            rejected["admissionState"] = json!("rejected");
+            self.host
+                .journal
+                .native_finish(&scope, &row, Some(rejected))
+                .await?;
+            return Err(error);
+        }
         let call = Call {
             operation: Some(&operation),
             ..call

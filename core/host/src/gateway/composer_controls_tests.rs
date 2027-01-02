@@ -34,8 +34,10 @@ async fn composer_controls_real_core() {
     .await;
 }
 
-async fn exercise_controls() {
-    let (tx, mut calls) = mpsc::unbounded_channel();
+type ModelCalls = mpsc::UnboundedReceiver<(Value, tokio::sync::oneshot::Sender<()>)>;
+
+pub(super) async fn held_model() -> (HttpModel, ModelCalls, tokio::task::JoinHandle<()>) {
+    let (tx, calls) = mpsc::unbounded_channel();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1/responses", listener.local_addr().unwrap());
     let router = axum::Router::new().route("/v1/responses", axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
@@ -50,6 +52,11 @@ async fn exercise_controls() {
     let model =
         HttpModel::with_protocol(endpoint, "composer".into(), None, ModelProtocol::Responses)
             .unwrap();
+    (model, calls, model_server)
+}
+
+async fn exercise_controls() {
+    let (model, mut calls, model_server) = held_model().await;
     let root = tempfile::tempdir().unwrap();
     let engine = Engine::open(root.path(), Arc::new(model), Limits::default()).unwrap();
     let f = Fixture::with_server(None, None, Some(engine.clone())).await;

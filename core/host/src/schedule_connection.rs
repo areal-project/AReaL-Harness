@@ -182,7 +182,15 @@ impl Drop for CoreObservation {
 
 const MAX_PENDING: usize = 64;
 
+#[cfg(test)]
+pub(super) enum SubmitFault {
+    Hold(oneshot::Sender<oneshot::Sender<()>>),
+    DropReply,
+}
+
 pub(super) struct Connections {
+    #[cfg(test)]
+    pub(super) submit_fault: Cell<Option<SubmitFault>>,
     pub browsers: super::browser_service::BrowserService,
     sessions: RefCell<BTreeMap<String, Rc<CoreSession>>>,
     terminals: RefCell<BTreeMap<String, Rc<CoreSession>>>,
@@ -192,6 +200,8 @@ pub(super) struct Connections {
 impl Default for Connections {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
+            submit_fault: Cell::new(None),
             browsers: Default::default(),
             sessions: RefCell::new(BTreeMap::new()),
             terminals: RefCell::new(BTreeMap::new()),
@@ -431,15 +441,32 @@ impl Connections {
             .borrow()
             .get(id)
             .cloned()
-            .ok_or_else(unavailable)?;
+            .ok_or_else(|| PreDispatchError::wrap(unavailable(), true))?;
         ensure!(
             session.shared_current(host)
                 && session.service.identity.service_id == service_id
                 && session.service.identity.generation == generation
                 && session.connection_id == connection_id,
-            unavailable()
+            PreDispatchError::wrap(unavailable(), true)
         );
+        #[cfg(test)]
+        let fault = (method == "areal/turn/submit")
+            .then(|| self.submit_fault.take())
+            .flatten();
+        #[cfg(test)]
+        let drop_reply = matches!(fault, Some(SubmitFault::DropReply));
+        #[cfg(test)]
+        if let Some(SubmitFault::Hold(entered)) = fault {
+            let (release, wait) = oneshot::channel();
+            entered.send(release).unwrap();
+            wait.await
+                .map_err(|_| PreDispatchError::wrap(unavailable(), true))?;
+        }
         let result = session.request(method, params).await?;
+        #[cfg(test)]
+        if drop_reply {
+            return Err(unavailable());
+        }
         ensure!(session.shared_current(host), unavailable());
         ensure!(
             session.service.identity.generation == generation,

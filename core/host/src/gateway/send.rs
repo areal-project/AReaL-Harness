@@ -610,10 +610,15 @@ impl NativeSession<'_> {
             .journal
             .native_admit(&id, record.clone(), true)
             .await?;
-        self.authorize(Some(project), "submit")?;
-        self.revalidate(project)?;
         let _sending = gateway_owner::push::sending(&self.host, &record);
-        let response = if let Some(prepared) = &mut execution {
+        let response = if let Err(error) = self
+            .authorize(Some(project), "submit")
+            .and_then(|()| self.revalidate(project))
+        {
+            Err(crate::server::schedule_connection::PreDispatchError::wrap(
+                error, false,
+            ))
+        } else if let Some(prepared) = &mut execution {
             prepared.dispatch().await
         } else {
             self.host
@@ -637,28 +642,12 @@ impl NativeSession<'_> {
                 }
             }
             Err(error) => {
-                let Some(rejected) = error
-                    .downcast_ref::<crate::server::schedule_connection::RpcFailure>()
-                    .filter(|failure| {
-                        matches!(
-                            failure.0["data"]["outcome"]["kind"].as_str(),
-                            Some("rejected" | "noMutation")
-                        )
-                    })
-                else {
+                let Some(rejection) = composer_envelope::rejection(&error) else {
                     self.authorize(Some(project), "submit")?;
                     return Ok(Session::command_view(Some(&record), command));
                 };
                 settled["admissionState"] = json!("rejected");
-                settled["error"] = if rejected.0["code"] == -32602
-                    && rejected.0["message"]
-                        .as_str()
-                        .is_some_and(|message| message.contains("UNSUPPORTED_PROFILE:"))
-                {
-                    json!({"code":"UNSUPPORTED_PROFILE","coreCode":-32602})
-                } else {
-                    rejected.0.clone()
-                };
+                settled["error"] = rejection;
             }
         }
         let settled = self.settle_command(&id, settled).await?;
