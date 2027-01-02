@@ -29,10 +29,10 @@ fn parsed(row: &rusqlite::Row<'_>, key: &str) -> rusqlite::Result<Value> {
 fn member(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let state = field(row, "state")?;
     let bound =
-        state != "starting" && state != "retired" && field(row, "service_generation")?.is_string();
+        state != "starting" && state != "retired" && field(row, "live_generation")?.is_string();
     let read_only = row.get::<_, bool>("read_only")?;
     let target = compact(
-        json!({"bound":bound,"logicalProjectId":field(row,"logical_project_id")?,"executionProjectId":field(row,"execution_project_id")?,"threadId":field(row,"thread_id")?,"serviceGeneration":field(row,"service_generation")?,"readOnly":read_only,"writable":bound && !read_only,"retiredReadable":row.get::<_,bool>("retired_readable")?,"worktreeRef":field(row,"worktree_request_id")?,"capabilities":{"supportsLoadSession":false,"supportsResume":true,"supportsFork":true,"supportsConfigOptions":true,"supportsMcpHttp":false,"telemetryNullable":true}}),
+        json!({"bound":bound,"logicalProjectId":field(row,"logical_project_id")?,"executionProjectId":field(row,"execution_project_id")?,"threadId":field(row,"thread_id")?,"serviceGeneration":field(row,"live_generation")?,"readOnly":read_only,"writable":bound && !read_only,"retiredReadable":row.get::<_,bool>("retired_readable")?,"worktreeRef":field(row,"worktree_request_id")?,"capabilities":{"supportsLoadSession":false,"supportsResume":true,"supportsFork":true,"supportsConfigOptions":true,"supportsMcpHttp":false,"telemetryNullable":true}}),
     );
     Ok(compact(
         json!({"memberId":field(row,"member_id")?,"state":state,"blockedReason":field(row,"blocked_reason")?,"target":target,"effectiveModel":parsed(row,"effective_model_json")?,"desiredModel":parsed(row,"desired_model_json")?,"role":field(row,"role")?,"runtimeKind":"areal-native"}),
@@ -56,6 +56,17 @@ impl Store {
         let db = crate::host_db::domain(path, "swarm")?;
         db.prepare("SELECT swarm_id FROM swarms LIMIT 0")
             .context("swarm Degraded")?;
+        // Connection-local membership starts empty on every boot. Historical
+        // service IDs alone grant neither tool authority nor delivery rights.
+        db.execute_batch(
+            "CREATE TEMP TABLE swarm_bindings(
+            swarm_id TEXT, member_id TEXT, service_generation TEXT NOT NULL,
+            PRIMARY KEY(swarm_id,member_id));
+            CREATE TEMP VIEW current_swarm_members AS
+              SELECT m.*, b.service_generation AS live_generation
+              FROM swarm_members m LEFT JOIN swarm_bindings b
+              USING(swarm_id,member_id,service_generation);",
+        )?;
         Ok(Self(db))
     }
     pub fn create(
@@ -97,7 +108,7 @@ impl Store {
     pub fn member(&self, id: &str, name: &str) -> Result<Value> {
         self.0
             .query_row(
-                "SELECT * FROM swarm_members WHERE swarm_id=? AND member_id=?",
+                "SELECT * FROM current_swarm_members WHERE swarm_id=? AND member_id=?",
                 [id, name],
                 member,
             )
@@ -111,7 +122,7 @@ impl Store {
     }
     pub fn snapshot(&self, id: &str, retired: bool) -> Result<Value> {
         let mut result=self.0.query_row("SELECT * FROM swarms WHERE swarm_id=?",[id],|r|Ok(json!({"swarmId":id,"swarmGeneration":r.get::<_,i64>("swarm_generation")?,"logicalProjectId":field(r,"logical_project_id")?,"parentThreadId":field(r,"parent_thread_id")?,"title":field(r,"title")?,"status":field(r,"status")?,"brief":field(r,"brief_md")?,"plan":field(r,"plan_json")?,"eventSeq":r.get::<_,i64>("event_seq")?,"boardSeq":r.get::<_,i64>("board_seq")?,"metaRevision":r.get::<_,i64>("meta_revision")?}))).optional()?.ok_or_else(||err("SWARM_NOT_FOUND"))?;
-        let mut members=self.0.prepare("SELECT * FROM swarm_members WHERE swarm_id=? AND (state!='retired' OR ?) ORDER BY state='retired',created_at_ms LIMIT 33")?.query_map(params![id,retired],member)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut members=self.0.prepare("SELECT * FROM current_swarm_members WHERE swarm_id=? AND (state!='retired' OR ?) ORDER BY state='retired',created_at_ms LIMIT 33")?.query_map(params![id,retired],member)?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut asks=self.0.prepare("SELECT * FROM swarm_messages WHERE swarm_id=? AND ask_status='open' ORDER BY board_seq LIMIT 65")?.query_map([id],|r|{let mut a=ask(r)?;a["source"]=json!("board_ask");Ok(a)})?.collect::<rusqlite::Result<Vec<_>>>()?;
         result["truncated"] = json!(members.len() > 32 || asks.len() > 64);
         members.truncate(32);

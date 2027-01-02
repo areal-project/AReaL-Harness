@@ -146,6 +146,10 @@ impl Bus {
             }
             return self.member_changed(id, name);
         }
+        // Observation can be paused. Register only when we actually configure
+        // or attach the current connection, and recheck stop admission here.
+        let _execution = host.execution()?;
+        let _guard = self.enter(id)?;
         self.observing_working.borrow_mut().remove(&key);
         if ro && s["configuration"]["options"]["readOnly"] != true {
             c.configure(host, &s, true, &Value::Null).await?;
@@ -159,7 +163,17 @@ impl Bus {
             )
             .await?;
         let (_, service, generation) = c.swarm_identity();
-        ensure!(self.store.0.execute("UPDATE swarm_members SET service_id=?,service_generation=?,capabilities_json=json_set(capabilities_json,'$.hostGeneration',?),read_only=?,state='working',blocked_reason=NULL WHERE swarm_id=? AND member_id=? AND state!='retired'",params![service,generation,text(&result,"hostGeneration")?,ro,id,name])?==1,err(UNAVAILABLE));
+        let tx = self.store.0.unchecked_transaction()?;
+        ensure!(tx.execute("UPDATE swarm_members SET service_id=?,service_generation=?,capabilities_json=json_set(capabilities_json,'$.hostGeneration',?),read_only=?,state='working',blocked_reason=NULL WHERE swarm_id=? AND member_id=? AND state!='retired'",params![service,generation,text(&result,"hostGeneration")?,ro,id,name])?==1,err(UNAVAILABLE));
+        tx.execute(
+            "UPDATE swarms SET host_generation=? WHERE swarm_id=?",
+            params![self.generation, id],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO swarm_bindings VALUES(?,?,?)",
+            params![id, name, generation],
+        )?;
+        tx.commit()?;
         if name == COORD || m["state"] != "starting" {
             self.refresh(host, id, name).await?;
         }

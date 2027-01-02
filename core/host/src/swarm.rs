@@ -136,14 +136,6 @@ impl Host {
             return Ok(bus);
         }
         let store = Store::open(&self.home.join("host"))?;
-        store.0.execute(
-            "UPDATE swarms SET host_generation=? WHERE status!='closed'",
-            [&self.identity.generation],
-        )?;
-        store.0.execute(
-            "UPDATE swarm_members SET service_generation=NULL WHERE state!='retired'",
-            [],
-        )?;
         Ok(self.gateway.swarm.get_or_init(|| Bus {
             store,
             generation: self.identity.generation.clone(),
@@ -172,9 +164,10 @@ impl Host {
         p: &Value,
     ) -> Result<Value> {
         payload::validate(method, p)?;
-        if WRITES.contains(&method) {
-            self.admission()?;
-        }
+        let _execution = WRITES
+            .contains(&method)
+            .then(|| self.execution())
+            .transpose()?;
         let bus = self.swarm_bus()?;
         let result = Box::pin(bus.dispatch(self, feed, method, p, None, false))
             .await
@@ -224,10 +217,10 @@ impl Host {
         if setting_up {
             return Ok(true);
         }
-        // 换代时清空绑定，未绑定的活动回合只采信本代连接的实际观察。
+        // The TEMP view only exposes generations bound on this Bus.
         Ok(b.store.0.query_row(
-            "SELECT EXISTS(SELECT 1 FROM swarm_members
-             WHERE service_generation IS NOT NULL AND state!='retired'
+            "SELECT EXISTS(SELECT 1 FROM current_swarm_members
+             WHERE live_generation IS NOT NULL AND state!='retired'
              AND (state='working' OR active_turn_id IS NOT NULL OR blocked_reason='permission_pending'))",
             [],
             |r| r.get(0),
@@ -239,20 +232,27 @@ impl Host {
         };
         let active = b.active.borrow();
         let pending = b.pending.borrow();
-        if !active.is_empty() || !pending.is_empty() {
+        let closing = b.closing.borrow();
+        let observing = b.observing_working.borrow();
+        if !active.is_empty() || !pending.is_empty() || !closing.is_empty() || !observing.is_empty()
+        {
             // 退休后的独占工作树仍可停机，不能因其他项目有在途操作而拦截。
             if project.is_none()
                 || b.tasks(project, None)?.into_iter().any(|(id, name, _)| {
-                    active.contains_key(&id) || pending.contains_key(&(id, name))
+                    active.contains_key(&id)
+                        || closing.contains(&id)
+                        || pending.contains_key(&(id.clone(), name.clone()))
+                        || observing.contains_key(&(id, name))
                 })
             {
                 return Ok(true);
             }
         }
         Ok(b.store.0.query_row(
-            "SELECT EXISTS(SELECT 1 FROM swarms s LEFT JOIN swarm_members m USING(swarm_id)
+            "SELECT EXISTS(SELECT 1 FROM swarms s LEFT JOIN current_swarm_members m USING(swarm_id)
               WHERE (?1 IS NULL OR (m.execution_project_id=?1 AND m.state!='retired'))
-              AND (s.status='closing' OR m.state IN ('working','starting') OR EXISTS(
+              AND (s.status='closing' OR (m.live_generation IS NOT NULL AND m.state!='retired' AND
+                (m.state='working' OR m.active_turn_id IS NOT NULL OR m.blocked_reason='permission_pending')) OR EXISTS(
                 SELECT 1 FROM swarm_waits w WHERE w.swarm_id=m.swarm_id
                 AND w.waiter_member_id=m.member_id AND w.status='armed'
                 AND (w.deadline_at_ms IS NOT NULL OR EXISTS(
@@ -526,7 +526,7 @@ pub(super) async fn callback(
         Rc::ptr_eq(c, &b.connection(host, project)?),
         err("FORBIDDEN")
     );
-    let (id,name,ro)=b.store.0.query_row("SELECT swarm_id,member_id,read_only FROM swarm_members WHERE execution_project_id=? AND service_id=? AND service_generation=? AND thread_id=? AND state NOT IN ('starting','retired') AND json_extract(capabilities_json,'$.hostGeneration')=?",params![project,service,generation,text(p,"threadId")?,p["hostGeneration"].as_str()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?))).optional()?.ok_or_else(||err("FORBIDDEN"))?;
+    let (id,name,ro)=b.store.0.query_row("SELECT swarm_id,member_id,read_only FROM current_swarm_members WHERE execution_project_id=? AND service_id=? AND live_generation=? AND thread_id=? AND state NOT IN ('starting','retired') AND json_extract(capabilities_json,'$.hostGeneration')=?",params![project,service,generation,text(p,"threadId")?,p["hostGeneration"].as_str()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?))).optional()?.ok_or_else(||err("FORBIDDEN"))?;
     // 已验证身份。业务拒绝必须作为工具回执交还 Core，断线等不确定结果仍走传输错误。
     let result = run_tool(host, b, &id, &name, ro, p).await;
     ensure!(
