@@ -721,7 +721,6 @@ test("production prod-browser-normalized-light", async () => {
   expect(app.count("id:browser.captureGrant")).toBe(0);
   await app.waitFor("id:browser.tabs");
   await app.press("id:browser.add");
-  await app.press("id:browser.new");
   const address = `${host}:${port}/demo`;
   await app.type("id:browser.url", address);
   await app.press("id:browser.go");

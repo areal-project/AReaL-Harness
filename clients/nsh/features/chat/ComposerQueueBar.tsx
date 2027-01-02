@@ -95,7 +95,7 @@ export function ComposerQueueBar(props: {
                     </View>
                     {failed || row.status === "unknown" ? (
                       <Badge variant="warning">{failed ? tr("Failed") : tr("Submission status unconfirmed")}</Badge>
-                    ) : row.status !== "queued" ? <Text class="text-xs text-muted-foreground">{tr("Syncing…")}</Text> : null}
+                    ) : null}
                     {failed ? (
                       <View class="flex-row gap-1">
                         <Button variant="ghost" size="xs" onPress={() => props.onRetry?.(row.id)}>{tr("Retry")}</Button>

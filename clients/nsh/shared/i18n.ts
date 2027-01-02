@@ -1160,6 +1160,7 @@ const zhCN = {
   "Jump to bottom": "跳到底部",
   "Compacting conversation context…": "正在压缩会话上下文…",
   "Retrying (attempt {0}{1}){2}": "正在重试（第 {0} 次{1}）{2}",
+  "Thinking…": "正在思考…",
   "Working…": "正在处理…",
   "Retry {0} ({1}{2})": "重试 {0}（{1}{2}）",
   "1 compaction": "压缩 1 次",

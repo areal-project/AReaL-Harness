@@ -253,8 +253,11 @@ test("Composer busy queue, draft-dependent Stop and Send, @ trigger, pasted-text
   await app.type("id:composer.input", "queued before remount");
   await app.press("id:composer.send");
   await app.waitFor("id:composer.local.active");
+  expect(app.texts().includes("Syncing…")).toBe(false);
+  expect(app.texts().some((t) => t.includes("queued before remount"))).toBe(true);
   await app.press("id:probe.remount");
   await app.waitFor("id:composer.local.active");
+  expect(app.texts().includes("Syncing…")).toBe(false);
   expect(app.value("id:composer.input") ?? "").toBe("");
   await app.press("id:probe.releaseLateSend");
   await app.waitUntil(() => app.count("id:composer.local.active") === 0);
@@ -696,12 +699,16 @@ test("a burst clears immediately and failed rows can retry or be removed", async
     expect(app.value("id:composer.input") ?? "").toBe("");
   }
   expect(app.count("id:composer.local.waiting")).toBe(1);
+  expect(app.texts().includes("Syncing…")).toBe(false);
+  expect(app.texts().some((t) => t.includes("retry me"))).toBe(true);
   await app.press("id:release");
   await app.waitFor("id:composer.local.failed");
   expect(app.count("id:composer.local.queued")).toBe(1);
+  expect(app.texts()).toContain("Failed");
   expect(app.texts()).toContain("refused");
   await app.press("text:Retry");
   await app.waitFor("id:composer.local.active");
+  expect(app.texts().includes("Syncing…")).toBe(false);
   expect(app.texts().includes("refused")).toBe(false);
   await app.press("id:release");
   await app.waitUntil(() => app.count("id:composer.local.queued") === 2);

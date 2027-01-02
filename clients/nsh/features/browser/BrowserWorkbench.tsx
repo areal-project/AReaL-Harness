@@ -1,6 +1,6 @@
-import { cleanup, colorScheme, computed, effect, Scroll, signal, Text, untracked, View, WebView } from "nsh";
+import { cleanup, colorScheme, computed, effect, Scroll, signal, Text, untracked, View, WebView, type InputRef } from "nsh";
 import { Input } from "nsh/base";
-import { Button, Tooltip } from "nsh-longbridge";
+import { Button, DropdownMenu, DropdownMenuItem, Tooltip } from "nsh-longbridge";
 import { Icon } from "nsh-icon";
 import {
   ArrowRight,
@@ -11,6 +11,7 @@ import {
   ExternalLink,
   Glasses,
   Globe,
+  MoreHorizontal,
   Plus,
   RotateCw,
   Trash2,
@@ -50,7 +51,6 @@ const { t } = createFeatureI18n("browser", {
     "Cookie import failed ({reason}) after writing {count} cookies into the shared browser profile.":
       "导入登录状态失败（{reason}），已向共享配置写入 {count} 项登录状态。",
     "Cookie import is not available for this site.": "当前站点不支持导入登录状态。",
-    "Browser tabs share sign-in sessions across projects in this app.": "普通标签页的登录状态会在所有项目间共享。",
     "This incognito tab keeps its cookies separate.": "此隐私标签页的登录状态与其他标签页隔离。",
     "Clearing site data can sign you out across projects in this app.": "清除站点数据可能会让你在所有项目中退出登录。",
     "This page stopped responding.": "页面已停止响应。",
@@ -102,8 +102,9 @@ export function BrowserWorkbench(props: Props) {
   const version = signal(0);
   const message = signal("");
   const importNotice = signal("");
-  const menu = signal<"add" | "clear" | "">("");
+  const menu = signal<"clear" | "">("");
   const prompt = signal("");
+  let urlInput: InputRef | undefined;
   const touch = () => version.update((v) => v + 1);
   const state = (tab = selected()) => {
     version();
@@ -142,6 +143,10 @@ export function BrowserWorkbench(props: Props) {
     refresh();
   };
   const open = (ephemeral = false, url?: string) => change(() => pool.open(project(), ephemeral, url));
+  const openAndFocus = (ephemeral = false, url?: string) => {
+    open(ephemeral, url);
+    urlInput?.focus();
+  };
   effect(() => {
     const pid = project();
     // The pane can become visible before BrowserSlot has installed its lease.
@@ -436,7 +441,6 @@ export function BrowserWorkbench(props: Props) {
   const terminated = () => error() === "ERR_NSH_WEBVIEW_TERMINATED";
   const profileNotice = () => {
     if (menu() === "clear") return t("Clearing site data can sign you out across projects in this app.");
-    if (menu() === "add") return t("Browser tabs share sign-in sessions across projects in this app.");
     if (importNotice()) return importNotice();
     if (!selected() || error() || state().loading || (state().url && state().url !== "about:blank")) return "";
     return selected()?.ephemeral
@@ -521,7 +525,7 @@ export function BrowserWorkbench(props: Props) {
                     id="add"
                     label={t("New Tab")}
                     icon={Plus}
-                    press={() => menu.set(menu() === "add" ? "" : "add")}
+                    press={() => openAndFocus(false)}
                   />
                 </View>
               </Scroll>
@@ -548,6 +552,9 @@ export function BrowserWorkbench(props: Props) {
                 press={() => run({ op: state().loading ? "stop" : "reload" })}
               />
               <Input
+                ref={(node) => {
+                  urlInput = node;
+                }}
                 testID="browser.url"
                 role="textbox"
                 accessibilityLabel={tr("Browser URL")}
@@ -598,6 +605,29 @@ export function BrowserWorkbench(props: Props) {
                 label={t("Open in External Browser")}
                 press={() => run({ op: "external" })}
               />
+              <DropdownMenu
+                placement="bottom"
+                align="end"
+                trigger={
+                  <Button
+                    testID="browser.more"
+                    variant="ghost"
+                    size="xs"
+                    iconOnly
+                    accessibilityLabel={tr("More options")}
+                    tooltip={<Tooltip>{tr("More")}</Tooltip>}
+                  >
+                    <Icon icon={MoreHorizontal} size={14} class={iconClassFor(colorScheme(), "muted")} />
+                  </Button>
+                }
+              >
+                <DropdownMenuItem
+                  testID="browser.private"
+                  onSelect={() => openAndFocus(true)}
+                >
+                  {t("New Incognito Tab")}
+                </DropdownMenuItem>
+              </DropdownMenu>
             </View>
             {() =>
               profileNotice() ? (
@@ -607,16 +637,7 @@ export function BrowserWorkbench(props: Props) {
               ) : null
             }
             {() =>
-              menu() === "add" ? (
-                <View class="flex-row gap-1">
-                  <Button testID="browser.new" variant="ghost" size="xs" onPress={() => open()}>
-                    {t("New Tab")}
-                  </Button>
-                  <Button testID="browser.private" variant="ghost" size="xs" onPress={() => open(true)}>
-                    {t("New Incognito Tab")}
-                  </Button>
-                </View>
-              ) : menu() === "clear" ? (
+              menu() === "clear" ? (
                 <View class="flex-row gap-1">
                   <Button
                     variant="ghost"
