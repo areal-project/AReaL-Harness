@@ -169,6 +169,10 @@ pub async fn run(command: Command, runtime_bin: PathBuf) -> Result<()> {
                     ModelProtocolConfig::Responses => ModelProtocol::Responses,
                 },
             )?
+            .with_provider_api(
+                config.model.api_key_header,
+                config.model.api_version.as_deref(),
+            )?
             .with_presentation_provider(config.model.provider.clone())
             .with_audit_directory(config.data_dir.join("model-requests"))
             .with_options(ModelOptions {

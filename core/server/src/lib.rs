@@ -1188,6 +1188,10 @@ fn configured_models(
     let mut credentials = std::collections::BTreeMap::new();
     for item in &config.model_catalog {
         result.provider_ids.insert(item.id.clone());
+        result.provider_api.insert(
+            item.id.clone(),
+            (item.api_key_header, item.api_version.clone()),
+        );
         if !item.enabled {
             continue;
         }
