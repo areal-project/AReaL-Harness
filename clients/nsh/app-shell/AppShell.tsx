@@ -36,24 +36,8 @@ import {
   signal,
   type ViewRef,
 } from "nsh";
-import { Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
-import { Icon } from "nsh-icon";
-import {
-  WifiOff,
-} from "nsh-icon-lucide";
-import {
-  Accordion,
-  AccordionItem,
-  AccordionPanel,
-  AccordionTrigger,
-  Button,
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "nsh-longbridge";
+import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import { ChatSlots, renderEmptyWorkspace } from "./WorkspaceContent";
 import { installActions, shellActions } from "./actions";
 import { commands } from "./commands";
 import { keyOf, type Anchor, type ChatActions, type WorkbenchHost, type Target } from "./contracts";
@@ -224,7 +208,6 @@ import {
 } from "./RightWorkbenchTabBar";
 import {
   BREAKPOINTS,
-  iconClassFor,
   workspaceHeaderPaddingLeft,
 } from "../ui-kit/design";
 import { surfacePalette, tokens } from "../ui-kit/desktopTokens";
@@ -2967,129 +2950,331 @@ export function AppShell(props: AppShellProps) {
     }
   };
 
-  const renderEmptyWorkspace = () => {
-    const phase = connectionPhase();
-    const scheme = colorScheme();
-    const palette = surfacePalette(scheme);
-    if (phase === "offline") {
-      return (
-        <View
-          testID="workspace.offline"
-          style={{
-            flex: 1,
-            alignItems: "center",
-            justifyContent: "center",
-            padding: tokens.spacing.xl,
-          }}
-        >
-          <View style={{ width: "100%", maxWidth: 420, gap: tokens.spacing.md }}>
-            <Empty>
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <Icon icon={WifiOff} size={20} class={iconClassFor(scheme, "muted")} />
-                </EmptyMedia>
-                <EmptyTitle>{tr("AReaL background service is offline")}</EmptyTitle>
-                <EmptyDescription>
-                  {tr("Unable to reach the local AReaL service right now. Your conversations and unsent drafts are safely preserved on disk. Reconnect to resume.")}</EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <View style={{ flexDirection: "row", justifyContent: "center" }}>
-                  <Button
-                    variant="default"
-                    size="md"
-                    testID="connection.reconnect"
-                    onPress={reconnect}
-                  >
-                    {tr("Reconnect")}</Button>
-                </View>
-              </EmptyContent>
-            </Empty>
-            {rawError() ? (
-              <View style={{ width: "100%", maxWidth: 340, alignSelf: "center" }}>
-                <Accordion
-                  value={detailsOpen()}
-                  onChange={(e) => detailsOpen.set(e.value)}
-                >
-                  <AccordionItem value="details">
-                    <AccordionTrigger
-                      testID="connection.details.toggle"
-                      labelStyle={{ fontSize: tokens.typography.meta, color: palette.muted }}
-                    >
-                      {tr("Technical details")}</AccordionTrigger>
-                    <AccordionPanel>
-                      <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
-                        {statusText(rawError())}
-                      </Text>
-                    </AccordionPanel>
-                  </AccordionItem>
-                </Accordion>
-              </View>
-            ) : null}
-          </View>
-        </View>
+  const renderChatSlot = () => {
+    const currentDraft = draftTarget();
+    if (currentDraft && !props.demo) {
+      activeChatInstanceId = 0;
+      openedThreadIdentity = null;
+      // 新建回执前可能先收到侧栏快照。引用候选只在打开草稿时取样，避免重挂载中断首发。
+      const draftProject = () => projects().find(p => p.projectId === currentDraft.project.projectId);
+      const draftGroup = untracked(() => groups()).find(
+        (g) => g.project.projectId === currentDraft.project.projectId,
       );
-    }
-    const primaryProject = groups()[0]?.name;
-    const hasAnyProject = groups().length > 0;
-    if (isProjectlessEmpty()) {
       return (
-        <ProjectlessEmptyComposer
+        <DraftComposerView
+          swarm={swarm}
           host={host}
-          canAddProject={canAddProject()}
-          busy={!!busy()}
-          onAddProject={() => void addProject()}
+          healthyConnection={() => connectionPhase() === "connected" ? connection : undefined}
+          project={currentDraft.project}
+          currentGeneration={() => draftProject() ? getLiveServiceGeneration(currentDraft.project.projectId) : null}
+          projectName={currentDraft.name}
+          sourceRoot={currentDraft.sourceRoot}
+          initialWorktreeOpen={!!currentDraft.project.continuedFrom}
+          initialText={currentDraft.initialText}
+          initialSubmission={currentDraft.initialSubmission}
+          initialSkillBinding={currentDraft.initialSkillBinding}
+          projectThreads={ordered(draftGroup?.rows ?? [], false, "updated_at").map((row) => ({
+            threadId: row.summary.id,
+            title: row.title,
+          }))}
+          projectCatalogRevision={() => draftProject()?.modelCatalogRevision}
+          modelsCatalogRevision={() => modelsCatalogRevision()}
           onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
-          state={projectless}
-          pickUploads={props.pickUploads}
-          onSubmit={submitProjectless}
+          onOpenWorktreeSettings={() => void openNativeSettingsWindow("worktree")}
+          onCancel={() => draftTarget.set(null)}
+          onCreated={async (created, preservedDraft, isCurrent, revealSwarm) => {
+            if (disposed) return false;
+            const remainder = currentDraft.initialSubmission?.remainder;
+            if (remainder) {
+              const draft = typeof preservedDraft === "string" ? { text: preservedDraft } : preservedDraft;
+              preservedDraft = { ...draft, text: (draft?.text ?? "") + remainder };
+            }
+            if (preservedDraft) await receiveCreatedDraft(threadStore, created, preservedDraft);
+            if (!isCurrent()) return false;
+            if (disposed || draftTarget() !== currentDraft) return true;
+            if (navEpoch === currentDraft.navEpoch && surfaceOwner() === "chat") {
+              if (revealSwarm) {
+                const launched = swarm.state().snapshot;
+                if (!revealNewSwarm(launched)) expandSwarm();
+              }
+              if (locate(groups(), created)) {
+                // flush 期间仍可输入或入队。旧修订不能卸载编辑器，交给同一次创建重新移交。
+                await select(created, () => {
+                  if (isCurrent()) return true;
+                  currentDraft.navEpoch = navEpoch;
+                  return false;
+                });
+                return isCurrent();
+              } else {
+                const serviceGeneration = getLiveServiceGeneration(created.projectId);
+                if (serviceGeneration) awaitingSummary = { target: created, nav: navEpoch, serviceGeneration };
+                openedThreadIdentity = null;
+                turns.set([]);
+                active.set(created);
+                syncActiveThreadGuard(keyOf(created));
+                draftTarget.set(null);
+                requestComposerFocus();
+                void host.refreshShell?.().catch(error => {
+                  if (!disposed && active() === created) notify(String(error));
+                });
+                return true;
+              }
+            }
+            draftTarget.set(null);
+            return true;
+          }}
         />
       );
     }
-    return (
-      <View
-        testID="workspace.empty"
-        style={{
-          flex: 1,
-          alignItems: "center",
-          justifyContent: "center",
-          padding: tokens.spacing.xl,
-        }}
-      >
-        <View style={{ width: "100%", maxWidth: 420 }}>
-          <Empty>
-            <EmptyHeader>
-              <Text style={{ fontSize: 26, fontWeight: "500", color: palette.text, textAlign: "center" }}>
-                {primaryProject ? tr("What should we build in {0}?", primaryProject) : tr("What would you like to build?")}
-              </Text>
-            </EmptyHeader>
-            <EmptyContent>
-              <View style={{ flexDirection: "row", justifyContent: "center", gap: tokens.spacing.sm }}>
-                {hasAnyProject ? (
-                  <Button
-                    variant="default"
-                    size="md"
-                    testID="empty.newConversation"
-                    disabled={!!busy()}
-                    onPress={newConversation}
-                  >
-                    {tr("New conversation")}
-                  </Button>
-                ) : (
-                  <Button
-                    variant="default"
-                    size="md"
-                    testID="empty.addProject"
-                    disabled={!canAddProject() || !!busy()}
-                    onPress={() => void addProject()}
-                  >
-                    {tr("Open project")}
-                  </Button>
-                )}
-              </View>
-            </EmptyContent>
-          </Empty>
+    if (!props.demo && startupVisible()) return null;
+    const target = active();
+    const _openNonce = chatOpenNonce();
+    void _openNonce;
+    if (!target) {
+      activeChatInstanceId = 0;
+      openedThreadIdentity = null;
+      return props.demo ? (
+        <View style={{ flex: 1, padding: tokens.spacing.lg }}>
+          <Text style={{ color: surfacePalette(colorScheme()).muted }}>{statusText(status())}</Text>
+          <SurfaceButton label={tr("Reconnect")} onPress={reconnect} />
         </View>
-      </View>
+      ) : (
+        renderEmptyWorkspace({
+          connectionPhase, groups, newConversation, rawError, detailsOpen, reconnect,
+          busy, canAddProject, addProject, isProjectlessEmpty,
+          projectlessComposer: () => (
+            <ProjectlessEmptyComposer
+              host={host}
+              canAddProject={canAddProject()}
+              busy={!!busy()}
+              onAddProject={() => void addProject()}
+              onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
+              state={projectless}
+              pickUploads={props.pickUploads}
+              onSubmit={submitProjectless}
+            />
+          ),
+        })
+      );
+    }
+    const chatInstanceId = ++nextChatInstanceId;
+    activeChatInstanceId = chatInstanceId;
+    openedThreadIdentity = null;
+    openedThreadKey.set("");
+    // 工作台增量只更新候选列表，不能卸载正在激活的历史会话。
+    const activeGroup = () => groups().find((g) => g.project.projectId === target.projectId);
+    const targetThreadKey = keyOf(target);
+    // The list contains only the latest run. Read the selected task for older history jumps.
+    const scheduleId = pendingCoreJump?.navEpoch === navEpoch &&
+      pendingCoreJump.projectId === target.projectId && pendingCoreJump.threadId === target.threadId
+      ? pendingCoreJump.scheduleTaskId : undefined;
+    const schedules = hasHostSchedules(host) ? host.schedules : undefined;
+    const exactChrome = threadComposerChrome.get(targetThreadKey);
+    const fallbackChrome = projectComposerChrome.get(target.projectId) ?? lastComposerChrome;
+    const initialComposerChrome: ComposerChromeSnapshot | undefined = exactChrome
+      ? exactChrome
+      : fallbackChrome
+        ? {
+            permission: fallbackChrome.permission,
+            model: fallbackChrome.model,
+            effort: fallbackChrome.effort,
+            tier: fallbackChrome.tier,
+            catalog: fallbackChrome.catalog,
+            usage: { kind: "idle" },
+          }
+        : undefined;
+    return (
+      <Chat
+        worktreeModel={worktreeModel}
+        continueWorktree={() => openProjectDraft(workspaceProject()?.logicalProjectId ?? target.projectId, target.threadId)}
+        adapter={chatAdapter(target)}
+        onOpenScheduledTask={id => void openNativeTasksView(id)}
+        loadScheduledTasks={schedules && !scheduleDomain(host) ? async () => {
+          const rows = scheduleId
+            ? [(await schedules.call("schedules.read", { taskId: scheduleId })).task]
+            : (await schedules.call("schedules.list", {})).tasks;
+          return rows.filter(row => row.scopeKind === "project" && row.projectId === target.projectId &&
+            (!scheduleId || row.taskId === scheduleId) && row.runs.some(run => run.threadId === target.threadId))
+            .map(row => scheduleRow(row));
+        } : undefined}
+        initialComposerChrome={initialComposerChrome}
+        onComposerChromeChange={(chrome) => {
+          threadComposerChrome.set(targetThreadKey, chrome);
+          projectComposerChrome.set(target.projectId, chrome);
+          lastComposerChrome = chrome;
+        }}
+        swarm={swarm}
+        swarmAvailable={swarmAvailable}
+        expandSwarm={expandSwarm}
+        onSwarmLaunched={() => {
+          revealNewSwarm();
+        }}
+        coldProject={host.deferred?.() ? {
+          logicalProjectId: activeGroup()?.project.logicalProjectId,
+          kind: activeGroup()?.project.kind,
+          executionReady: activeGroup()?.project.executionReady,
+          summary: activeGroup()?.project.summaries?.items?.find((item) => item.id === target.threadId),
+        } : undefined}
+        host={host}
+        projectAlias={activeGroup()?.project.alias}
+        workbenchSourceId={chatSource()}
+        busyEnter={settingsNavigation()?.settings?.busyEnter === "steer" ? "steer" : "queue"}
+        projectThreads={ordered(activeGroup()?.rows ?? [], false, "updated_at").map((row) => ({
+          threadId: row.summary.id,
+          title: row.title,
+        }))}
+        modelsCatalogRevision={() => modelsCatalogRevision()}
+        onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
+        onOpenForkThread={async ({ projectId, threadId, sourceThreadId }) => {
+          const serviceGeneration = getLiveServiceGeneration(projectId);
+          if (!serviceGeneration || activeChatInstanceId !== chatInstanceId || sourceThreadId !== target.threadId) return false;
+          const nav = ++navEpoch;
+          const child = { projectId, threadId };
+          awaitingSummary = { target: child, nav, serviceGeneration };
+          const opened = await openResolvedThreadFromNativeTasks({
+            ...child, serviceGeneration, expectedNavEpoch: nav,
+          }).catch(() => false);
+          if (!opened && !disposed && navEpoch === nav && active()?.threadId === threadId && active()?.projectId === projectId) {
+            awaitingSummary = undefined;
+            active.set(target);
+            syncActiveThreadGuard(keyOf(target));
+          }
+          return opened;
+        }}
+        onOpenSideThread={({ threadId }) => {
+          const key = keyOf(target);
+          const parent = getSideParentOwner(key);
+          const prev = parent.getSelection();
+          parent.setSelection({
+            mode: "thread",
+            sideId: threadId,
+          });
+          if (mountedSide() && (prev?.mode !== "thread" || prev.sideId !== threadId)) {
+            sideMountNonce.update((n) => n + 1);
+          }
+          inspectorMode.set("side");
+          inspectorOpen.set(true);
+        }}
+        workspaceRoot={activeGroup()?.project.workspace}
+        hostMediaLoader={props.hostMediaLoader}
+        externalFileOps={threadFileOps(target)}
+        onOpenFile={(filePath, line) => {
+          filesTarget.set({ path: filePath, line, requestId: ++fileSelection.id });
+          inspectorMode.set("files");
+          inspectorOpen.set(true);
+        }}
+        onOpenReview={(turnId, filePath) => {
+          fileSelection.id++;
+          reviewTarget.set({ turnId, path: filePath, requestId: ++targetRequestSeq });
+          inspectorMode.set("changes");
+          inspectorOpen.set(true);
+        }}
+        findOpen={findOpen()}
+        findStepSignal={step()}
+        onFindOpen={() => {
+          preOverlayToken = focusGuard.captureToken();
+          focusGuard.setFirstResponder("find");
+          findOpen.set(true);
+        }}
+        onFindClose={() => {
+          findOpen.set(false);
+          focusGuard.setFirstResponder("other");
+          const token = preOverlayToken ?? focusGuard.captureToken();
+          preOverlayToken = undefined;
+          requestComposerFocus(token);
+        }}
+        focusComposerSignal={focus()}
+        focusComposerRequest={focusRequest()}
+        focusGuard={focusGuard}
+        onComposingChange={(composing, owner = "composer") =>
+          focusGuard.setComposing(composing, owner)
+        }
+        onFocusAreaChange={(area) => {
+          focusGuard.setFirstResponder(area);
+          if (area === "composer") {
+            overviewOpen.set(false);
+          }
+        }}
+        onAnchorChange={(anchor) => {
+          if (active() === target) anchors.set(keyOf(target), anchor);
+        }}
+        restoreAnchor={
+          anchors.has(keyOf(target))
+            ? { threadId: target.threadId, ...anchors.get(keyOf(target))! }
+            : null
+        }
+        projectId={target.projectId}
+        threadId={target.threadId}
+        onComposerObserver={(handle) => {
+          if (activeChatInstanceId === chatInstanceId) composerMountGen++;
+          if (handle && activeChatInstanceId === chatInstanceId)
+            activeComposer = { instance: chatInstanceId, key: keyOf(target), handle };
+          else if (!handle && activeComposer?.instance === chatInstanceId)
+            activeComposer = undefined;
+          props.browserObserver?.onComposerReady?.(keyOf(target), handle);
+        }}
+        onDispose={() => {
+          if (openedThreadIdentity?.chatInstanceId === chatInstanceId) {
+            openedThreadIdentity = null;
+          }
+          if (activeChatInstanceId === chatInstanceId) {
+            openedThreadKey.set("");
+            activeChatInstanceId = 0;
+          }
+        }}
+        onSessionOpened={(res) => {
+          if (
+            !disposed &&
+            activeChatInstanceId === chatInstanceId &&
+            surfaceOwner() === "chat"
+          ) {
+            openedThreadKey.set(
+              res.ok ? keyOf({ projectId: res.projectId, threadId: res.threadId }) : "",
+            );
+            if (
+              res.ok &&
+              res.serviceGeneration &&
+              res.connectionId &&
+              res.gatewayGeneration
+            ) {
+              openedThreadIdentity = {
+                chatInstanceId,
+                projectId: res.projectId,
+                serviceGeneration: res.serviceGeneration,
+                threadId: res.threadId,
+                connectionId: res.connectionId,
+                gatewayGeneration: res.gatewayGeneration,
+              };
+            } else {
+              openedThreadIdentity = null;
+            }
+          }
+          if (
+            pendingCoreJump &&
+            !pendingCoreJump.settled &&
+            pendingCoreJump.projectId === res.projectId &&
+            pendingCoreJump.threadId === res.threadId
+          ) {
+            const matched =
+              res.ok &&
+              activeChatInstanceId === chatInstanceId &&
+              res.serviceGeneration === pendingCoreJump.serviceGeneration &&
+              navEpoch === pendingCoreJump.navEpoch &&
+              surfaceOwner() === "chat";
+            settleCoreJump(pendingCoreJump, matched);
+          }
+        }}
+        demo={props.demo}
+        store={threadStore}
+        onBenchmarkMetrics={(next) => metrics.set(next)}
+        capabilities={
+          props.adapter.authority?.()?.capabilities ?? {
+            canSend: true,
+            canLoadHistory: false,
+            canCheckReceipt: true,
+          }
+        }
+      />
     );
   };
 
@@ -3287,381 +3472,13 @@ export function AppShell(props: AppShellProps) {
           <SwarmHeader swarm={swarm} expand={swarmVisible() ? undefined : expandSwarm} />
         ) : null}
         <View class="flex-1 min-w-0 min-h-0 relative">
-        {/* 固定双槽位（生产态由持久化 Chat 槽在前、启动草稿槽在后；demo 态直出不增包装层以守住布局预算）：
-            配合 batch() 原子提交，确保逆序 AX 遍历与首帧交接在任意时序交错下均不会丢失输入框。 */}
-        {(() => {
-          const renderChatSlot = () => {
-          const currentDraft = draftTarget();
-          if (currentDraft && !props.demo) {
-            activeChatInstanceId = 0;
-            openedThreadIdentity = null;
-            // 新建回执前可能先收到侧栏快照。引用候选只在打开草稿时取样，避免重挂载中断首发。
-            const draftProject = () => projects().find(p => p.projectId === currentDraft.project.projectId);
-            const draftGroup = untracked(() => groups()).find(
-              (g) => g.project.projectId === currentDraft.project.projectId,
-            );
-            return (
-              <DraftComposerView
-                swarm={swarm}
-                host={host}
-                healthyConnection={() => connectionPhase() === "connected" ? connection : undefined}
-                project={currentDraft.project}
-                currentGeneration={() => draftProject() ? getLiveServiceGeneration(currentDraft.project.projectId) : null}
-                projectName={currentDraft.name}
-                sourceRoot={currentDraft.sourceRoot}
-                initialWorktreeOpen={!!currentDraft.project.continuedFrom}
-                initialText={currentDraft.initialText}
-                initialSubmission={currentDraft.initialSubmission}
-                initialSkillBinding={currentDraft.initialSkillBinding}
-                projectThreads={ordered(draftGroup?.rows ?? [], false, "updated_at").map((row) => ({
-                  threadId: row.summary.id,
-                  title: row.title,
-                }))}
-                projectCatalogRevision={() => draftProject()?.modelCatalogRevision}
-                modelsCatalogRevision={() => modelsCatalogRevision()}
-                onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
-                onOpenWorktreeSettings={() => void openNativeSettingsWindow("worktree")}
-                onCancel={() => draftTarget.set(null)}
-                onCreated={async (created, preservedDraft, isCurrent, revealSwarm) => {
-                  if (disposed) return false;
-                  const remainder = currentDraft.initialSubmission?.remainder;
-                  if (remainder) {
-                    const draft = typeof preservedDraft === "string" ? { text: preservedDraft } : preservedDraft;
-                    preservedDraft = { ...draft, text: (draft?.text ?? "") + remainder };
-                  }
-                  if (preservedDraft) await receiveCreatedDraft(threadStore, created, preservedDraft);
-                  if (!isCurrent()) return false;
-                  if (disposed || draftTarget() !== currentDraft) return true;
-                  if (navEpoch === currentDraft.navEpoch && surfaceOwner() === "chat") {
-                    if (revealSwarm) {
-                      const launched = swarm.state().snapshot;
-                      if (!revealNewSwarm(launched)) expandSwarm();
-                    }
-                    if (locate(groups(), created)) {
-                      // flush 期间仍可输入或入队。旧修订不能卸载编辑器，交给同一次创建重新移交。
-                      await select(created, () => {
-                        if (isCurrent()) return true;
-                        currentDraft.navEpoch = navEpoch;
-                        return false;
-                      });
-                      return isCurrent();
-                    } else {
-                      const serviceGeneration = getLiveServiceGeneration(created.projectId);
-                      if (serviceGeneration) awaitingSummary = { target: created, nav: navEpoch, serviceGeneration };
-                      openedThreadIdentity = null;
-                      turns.set([]);
-                      active.set(created);
-                      syncActiveThreadGuard(keyOf(created));
-                      draftTarget.set(null);
-                      requestComposerFocus();
-                      void host.refreshShell?.().catch(error => {
-                        if (!disposed && active() === created) notify(String(error));
-                      });
-                      return true;
-                    }
-                  }
-                  draftTarget.set(null);
-                  return true;
-                }}
-              />
-            );
-          }
-          if (!props.demo && startupVisible()) return null;
-          const target = active();
-          const _openNonce = chatOpenNonce();
-          void _openNonce;
-          if (!target) {
-            activeChatInstanceId = 0;
-            openedThreadIdentity = null;
-            return props.demo ? (
-              <View style={{ flex: 1, padding: tokens.spacing.lg }}>
-                <Text style={{ color: surfacePalette(colorScheme()).muted }}>{statusText(status())}</Text>
-                <SurfaceButton label={tr("Reconnect")} onPress={reconnect} />
-              </View>
-            ) : (
-              renderEmptyWorkspace()
-            );
-          }
-          const chatInstanceId = ++nextChatInstanceId;
-          activeChatInstanceId = chatInstanceId;
-          openedThreadIdentity = null;
-          openedThreadKey.set("");
-          // 工作台增量只更新候选列表，不能卸载正在激活的历史会话。
-          const activeGroup = () => groups().find((g) => g.project.projectId === target.projectId);
-          const targetThreadKey = keyOf(target);
-          // The list contains only the latest run. Read the selected task for older history jumps.
-          const scheduleId = pendingCoreJump?.navEpoch === navEpoch &&
-            pendingCoreJump.projectId === target.projectId && pendingCoreJump.threadId === target.threadId
-            ? pendingCoreJump.scheduleTaskId : undefined;
-          const schedules = hasHostSchedules(host) ? host.schedules : undefined;
-          const exactChrome = threadComposerChrome.get(targetThreadKey);
-          const fallbackChrome = projectComposerChrome.get(target.projectId) ?? lastComposerChrome;
-          const initialComposerChrome: ComposerChromeSnapshot | undefined = exactChrome
-            ? exactChrome
-            : fallbackChrome
-              ? {
-                  permission: fallbackChrome.permission,
-                  model: fallbackChrome.model,
-                  effort: fallbackChrome.effort,
-                  tier: fallbackChrome.tier,
-                  catalog: fallbackChrome.catalog,
-                  usage: { kind: "idle" },
-                }
-              : undefined;
-          return (
-            <Chat
-              worktreeModel={worktreeModel}
-              continueWorktree={() => openProjectDraft(workspaceProject()?.logicalProjectId ?? target.projectId, target.threadId)}
-              adapter={chatAdapter(target)}
-              onOpenScheduledTask={id => void openNativeTasksView(id)}
-              loadScheduledTasks={schedules && !scheduleDomain(host) ? async () => {
-                const rows = scheduleId
-                  ? [(await schedules.call("schedules.read", { taskId: scheduleId })).task]
-                  : (await schedules.call("schedules.list", {})).tasks;
-                return rows.filter(row => row.scopeKind === "project" && row.projectId === target.projectId &&
-                  (!scheduleId || row.taskId === scheduleId) && row.runs.some(run => run.threadId === target.threadId))
-                  .map(row => scheduleRow(row));
-              } : undefined}
-              initialComposerChrome={initialComposerChrome}
-              onComposerChromeChange={(chrome) => {
-                threadComposerChrome.set(targetThreadKey, chrome);
-                projectComposerChrome.set(target.projectId, chrome);
-                lastComposerChrome = chrome;
-              }}
-              swarm={swarm}
-              swarmAvailable={swarmAvailable}
-              expandSwarm={expandSwarm}
-              onSwarmLaunched={() => {
-                revealNewSwarm();
-              }}
-              coldProject={host.deferred?.() ? {
-                logicalProjectId: activeGroup()?.project.logicalProjectId,
-                kind: activeGroup()?.project.kind,
-                executionReady: activeGroup()?.project.executionReady,
-                summary: activeGroup()?.project.summaries?.items?.find((item) => item.id === target.threadId),
-              } : undefined}
-              host={host}
-              projectAlias={activeGroup()?.project.alias}
-              workbenchSourceId={chatSource()}
-              busyEnter={settingsNavigation()?.settings?.busyEnter === "steer" ? "steer" : "queue"}
-              projectThreads={ordered(activeGroup()?.rows ?? [], false, "updated_at").map((row) => ({
-                threadId: row.summary.id,
-                title: row.title,
-              }))}
-              modelsCatalogRevision={() => modelsCatalogRevision()}
-              onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
-              onOpenForkThread={async ({ projectId, threadId, sourceThreadId }) => {
-                const serviceGeneration = getLiveServiceGeneration(projectId);
-                if (!serviceGeneration || activeChatInstanceId !== chatInstanceId || sourceThreadId !== target.threadId) return false;
-                const nav = ++navEpoch;
-                const child = { projectId, threadId };
-                awaitingSummary = { target: child, nav, serviceGeneration };
-                const opened = await openResolvedThreadFromNativeTasks({
-                  ...child, serviceGeneration, expectedNavEpoch: nav,
-                }).catch(() => false);
-                if (!opened && !disposed && navEpoch === nav && active()?.threadId === threadId && active()?.projectId === projectId) {
-                  awaitingSummary = undefined;
-                  active.set(target);
-                  syncActiveThreadGuard(keyOf(target));
-                }
-                return opened;
-              }}
-              onOpenSideThread={({ threadId }) => {
-                const key = keyOf(target);
-                const parent = getSideParentOwner(key);
-                const prev = parent.getSelection();
-                parent.setSelection({
-                  mode: "thread",
-                  sideId: threadId,
-                });
-                if (mountedSide() && (prev?.mode !== "thread" || prev.sideId !== threadId)) {
-                  sideMountNonce.update((n) => n + 1);
-                }
-                inspectorMode.set("side");
-                inspectorOpen.set(true);
-              }}
-              workspaceRoot={activeGroup()?.project.workspace}
-              hostMediaLoader={props.hostMediaLoader}
-              externalFileOps={threadFileOps(target)}
-              onOpenFile={(filePath, line) => {
-                filesTarget.set({ path: filePath, line, requestId: ++fileSelection.id });
-                inspectorMode.set("files");
-                inspectorOpen.set(true);
-              }}
-              onOpenReview={(turnId, filePath) => {
-                fileSelection.id++;
-                reviewTarget.set({ turnId, path: filePath, requestId: ++targetRequestSeq });
-                inspectorMode.set("changes");
-                inspectorOpen.set(true);
-              }}
-              findOpen={findOpen()}
-              findStepSignal={step()}
-              onFindOpen={() => {
-                preOverlayToken = focusGuard.captureToken();
-                focusGuard.setFirstResponder("find");
-                findOpen.set(true);
-              }}
-              onFindClose={() => {
-                findOpen.set(false);
-                focusGuard.setFirstResponder("other");
-                const token = preOverlayToken ?? focusGuard.captureToken();
-                preOverlayToken = undefined;
-                requestComposerFocus(token);
-              }}
-              focusComposerSignal={focus()}
-              focusComposerRequest={focusRequest()}
-              focusGuard={focusGuard}
-              onComposingChange={(composing, owner = "composer") =>
-                focusGuard.setComposing(composing, owner)
-              }
-              onFocusAreaChange={(area) => {
-                focusGuard.setFirstResponder(area);
-                if (area === "composer") {
-                  overviewOpen.set(false);
-                }
-              }}
-              onAnchorChange={(anchor) => {
-                if (active() === target) anchors.set(keyOf(target), anchor);
-              }}
-              restoreAnchor={
-                anchors.has(keyOf(target))
-                  ? { threadId: target.threadId, ...anchors.get(keyOf(target))! }
-                  : null
-              }
-              projectId={target.projectId}
-              threadId={target.threadId}
-              onComposerObserver={(handle) => {
-                if (activeChatInstanceId === chatInstanceId) composerMountGen++;
-                if (handle && activeChatInstanceId === chatInstanceId)
-                  activeComposer = { instance: chatInstanceId, key: keyOf(target), handle };
-                else if (!handle && activeComposer?.instance === chatInstanceId)
-                  activeComposer = undefined;
-                props.browserObserver?.onComposerReady?.(keyOf(target), handle);
-              }}
-              onDispose={() => {
-                if (openedThreadIdentity?.chatInstanceId === chatInstanceId) {
-                  openedThreadIdentity = null;
-                }
-                if (activeChatInstanceId === chatInstanceId) {
-                  openedThreadKey.set("");
-                  activeChatInstanceId = 0;
-                }
-              }}
-              onSessionOpened={(res) => {
-                if (
-                  !disposed &&
-                  activeChatInstanceId === chatInstanceId &&
-                  surfaceOwner() === "chat"
-                ) {
-                  openedThreadKey.set(
-                    res.ok ? keyOf({ projectId: res.projectId, threadId: res.threadId }) : "",
-                  );
-                  if (
-                    res.ok &&
-                    res.serviceGeneration &&
-                    res.connectionId &&
-                    res.gatewayGeneration
-                  ) {
-                    openedThreadIdentity = {
-                      chatInstanceId,
-                      projectId: res.projectId,
-                      serviceGeneration: res.serviceGeneration,
-                      threadId: res.threadId,
-                      connectionId: res.connectionId,
-                      gatewayGeneration: res.gatewayGeneration,
-                    };
-                  } else {
-                    openedThreadIdentity = null;
-                  }
-                }
-                if (
-                  pendingCoreJump &&
-                  !pendingCoreJump.settled &&
-                  pendingCoreJump.projectId === res.projectId &&
-                  pendingCoreJump.threadId === res.threadId
-                ) {
-                  const matched =
-                    res.ok &&
-                    activeChatInstanceId === chatInstanceId &&
-                    res.serviceGeneration === pendingCoreJump.serviceGeneration &&
-                    navEpoch === pendingCoreJump.navEpoch &&
-                    surfaceOwner() === "chat";
-                  settleCoreJump(pendingCoreJump, matched);
-                }
-              }}
-              demo={props.demo}
-              store={threadStore}
-              onBenchmarkMetrics={(next) => metrics.set(next)}
-              capabilities={
-                props.adapter.authority?.()?.capabilities ?? {
-                  canSend: true,
-                  canLoadHistory: false,
-                  canCheckReceipt: true,
-                }
-              }
-            />
-          );
-          };
-          return props.demo ? (
-            <>{() => renderChatSlot()}</>
-          ) : (
-            <View
-              style={
-                startupVisible() && !draftTarget()
-                  ? { height: 0, overflow: "hidden" }
-                  : { flex: 1 }
-              }
-            >
-              {() => renderChatSlot()}
-            </View>
-          );
-        })()}
-        {!props.demo ? (
-          <View
-            style={
-              startupVisible() && !draftTarget()
-                ? { flex: 1 }
-                : { height: 0, overflow: "hidden" }
-            }
-          >
-            {() =>
-              startupVisible() && !draftTarget() ? (
-                <View testID="workspace.connecting" style={{ flex: 1, justifyContent: "flex-end", alignItems: "center", padding: 20 }}>
-                  <View style={{
-                    width: "100%", maxWidth: BREAKPOINTS.chatTrackWidth, padding: 12,
-                    borderWidth: 1, borderRadius: 20, borderColor: surfacePalette(colorScheme()).border,
-                    backgroundColor: surfacePalette(colorScheme()).surface,
-                  }}>
-                    <Input testID="workspace.startupDraft" role="textbox" multiline submitBehavior="newline"
-                      accessibilityLabel={tr("New conversation")} placeholder={tr("Ask anything...")}
-                      value={startupText()}
-                      onCompositionChange={e => setStartupComposing(e.composing)}
-                      onChange={e => {
-                        startupText.set(e.value);
-                        startupEditing.set(e.value.length > 0 || startupComposing());
-                      }}
-                      style={{ minHeight: 40, fontSize: tokens.typography.body, color: surfacePalette(colorScheme()).text }} />
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <Text style={{ flex: 1, fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
-                        {() => connectionPhase() === "connecting" ? tr("Connecting to AReaL…") :
-                          groups().find(g => g.project.projectId === active()?.projectId)?.name ?? groups()[0]?.name ?? ""}
-                      </Text>
-                      {() => connectionPhase() === "connected" ? (
-                        <Button variant="ghost" size="sm" disabled={startupComposing()} onPress={() => {
-                          startupText.set("");
-                          startupEditing.set(false);
-                        }}>{tr("Discard")}</Button>
-                      ) : null}
-                      <Button testID="workspace.startDraft" size="sm"
-                        disabled={connectionPhase() !== "connected" || startupComposing() || !groups().length}
-                        onPress={newConversation}>{tr("New conversation")}</Button>
-                    </View>
-                  </View>
-                </View>
-              ) : null
-            }
-          </View>
-        ) : null}
+        <ChatSlots
+          demo={props.demo} renderChatSlot={renderChatSlot}
+          startupVisible={startupVisible} draftTarget={draftTarget} active={active}
+          startupText={startupText} startupComposing={startupComposing}
+          setStartupComposing={setStartupComposing} startupEditing={startupEditing}
+          connectionPhase={connectionPhase} groups={groups} newConversation={newConversation}
+        />
         {() => props.slots?.surfaces?.(slotProps()) ?? null}
         {props.demo ? <Notices /> : null}
         {() => {
