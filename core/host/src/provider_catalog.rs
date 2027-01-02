@@ -408,6 +408,20 @@ impl Providers {
     ) -> Result<Value> {
         let _guard = self.writing.lock().await;
         let before = targets(host, source).context("RESOURCE_UNAVAILABLE")?;
+        // Resolve only after journal admission and under the ordinary provider write lock.
+        let mut imported;
+        let request = if request["operation"] == "importLocalSource" {
+            let options = host.gateway.workbench.utility_options(source)?;
+            let home = workbench_utility::inputs(&options)?.homedir;
+            imported = super::provider_local_detect::import(
+                home.as_deref(),
+                request["localSource"].as_str().context("INVALID_PARAMS")?,
+            )?;
+            imported["expectedRevision"] = request["expectedRevision"].clone();
+            &imported
+        } else {
+            request
+        };
         let saved = super::provider_config::write(host, source, command, owner, request).await?;
         let revision = saved["revision"].as_str().context("INVALID_RESPONSE")?;
         let mut recorded = 0;

@@ -1,0 +1,171 @@
+//! Local desktop only. Never accept a path, probe URL, or credential destination from a client.
+use anyhow::{Context, Result};
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use std::{io::Read, path::Path, time::Duration};
+
+const ENV: &[(&str, &str)] = &[
+    ("openai-api", "OPENAI_API_KEY"),
+    ("deepseek", "DEEPSEEK_API_KEY"),
+    ("openrouter", "OPENROUTER_API_KEY"),
+    ("gemini-openai", "GEMINI_API_KEY"),
+    ("xai-api", "XAI_API_KEY"),
+    ("moonshot", "MOONSHOT_API_KEY"),
+    ("alibaba-intl", "DASHSCOPE_API_KEY"),
+];
+const SERVERS: [(&str, u16, &str, &str); 3] = [
+    ("ollama", 11434, "/api/tags", "models"),
+    ("lmstudio", 1234, "/v1/models", "data"),
+    ("magpie-local", 3425, "/v1/models", "data"),
+];
+const TIMEOUT: Duration = Duration::from_millis(800);
+fn valid(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 16384 && value.bytes().all(|b| b.is_ascii_graphic())
+}
+
+enum Codex {
+    Key(String),
+    Subscription,
+}
+fn codex(home: &Path) -> Option<Codex> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = home.join(".codex");
+    if !dir.symlink_metadata().ok()?.is_dir() {
+        return None;
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join("auth.json"))
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    if file.take(65537).read_to_end(&mut bytes).ok()? > 65536 {
+        return None;
+    }
+    let auth: Value = serde_json::from_slice(&bytes).ok()?;
+    if let Some(key) = auth["OPENAI_API_KEY"].as_str().filter(|s| valid(s)) {
+        return Some(Codex::Key(key.into()));
+    }
+    // ChatGPT OAuth tokens are not OpenAI platform keys. Never forward them to an API endpoint.
+    ["access_token", "refresh_token"]
+        .iter()
+        .all(|field| auth["tokens"][field].as_str().is_some_and(valid))
+        .then_some(Codex::Subscription)
+}
+
+async fn probe(client: &reqwest::Client, port: u16, path: &str, field: &str) -> Option<()> {
+    let response = client
+        .get(format!("http://127.0.0.1:{port}{path}"))
+        .send()
+        .await
+        .ok()?;
+    if response.status() != reqwest::StatusCode::OK {
+        return None;
+    }
+    let mut body = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.ok()?;
+        if body.len() + chunk.len() > 4 * 1024 * 1024 {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let value: Value = serde_json::from_slice(&body).ok()?;
+    (!value[field].as_array()?.is_empty()).then_some(())
+}
+
+async fn servers(ports: [u16; 3]) -> Vec<Value> {
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(TIMEOUT)
+        .build()
+    else {
+        return vec![];
+    };
+    let probes = SERVERS
+        .iter()
+        .zip(ports)
+        .map(|(&(provider, _, path, field), port)| {
+            let client = &client;
+            async move {
+                tokio::time::timeout(TIMEOUT, probe(client, port, path, field))
+                    .await
+                    .ok()??;
+                Some(json!({"providerId":provider,"source":"server"}))
+            }
+        });
+    futures_util::future::join_all(probes)
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+fn credentials(home: Option<&Path>, env: impl Fn(&str) -> Option<String>) -> Vec<Value> {
+    let mut rows: Vec<_> = ENV
+        .iter()
+        .filter(|(_, name)| env(name).is_some_and(|key| valid(&key)))
+        .map(|(id, name)| json!({"providerId":id,"envVar":name}))
+        .collect();
+    if let Some(auth) = home.and_then(codex) {
+        let id = match auth {
+            Codex::Key(_) => "openai-api",
+            Codex::Subscription => "chatgpt-siwc",
+        };
+        rows.push(json!({"providerId":id,"source":"codex-cli"}));
+    }
+    rows
+}
+
+pub(super) async fn detect(principal: &str, home: Option<std::path::PathBuf>) -> Vec<Value> {
+    if principal != "local-desktop" {
+        return vec![];
+    }
+    let local = tokio::task::spawn_blocking(move || {
+        credentials(home.as_deref(), |name| std::env::var(name).ok())
+    });
+    let (mut rows, local) = tokio::join!(
+        servers(SERVERS.map(|(_, port, _, _)| port)),
+        tokio::time::timeout(TIMEOUT, local)
+    );
+    if let Ok(Ok(found)) = local {
+        rows.extend(found);
+    }
+    rows
+}
+
+pub(super) fn import(home: Option<&Path>, name: &str) -> Result<Value> {
+    let (id, key) = if name == "codex-cli" {
+        let Some(Codex::Key(key)) = home.and_then(codex) else {
+            anyhow::bail!("PROVIDER_CREDENTIAL_UNAVAILABLE")
+        };
+        ("openai-api", key)
+    } else {
+        let (id, _) = ENV
+            .iter()
+            .find(|(_, var)| *var == name)
+            .context("INVALID_PARAMS")?;
+        let key = std::env::var(name)
+            .ok()
+            .filter(|k| valid(k))
+            .context("PROVIDER_CREDENTIAL_UNAVAILABLE")?;
+        (*id, key)
+    };
+    let definitions: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../schemas/provider-config/definitions.json"
+    ))?;
+    let preset = definitions
+        .iter()
+        .find(|p| p["id"] == id)
+        .context("INVALID_PARAMS")?;
+    Ok(
+        json!({"operation":"save","authentication":"apiKey","apiKey":key,"provider":{
+            "name":preset["name"],"baseUrl":preset["baseUrl"],"protocol":preset["protocol"],"models":preset["models"]
+        }}),
+    )
+}
