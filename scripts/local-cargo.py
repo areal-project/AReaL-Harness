@@ -12,11 +12,14 @@ import json
 import math
 import os
 from pathlib import Path
+import platform
 import re
+import shutil
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -37,9 +40,18 @@ LOCK_HELD_PGID_ENV = "AREAL_BUILD_LOCK_HELD_PGID"
 LOCK_HELD_PID_ENV = "AREAL_BUILD_LOCK_HELD_PID"
 LOCK_HELD_SLOT_ENV = "AREAL_BUILD_LOCK_HELD_SLOT"
 LOCK_TEST_BYPASS_ENV = "AREAL_BUILD_LOCK_TEST_BYPASS"
+LOCK_HOLD_THROUGH_TESTS_ENV = "AREAL_BUILD_LOCK_HOLD_THROUGH_TESTS"
+LOCK_RELEASE_FILE_ENV = "AREAL_BUILD_LOCK_RELEASE_FILE"
+LOCK_RELEASE_TOKEN_ENV = "AREAL_BUILD_LOCK_RELEASE_TOKEN"
+LOCK_NEXT_RUNNER_ENV = "AREAL_BUILD_LOCK_NEXT_RUNNER"
+LOCK_RUNNER_ENV_VAR_ENV = "AREAL_BUILD_LOCK_RUNNER_ENV_VAR"
 CARGO_SHIM_ACTIVE_ENV = "_AREAL_CARGO_SHIM_ACTIVE"
 CARGO_SHIM_DIR_ENV = "AREAL_CARGO_SHIM_DIR"
 SLOT_METADATA_SUFFIX = ".meta.json"
+TICKET_QUEUE_SUFFIX = ".tickets"
+TEST_RUNNER_HANDOFF_SCRIPT = ROOT / "scripts" / "cargo-test-runner.sh"
+_TICKET_NAME_RE = re.compile(r"^(\d{20})-(\d+)-[0-9a-f]{12}\.ticket$")
+_TARGET_TRIPLE_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 TRIVIAL_CARGO_ARGS = frozenset({"--version", "-V", "--help", "-h"})
 NON_COMPILING_CARGO_SUBCOMMANDS = frozenset(
     {
@@ -300,6 +312,133 @@ def is_non_compiling_cargo_invocation(args: Sequence[str]) -> bool:
     return False
 
 
+def _default_host_cargo_target() -> str | None:
+    machine = platform.machine().lower()
+    if sys.platform == "darwin":
+        if machine in {"arm64", "aarch64"}:
+            return "aarch64-apple-darwin"
+        if machine in {"x86_64", "amd64"}:
+            return "x86_64-apple-darwin"
+    elif sys.platform.startswith("linux"):
+        if machine in {"x86_64", "amd64"}:
+            return "x86_64-unknown-linux-gnu"
+        if machine in {"aarch64", "arm64"}:
+            return "aarch64-unknown-linux-gnu"
+    return None
+
+
+def _cargo_runner_env_var(target_triple: str | None) -> str | None:
+    if not target_triple:
+        return None
+    cleaned = target_triple.strip()
+    if not cleaned or not _TARGET_TRIPLE_RE.fullmatch(cleaned):
+        return None
+    normalized = cleaned.upper().replace("-", "_").replace(".", "_")
+    return f"CARGO_TARGET_{normalized}_RUNNER"
+
+
+def resolve_test_compile_handoff_runner_env(
+    cmd: Sequence[str],
+    *,
+    lock_exec: bool = False,
+    env: Mapping[str, str] | None = None,
+    runner_script: Path | None = None,
+) -> str | None:
+    """判定是否为可安全在测试执行阶段提前释放编译槽的 `cargo test` 调用，并返回对应的 Cargo runner 环境变量名。"""
+    if lock_exec or os.name != "posix" or not cmd:
+        return None
+    source = os.environ if env is None else env
+    if _is_truthy_env(source.get(LOCK_HOLD_THROUGH_TESTS_ENV)):
+        return None
+    exec_basename = _sanitize_basename(str(cmd[0]))
+    if exec_basename not in {"cargo", "cargo.exe"}:
+        return None
+
+    args = [str(tok) for tok in cmd[1:]]
+    idx = 0
+    total = len(args)
+    if idx < total and _CARGO_TOOLCHAIN_RE.fullmatch(args[idx]):
+        idx += 1
+    while idx < total:
+        tok = args[idx]
+        if tok == "--":
+            return None
+        if tok.startswith("-"):
+            step = _cargo_global_flag_step(args, idx)
+            if step is None:
+                return None
+            idx += step
+            continue
+        break
+
+    if idx >= total or args[idx] != "test":
+        return None
+
+    explicit_targets: list[str] = []
+    scan = idx + 1
+    while scan < total:
+        tok = args[scan]
+        if tok == "--":
+            break
+        if tok in {"--no-run", "--doc", "--help", "-h"}:
+            return None
+        if tok == "--target":
+            if scan + 1 >= total:
+                return None
+            explicit_targets.append(args[scan + 1])
+            scan += 2
+            continue
+        if tok.startswith("--target="):
+            explicit_targets.append(tok.split("=", 1)[1])
+        scan += 1
+
+    if len(explicit_targets) > 1:
+        return None
+
+    target_triple: str | None
+    if explicit_targets:
+        target_triple = explicit_targets[0]
+    else:
+        env_target = (source.get("CARGO_BUILD_TARGET") or "").strip()
+        target_triple = env_target or _default_host_cargo_target()
+
+    runner_var = _cargo_runner_env_var(target_triple)
+    if runner_var is None:
+        return None
+
+    script_path = TEST_RUNNER_HANDOFF_SCRIPT if runner_script is None else runner_script
+    script_str = os.fspath(script_path)
+    if any(ch.isspace() for ch in script_str):
+        return None
+    if not script_path.is_file() or not os.access(script_path, os.X_OK):
+        return None
+    return runner_var
+
+
+def _is_release_signal_ready(release_file: str, expected_token: str) -> bool:
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd: int | None = None
+    try:
+        fd = os.open(release_file, flags)
+        if not _is_safe_lock_fd(fd):
+            return False
+        raw = os.read(fd, 256)
+    except OSError:
+        return False
+    finally:
+        _close_quietly(fd)
+    try:
+        observed = raw.decode("ascii").strip()
+    except UnicodeDecodeError:
+        return False
+    return observed == expected_token
+
+
 def _summarize_cargo_command(cmd: Sequence[str], *, tool: str = "cargo") -> str:
     tokens = [tool]
     idx = 1
@@ -429,6 +568,231 @@ def _is_truthy_env(value: str | None) -> bool:
 
 def slot_metadata_path(prefix: str, slot_index: int) -> str:
     return f"{prefix}.{slot_index}{SLOT_METADATA_SUFFIX}"
+
+
+def ticket_queue_dir(prefix: str) -> str:
+    return f"{prefix}{TICKET_QUEUE_SUFFIX}"
+
+
+def _ensure_private_queue_dir(path: str) -> str:
+    """创建或校验当前用户独占的 0700 非符号链接 FIFO 票据队列目录。"""
+    try:
+        os.mkdir(path, 0o700)
+    except FileExistsError:
+        pass
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode):
+        raise OSError(errno.EPERM, f"unsafe ticket queue dir: {path}")
+    if hasattr(os, "geteuid") and st.st_uid != os.geteuid():
+        raise OSError(errno.EPERM, f"unsafe ticket queue dir owner: {path}")
+    if os.name == "posix" and (stat.S_IMODE(st.st_mode) & 0o7077) != 0:
+        raise OSError(errno.EPERM, f"unsafe ticket queue dir mode: {path}")
+    if not os.access(path, os.R_OK | os.W_OK | os.X_OK):
+        raise OSError(errno.EACCES, f"inaccessible ticket queue dir: {path}")
+    return path
+
+
+def _list_ticket_entries(tickets_dir: str) -> list[tuple[int, str]]:
+    entries: list[tuple[int, str]] = []
+    for name in os.listdir(tickets_dir):
+        match = _TICKET_NAME_RE.fullmatch(name)
+        if match is None:
+            continue
+        entries.append((int(match.group(1)), name))
+    entries.sort()
+    return entries
+
+
+def _read_queue_seq(queue_fd: int) -> int:
+    if not _is_safe_lock_fd(queue_fd):
+        return 0
+    try:
+        if hasattr(os, "pread"):
+            raw = os.pread(queue_fd, 64, 0)
+        else:
+            os.lseek(queue_fd, 0, os.SEEK_SET)
+            raw = os.read(queue_fd, 64)
+        value = int(raw.decode("ascii").strip())
+        return value if value >= 0 else 0
+    except (OSError, UnicodeDecodeError, ValueError):
+        return 0
+
+
+def _write_queue_seq(queue_fd: int, seq: int) -> None:
+    if not _is_safe_lock_fd(queue_fd):
+        return
+    try:
+        payload = f"{seq}\n".encode("ascii")
+        if hasattr(os, "pwrite"):
+            written = os.pwrite(queue_fd, payload, 0)
+        else:
+            os.lseek(queue_fd, 0, os.SEEK_SET)
+            written = os.write(queue_fd, payload)
+        if written == len(payload):
+            os.ftruncate(queue_fd, written)
+    except OSError:
+        pass
+
+
+def _release_fifo_ticket(ticket_fd: int | None, ticket_path: str | None) -> None:
+    """在仍持有票据 flock 期间安全摘除自身票据目录项，随后解锁并关闭 FD。"""
+    if ticket_fd is None:
+        return
+    if ticket_path is not None:
+        try:
+            fd_st = os.fstat(ticket_fd)
+            path_st = os.lstat(ticket_path)
+            if fd_st.st_ino == path_st.st_ino and _is_safe_private_stat(path_st):
+                os.unlink(ticket_path)
+        except OSError:
+            pass
+    try:
+        if fcntl is not None:
+            fcntl.flock(ticket_fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    _close_quietly(ticket_fd)
+
+
+def _has_live_ticket_ahead(tickets_dir: str, my_seq: int, my_name: str) -> bool:
+    """检查是否有序号更小的存活等待者；已退出或 SIGKILL 失锁的陈旧票据顺带自动清理。"""
+    assert fcntl is not None
+    open_flags = (
+        os.O_RDWR
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    for other_seq, other_name in _list_ticket_entries(tickets_dir):
+        if (other_seq, other_name) >= (my_seq, my_name):
+            break
+        other_path = os.path.join(tickets_dir, other_name)
+        probe_fd: int | None = None
+        locked = False
+        try:
+            probe_fd = os.open(other_path, open_flags)
+            if not _is_safe_lock_fd(probe_fd):
+                continue
+            try:
+                fcntl.flock(probe_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+            except OSError as exc:
+                if exc.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                    return True
+                continue
+            try:
+                fd_st = os.fstat(probe_fd)
+                path_st = os.lstat(other_path)
+                if fd_st.st_ino == path_st.st_ino and _is_safe_private_stat(path_st):
+                    os.unlink(other_path)
+            except OSError:
+                pass
+        except FileNotFoundError:
+            continue
+        except OSError:
+            continue
+        finally:
+            if probe_fd is not None:
+                if locked:
+                    try:
+                        fcntl.flock(probe_fd, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                _close_quietly(probe_fd)
+    return False
+
+
+def _count_live_tickets(prefix: str) -> int:
+    """只读统计票据队列中当前持有 flock 的存活等待者数量（不修改任何票据文件）。"""
+    if fcntl is None or os.name != "posix":
+        return 0
+    qdir = ticket_queue_dir(prefix)
+    try:
+        st = os.lstat(qdir)
+    except OSError:
+        return 0
+    if not stat.S_ISDIR(st.st_mode):
+        return 0
+    if hasattr(os, "geteuid") and st.st_uid != os.geteuid():
+        return 0
+    if (stat.S_IMODE(st.st_mode) & 0o7077) != 0:
+        return 0
+    try:
+        entries = _list_ticket_entries(qdir)
+    except OSError:
+        return 0
+    count = 0
+    for _seq, name in entries:
+        if _is_slot_locked(os.path.join(qdir, name)):
+            count += 1
+    return count
+
+
+def _mint_fifo_ticket(
+    queue_path: str,
+    tickets_dir: str,
+    *,
+    poll_interval_s: float,
+    sigs: list[int],
+    check_abort: Callable[[list[int]], None],
+    report_wait: Callable[[], None],
+) -> tuple[int, int, str, str]:
+    """在短持有的 queue 锁保护下分配严格单调 FIFO 票据，并在释放 queue 锁前先锁住自身票据 FD。"""
+    assert fcntl is not None
+    queue_fd: int | None = None
+    queue_locked = False
+    ticket_fd: int | None = None
+    ticket_path: str | None = None
+    mint_sleep_s = min(poll_interval_s, 0.01)
+    try:
+        queue_fd = _open_lock_fd(queue_path)
+        while not queue_locked:
+            check_abort(sigs)
+            try:
+                fcntl.flock(queue_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                queue_locked = True
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                    raise
+                time.sleep(mint_sleep_s)
+                check_abort(sigs)
+                report_wait()
+
+        _ensure_private_queue_dir(tickets_dir)
+        entries = _list_ticket_entries(tickets_dir)
+        max_existing = entries[-1][0] if entries else 0
+        next_seq = max(_read_queue_seq(queue_fd), max_existing) + 1
+        ticket_name = f"{next_seq:020d}-{os.getpid()}-{uuid.uuid4().hex[:12]}.ticket"
+        ticket_path = os.path.join(tickets_dir, ticket_name)
+        flags = (
+            os.O_CREAT
+            | os.O_EXCL
+            | os.O_RDWR
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+        )
+        ticket_fd = os.open(ticket_path, flags, 0o600)
+        os.set_inheritable(ticket_fd, False)
+        if not _is_safe_lock_fd(ticket_fd):
+            raise OSError(errno.EPERM, f"unsafe ticket file: {ticket_path}")
+        fcntl.flock(ticket_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _write_queue_seq(queue_fd, next_seq)
+        result = (ticket_fd, next_seq, ticket_name, ticket_path)
+        ticket_fd = None
+        ticket_path = None
+        return result
+    except BaseException:
+        _release_fifo_ticket(ticket_fd, ticket_path)
+        raise
+    finally:
+        if queue_fd is not None:
+            if queue_locked:
+                try:
+                    fcntl.flock(queue_fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            _close_quietly(queue_fd)
 
 
 def _derive_worktree_name(resolved_cwd: Path) -> str:
@@ -895,6 +1259,7 @@ def inspect_lock_slots(
         "prefix": prefix,
         "slots": slots,
         "queue_locked": _is_slot_locked(f"{prefix}.queue"),
+        "queued_waiters": _count_live_tickets(prefix),
         "active_count": active_count,
         "stale_count": stale_count,
         "slot_states": slot_states,
@@ -905,7 +1270,7 @@ def format_lock_status(status: Mapping[str, object]) -> str:
     lines = [
         f"local-cargo lock status: prefix={status['prefix']} slots={status['slots']} "
         f"active={status['active_count']} stale={status['stale_count']} "
-        f"queue_locked={status['queue_locked']}"
+        f"queue_locked={status['queue_locked']} queued={status.get('queued_waiters', 0)}"
     ]
     for entry in status.get("slot_states", []):
         if not isinstance(entry, Mapping):
@@ -1108,21 +1473,22 @@ def _acquire_build_slot_handle(
     received_signals: list[int] | None = None,
     wait_report_interval_s: float = DEFAULT_WAIT_REPORT_INTERVAL_SECS,
     emit_policy_diagnostic: bool = True,
-) -> Iterator[tuple[int | None, Callable[[int], None]]]:
-    """双阶段非饥饿 N 槽 flock 信号量：queue 锁保证 FIFO 队头不饥饿，slot 锁随进程退出/SIGKILL 由内核自动回收。"""
+) -> Iterator[tuple[int | None, Callable[[int], None], Callable[[], None]]]:
+    """严格 FIFO 票据排队 + N 槽 flock 信号量：按到达顺序逐一进槽，支持编译阶段提前释放与 SIGKILL/退出自动回收。"""
     decision = evaluate_build_lock_policy(env)
     if emit_policy_diagnostic and decision.diagnostic:
         _write_stderr(decision.diagnostic)
     if not decision.use_lock:
-        yield None, lambda _pgid: None
+        yield None, lambda _pgid: None, lambda: None
         return
     assert fcntl is not None
     slots = parse_build_slots(env)
     prefix = build_lock_prefix(env)
     queue_path = f"{prefix}.queue"
+    tickets_dir = ticket_queue_dir(prefix)
     tracked_ppid = os.getppid() if initial_ppid is None else initial_ppid
-    queue_fd: int | None = None
-    queue_locked = False
+    ticket_fd: int | None = None
+    ticket_path: str | None = None
     slot_fd: int | None = None
     slot_index: int | None = None
     sidecar_path: str | None = None
@@ -1170,24 +1536,44 @@ def _acquire_build_slot_handle(
         if sidecar_path is not None:
             _write_slot_sidecar_metadata(sidecar_path, slot_metadata)
 
+    def _release_slot() -> None:
+        nonlocal slot_fd, slot_index, sidecar_path, slot_metadata
+        if slot_fd is None:
+            return
+        fd_to_close = slot_fd
+        sidecar_to_clear = sidecar_path
+        slot_fd = None
+        slot_index = None
+        sidecar_path = None
+        slot_metadata = None
+        _clear_slot_metadata(fd_to_close)
+        if sidecar_to_clear is not None:
+            _clear_slot_sidecar_metadata(sidecar_to_clear)
+        try:
+            fcntl.flock(fd_to_close, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        _close_quietly(fd_to_close)
+
     try:
         with _install_signal_recorder(received_signals) as sigs:
             try:
-                queue_fd = _open_lock_fd(queue_path)
-                while not queue_locked:
-                    _check_wait_abort(sigs)
-                    try:
-                        fcntl.flock(queue_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        queue_locked = True
-                    except OSError as exc:
-                        if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
-                            raise
-                        time.sleep(poll_interval_s)
-                        _check_wait_abort(sigs)
-                        _maybe_report_wait()
+                ticket_fd, ticket_seq, ticket_name, ticket_path = _mint_fifo_ticket(
+                    queue_path,
+                    tickets_dir,
+                    poll_interval_s=poll_interval_s,
+                    sigs=sigs,
+                    check_abort=_check_wait_abort,
+                    report_wait=_maybe_report_wait,
+                )
 
                 while slot_fd is None:
                     _check_wait_abort(sigs)
+                    if _has_live_ticket_ahead(tickets_dir, ticket_seq, ticket_name):
+                        time.sleep(poll_interval_s)
+                        _check_wait_abort(sigs)
+                        _maybe_report_wait()
+                        continue
                     for idx in range(slots):
                         candidate_fd = _open_lock_fd(f"{prefix}.{idx}")
                         try:
@@ -1218,27 +1604,14 @@ def _acquire_build_slot_handle(
                 sidecar_path = None
                 slot_metadata = None
             finally:
-                if queue_fd is not None:
-                    if queue_locked:
-                        try:
-                            fcntl.flock(queue_fd, fcntl.LOCK_UN)
-                        except OSError:
-                            pass
-                    _close_quietly(queue_fd)
-                    queue_fd = None
+                _release_fifo_ticket(ticket_fd, ticket_path)
+                ticket_fd = None
+                ticket_path = None
             if unavailable_message:
                 _write_stderr(unavailable_message)
-        yield slot_index, _update_child_pgid
+        yield slot_index, _update_child_pgid, _release_slot
     finally:
-        if slot_fd is not None:
-            _clear_slot_metadata(slot_fd)
-            if sidecar_path is not None:
-                _clear_slot_sidecar_metadata(sidecar_path)
-            try:
-                fcntl.flock(slot_fd, fcntl.LOCK_UN)
-            except OSError:
-                pass
-            _close_quietly(slot_fd)
+        _release_slot()
 
 
 @contextmanager
@@ -1260,7 +1633,7 @@ def acquire_build_slot(
         initial_ppid=initial_ppid,
         received_signals=received_signals,
         wait_report_interval_s=wait_report_interval_s,
-    ) as (slot_index, _update_child_pgid):
+    ) as (slot_index, _update_child_pgid, _release_slot):
         yield slot_index
 
 
@@ -1349,6 +1722,8 @@ def _run_with_forwarded_signals(
     received_signals: list[int] | None = None,
     poll_interval_s: float = 0.05,
     on_child_started: Callable[[int], None] | None = None,
+    release_signal: tuple[str, str] | None = None,
+    on_release_signal: Callable[[], None] | None = None,
 ) -> tuple[int, str | None]:
     """父进程持有非继承 flock FD，在独立进程组运行子进程，并在信号/父进程丢失/超时时整组回收。
 
@@ -1358,6 +1733,7 @@ def _run_with_forwarded_signals(
     timeout_s = parse_build_lock_timeout(env)
     grace_s = parse_teardown_grace_secs(env)
     cmd_summary = summarize_command(cmd, lock_exec=lock_exec)
+    slot_released_early = False
 
     with _install_signal_recorder(received_signals) as sigs:
         if sigs:
@@ -1386,6 +1762,15 @@ def _run_with_forwarded_signals(
             while True:
                 returncode = proc.poll()
                 now = time.monotonic()
+
+                if (
+                    not slot_released_early
+                    and release_signal is not None
+                    and on_release_signal is not None
+                    and _is_release_signal_ready(release_signal[0], release_signal[1])
+                ):
+                    on_release_signal()
+                    slot_released_early = True
 
                 if sigs:
                     sig = sigs[0]
@@ -1511,7 +1896,7 @@ def _run_locked_command(
                 initial_ppid=initial_ppid,
                 received_signals=received_signals,
                 emit_policy_diagnostic=emit_policy_diagnostic,
-            ) as (slot_index, update_child_pgid):
+            ) as (slot_index, update_child_pgid, release_slot):
                 holder_pgid = os.getpgrp() if hasattr(os, "getpgrp") else os.getpid()
                 child_env = {
                     **os.environ,
@@ -1520,16 +1905,69 @@ def _run_locked_command(
                     LOCK_HELD_PID_ENV: str(os.getpid()),
                 }
                 child_env.pop(CARGO_SHIM_ACTIVE_ENV, None)
+                for key in (
+                    LOCK_RELEASE_FILE_ENV,
+                    LOCK_RELEASE_TOKEN_ENV,
+                    LOCK_NEXT_RUNNER_ENV,
+                    LOCK_RUNNER_ENV_VAR_ENV,
+                ):
+                    child_env.pop(key, None)
                 if slot_index is not None:
                     child_env[LOCK_HELD_SLOT_ENV] = str(slot_index)
-                returncode, teardown_message = _run_with_forwarded_signals(
-                    cmd,
-                    child_env,
-                    lock_exec=lock_exec,
-                    initial_ppid=initial_ppid,
-                    received_signals=received_signals,
-                    on_child_started=update_child_pgid,
+
+                handoff_dir: str | None = None
+                release_signal: tuple[str, str] | None = None
+                runner_var = (
+                    resolve_test_compile_handoff_runner_env(cmd, lock_exec=lock_exec, env=child_env)
+                    if slot_index is not None
+                    else None
                 )
+                if runner_var is not None:
+                    try:
+                        handoff_dir = tempfile.mkdtemp(prefix="areal-build-handoff-")
+                        release_file = os.path.join(handoff_dir, "compile-done.token")
+                        release_token = uuid.uuid4().hex
+                        handoff_script = os.fspath(TEST_RUNNER_HANDOFF_SCRIPT)
+                        existing_runner = (child_env.get(runner_var) or "").strip()
+                        if existing_runner:
+                            is_self_runner = existing_runner == handoff_script
+                            if not is_self_runner and not any(
+                                ch.isspace() for ch in existing_runner
+                            ):
+                                try:
+                                    is_self_runner = (
+                                        Path(existing_runner).resolve()
+                                        == TEST_RUNNER_HANDOFF_SCRIPT.resolve()
+                                    )
+                                except OSError:
+                                    is_self_runner = False
+                            if not is_self_runner:
+                                child_env[LOCK_NEXT_RUNNER_ENV] = existing_runner
+                        child_env[LOCK_RELEASE_FILE_ENV] = release_file
+                        child_env[LOCK_RELEASE_TOKEN_ENV] = release_token
+                        child_env[LOCK_RUNNER_ENV_VAR_ENV] = runner_var
+                        child_env[runner_var] = handoff_script
+                        release_signal = (release_file, release_token)
+                    except OSError:
+                        if handoff_dir is not None:
+                            shutil.rmtree(handoff_dir, ignore_errors=True)
+                            handoff_dir = None
+                        release_signal = None
+
+                try:
+                    returncode, teardown_message = _run_with_forwarded_signals(
+                        cmd,
+                        child_env,
+                        lock_exec=lock_exec,
+                        initial_ppid=initial_ppid,
+                        received_signals=received_signals,
+                        on_child_started=update_child_pgid,
+                        release_signal=release_signal,
+                        on_release_signal=release_slot,
+                    )
+                finally:
+                    if handoff_dir is not None:
+                        shutil.rmtree(handoff_dir, ignore_errors=True)
         except _SlotWaitAborted as exc:
             if exc.message:
                 _write_stderr(exc.message)
