@@ -1,0 +1,29 @@
+core/host/src/swarm/lifecycle.rs
+  s_c286f3e70a7864::t_6407ff066b25d9 249-259
+  s_c286f3e70a7864::t_792da996cc171b 187-192,201
+core/host/src/swarm.rs
+  s_c286f3e70a7864::t_ceeba0a353eca4 167-170,220,222-223,235-238,242-245,252,254-255,529
+core/host/src/swarm/native.rs
+  s_c286f3e70a7864::t_219d22df7579fd 149-152,166-176
+core/host/src/swarm/store.rs
+  s_c286f3e70a7864::t_a3b955484b78c4 32,35,59-69,111,125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "409d929d420e6db1d92b98b02536866d6dfa1021",
+  "prompts": {},
+  "sessions": {
+    "s_c286f3e70a7864": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d74f-d55e-79e0-8aa9-c429c8b87e90",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6407ff066b25d9": 1
+  }
+}
