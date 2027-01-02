@@ -1,26 +1,13 @@
 import { Text, View, colorScheme } from "nsh";
-import type { JSX } from "nsh/jsx-runtime";
 import { Icon } from "nsh-icon";
-import { ChevronDown, ChevronRight, RefreshCw, Settings2, Wifi } from "nsh-icon-lucide";
-import { Button, Separator, Spinner } from "nsh-longbridge";
+import { Badge, Button, Spinner } from "nsh-longbridge";
 import type {
   WorkbenchProviderConfig,
   WorkbenchProviderStatus,
 } from "../../../../client-ts/generated/host-protocol";
-import { SettingsNotice, SettingsSearchInput } from "../../../components/settings-kit";
 import { statusText, tr } from "../../../shared/i18n";
 import { iconClassFor } from "../../../ui-kit/design";
-import { hairlineTokens, surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
-import type { EditableModel } from "../settingsController";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
-import { ModelRow } from "./ModelRow";
-import {
-  extractHost,
-  isCustomCompatibleProvider,
-  protocolLabel,
-  providerBadgeIcon,
-  providerMonogram,
-} from "./ProviderConnectionEditor";
 
 export type ProviderSemanticStatus = "ready" | "needs_key" | "error" | "off" | "checking";
 
@@ -60,421 +47,187 @@ export function resolveProviderStatus(
   return { kind: "ready", label: zh ? "就绪" : "Ready" };
 }
 
+function statusDotClass(kind: ProviderSemanticStatus): string | null {
+  switch (kind) {
+    case "ready":
+      return "w-[7px] h-[7px] rounded-full bg-success shrink-0";
+    case "needs_key":
+      return "w-[7px] h-[7px] rounded-full bg-warning shrink-0";
+    case "error":
+      return "w-[7px] h-[7px] rounded-full bg-destructive shrink-0";
+    default:
+      return null;
+  }
+}
+
+function statusTextClass(kind: ProviderSemanticStatus): string {
+  switch (kind) {
+    case "error":
+      return "text-[11px] font-medium text-destructive";
+    case "needs_key":
+      return "text-[11px] font-medium text-warning";
+    default:
+      return "text-[11px] font-medium text-muted-foreground";
+  }
+}
+
 export function StatusIndicator(props: {
   kind: ProviderSemanticStatus;
   label: string;
   testID?: string;
 }) {
-  const scheme = () => colorScheme();
-  const palette = () => surfacePalette(scheme());
-
-  const dotColor = () => {
-    switch (props.kind) {
-      case "ready":
-        return palette().successText;
-      case "needs_key":
-        return palette().warningText;
-      case "error":
-        return palette().dangerText;
-      default:
-        return null;
-    }
-  };
-
-  const textColor = () => {
-    switch (props.kind) {
-      case "error":
-        return palette().dangerText;
-      case "needs_key":
-        return palette().warningText;
-      default:
-        return palette().muted;
-    }
-  };
-
   return (
     <View testID={props.testID} class="flex-row items-center gap-1.5 shrink-0">
-      {() =>
-        props.kind === "checking" ? (
-          <Spinner size="xs" />
-        ) : dotColor() ? (
-          <View
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: 4,
-              backgroundColor: dotColor()!,
-            }}
-          />
-        ) : null
-      }
-      <Text
-        style={{
-          fontSize: tokens.typography.micro,
-          fontWeight: "500",
-          color: textColor(),
-        }}
-      >
-        {props.label}
-      </Text>
+      {() => {
+        if (props.kind === "checking") return <Spinner size="xs" />;
+        const dot = statusDotClass(props.kind);
+        return dot ? <View class={dot} /> : null;
+      }}
+      <Text class={statusTextClass(props.kind)}>{props.label}</Text>
     </View>
   );
 }
 
-export function ProviderCard(props: {
-  provider: WorkbenchProviderConfig;
-  statusInfo: SemanticStatusInfo;
-  storedKey: boolean;
-  divider?: boolean;
-  expanded: boolean;
-  showConnectionEditor: boolean;
-  models: EditableModel[];
-  totalModelsCount: number;
-  enabledModelsCount: number;
-  modelSearch: string;
-  fieldsDisabled: boolean;
-  probing: boolean;
-  discovering: boolean;
-  saving: boolean;
-  isDirty: () => boolean;
-  hasConflict: boolean;
-  conflictModelId?: string;
-  canClearDefault: boolean;
-  writable: boolean;
-  locked: boolean;
-  editorError: () => string;
-  probeStatus: () => string;
-  locale: SharedSettingsPageContext["locale"];
-  connectionEditor?: JSX.Element;
-  onToggleExpand: () => void;
-  onOpenConfigure: () => void;
-  onDiscover: () => void;
-  onProbe: () => void;
-  onAddModel: () => void;
-  onModelSearchChange: (val: string) => void;
-  onToggleModel: (id: string) => void;
-  onEditModel: (model: EditableModel) => void;
-  onClearDefault: () => void;
-  onDiscard: () => void;
-  onSave: () => void;
+/**
+ * Compact left-column master list row for Option A 2-column Providers workbench.
+ * Uses monochrome currentColor SVG icons and optional `*` badge for custom/cloned instances.
+ */
+export function ProviderListItem(props: {
+  testID: string;
+  iconUri: string;
+  iconTestID?: string;
+  name: string;
+  selected: boolean;
+  statusKind?: ProviderSemanticStatus;
+  statusTestID?: string;
+  statusLabel?: string;
+  customBadge?: boolean;
+  badgeTestID?: string;
+  onSelect: () => void;
 }) {
   const scheme = () => colorScheme();
-  const palette = () => surfacePalette(scheme());
-  const l = (en: string, zh: string) => (props.locale() === "zh-CN" ? zh : en);
-  const host = () => extractHost(props.provider.baseUrl);
-  const subtitle = () => {
-    if (props.enabledModelsCount > 0) {
-      return props.enabledModelsCount === 1
-        ? l("1 model enabled", "已启用 1 个模型")
-        : l(
-            `${props.enabledModelsCount} models enabled`,
-            `已启用 ${props.enabledModelsCount} 个模型`,
-          );
-    }
-    return host() || protocolLabel(props.provider.protocol);
-  };
-
-  const authSummary = () => {
-    if (props.provider.connection?.authentication === "none") return l("No auth", "无需认证");
-    if (props.storedKey) return l("Key saved", "已存密钥");
-    return l("API key", "API 密钥");
-  };
+  const isMuted = () => props.statusKind === "off";
 
   return (
-    <View testID={`settings.models.providerCard.${props.provider.id}`}>
-      {() =>
-        props.divider ? (
-          <Separator
-            style={{
-              height: hairlineTokens(scheme()).width,
-              backgroundColor: hairlineTokens(scheme()).resting,
-            }}
-          />
-        ) : null
+    <Button
+      variant="ghost"
+      size="sm"
+      selected={props.selected}
+      testID={props.testID}
+      accessibilityLabel={
+        props.statusLabel ? `${props.name}, ${props.statusLabel}` : props.name
       }
-
-      {/* Collapsed / Header Row (~52pt) */}
-      <Button
-        variant="ghost"
-        size="md"
-        selected={props.expanded}
-        testID={`settings.models.provider.${props.provider.id}`}
-        accessibilityLabel={`${props.provider.name || props.provider.id}, ${props.statusInfo.label}`}
-        onPress={props.onToggleExpand}
-        class="w-full h-[52px] justify-between px-0"
-      >
-        <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-          <View
-            testID={`settings.models.providerBadge.${props.provider.id}`}
+      accessibilityState={{ selected: props.selected }}
+      onPress={props.onSelect}
+      class={
+        props.selected
+          ? "w-full h-9 justify-between px-2 rounded-sm bg-nav-selected hover:bg-nav-selected-hover"
+          : "w-full h-9 justify-between px-2 rounded-sm hover:bg-nav-hover"
+      }
+    >
+      <View class="flex-row items-center gap-2 flex-1 min-w-0">
+        <View
+          testID={props.iconTestID}
+          class={isMuted() ? "w-5 h-5 items-center justify-center shrink-0 opacity-55" : "w-5 h-5 items-center justify-center shrink-0"}
+        >
+          <Icon
+            icon={props.iconUri}
+            size={15}
+            class={iconClassFor(scheme(), isMuted() ? "muted" : "default")}
+          />
+        </View>
+        <View class="flex-row items-center gap-1 flex-1 min-w-0">
+          <Text
             class={
-              props.statusInfo.kind === "off"
-                ? "w-7 h-7 rounded-md border border-border bg-muted items-center justify-center shrink-0 opacity-55"
-                : "w-7 h-7 rounded-md border border-border bg-muted items-center justify-center shrink-0"
+              isMuted()
+                ? "text-xs font-normal text-muted-foreground truncate"
+                : props.selected
+                  ? "text-xs font-semibold text-foreground truncate"
+                  : "text-xs font-medium text-foreground truncate"
             }
           >
-            {isCustomCompatibleProvider(props.provider) ? (
-              <Text
-                testID={`settings.models.providerMonogram.${props.provider.id}`}
-                class="text-[11px] font-semibold text-foreground"
-              >
-                {providerMonogram(props.provider)}
-              </Text>
-            ) : (
-              <Icon
-                icon={providerBadgeIcon(props.provider)}
-                size={15}
-                class={iconClassFor(
-                  scheme(),
-                  props.statusInfo.kind === "off" ? "muted" : "default",
-                )}
-              />
-            )}
-          </View>
-          <View class="flex-1 min-w-0 items-start gap-0.5">
+            {props.name}
+          </Text>
+          {props.customBadge ? (
             <Text
-              style={{
-                fontSize: tokens.typography.body,
-                fontWeight: "500",
-                color:
-                  props.statusInfo.kind === "off" ? palette().muted : palette().text,
-                numberOfLines: 1,
-                textOverflow: "ellipsis",
-              }}
+              testID={props.badgeTestID}
+              class="text-xs font-semibold text-muted-foreground shrink-0"
             >
-              {props.provider.name || props.provider.id}
+              {"*"}
             </Text>
-            <Text
-              style={{
-                fontSize: tokens.typography.micro,
-                color: palette().muted,
-                numberOfLines: 1,
-                textOverflow: "ellipsis",
-              }}
-            >
-              {subtitle()}
-            </Text>
-          </View>
+          ) : null}
         </View>
-        <View class="flex-row items-center gap-2.5 shrink-0">
-          <StatusIndicator
-            testID={`settings.models.status.${props.provider.id}`}
-            kind={props.statusInfo.kind}
-            label={props.statusInfo.label}
-          />
-          <Icon
-            icon={props.expanded ? ChevronDown : ChevronRight}
-            size={14}
-            class={iconClassFor(scheme(), "muted")}
-          />
-        </View>
-      </Button>
-
-      {/* Expanded Body */}
-      {() =>
-        props.expanded ? (
+      </View>
+      {() => {
+        if (!props.statusKind) return null;
+        if (props.statusKind === "checking") {
+          return <Spinner size="xs" />;
+        }
+        const dot = statusDotClass(props.statusKind);
+        if (!dot) return null;
+        return (
           <View
-            testID="settings.models.detailPane"
-            class="gap-3 pb-4 pt-2"
-          >
-            {props.statusInfo.errorDetail ? (
-              <SettingsNotice
-                testID="settings.models.providerError"
-                tone="error"
-                compact
-                message={props.statusInfo.errorDetail}
-              />
-            ) : null}
+            testID={props.statusTestID}
+            class={dot}
+          />
+        );
+      }}
+    </Button>
+  );
+}
 
-            {/* Progressive Disclosure: 1-line Connection Summary Strip when Ready & collapsed, or inline Connection Editor */}
-            {props.showConnectionEditor ? (
-              props.connectionEditor
-            ) : (
-              <View class="gap-2">
-                <View
-                  testID="settings.models.connectionSummary"
-                  class="flex-row flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-muted"
-                >
-                  <Text
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      fontSize: tokens.typography.micro,
-                      color: palette().muted,
-                      numberOfLines: 1,
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {[host(), protocolLabel(props.provider.protocol), authSummary()]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </Text>
-                  <View class="flex-row items-center gap-1.5 shrink-0">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      testID="settings.models.configure"
-                      onPress={props.onOpenConfigure}
-                    >
-                      <Icon icon={Settings2} size={13} class={iconClassFor(scheme(), "muted")} />
-                      {l("Configure", "配置")}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      testID="settings.models.discover"
-                      disabled={props.discovering || props.fieldsDisabled}
-                      onPress={props.onDiscover}
-                    >
-                      <Icon icon={RefreshCw} size={13} class={iconClassFor(scheme(), "muted")} />
-                      {props.discovering ? l("Fetching…", "获取中…") : l("Fetch models", "发现模型")}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      testID="settings.models.probe"
-                      disabled={props.probing || props.fieldsDisabled || props.isDirty()}
-                      onPress={props.onProbe}
-                    >
-                      <Icon icon={Wifi} size={13} class={iconClassFor(scheme(), "muted")} />
-                      {props.probing ? tr("Testing…") : l("Test", "测试")}
-                    </Button>
-                  </View>
-                </View>
+/**
+ * Left-column row for `On this computer` detected local runtimes, Codex CLI, or env vars,
+ * with inline 1-click atomic `Use` action button.
+ */
+export function LocalSourceRow(props: {
+  testID: string;
+  useTestID: string;
+  iconUri: string;
+  name: string;
+  sourceLabel: string;
+  useLabel: string;
+  busy: boolean;
+  disabled: boolean;
+  onUse: () => void;
+}) {
+  const scheme = () => colorScheme();
 
-                {props.hasConflict && props.conflictModelId ? (
-                  <SettingsNotice
-                    tone="warning"
-                    compact
-                    message={l(
-                      `Clear the saved default ${props.conflictModelId} before saving this change.`,
-                      `请先清除已保存的默认模型 ${props.conflictModelId}，再保存本次更改。`,
-                    )}
-                    action={
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        testID="settings.models.clearDefault"
-                        disabled={!props.canClearDefault}
-                        onPress={props.onClearDefault}
-                      >
-                        {l("Clear default", "清除默认模型")}
-                      </Button>
-                    }
-                  />
-                ) : null}
+  return (
+    <View
+      testID={props.testID}
+      class="flex-row items-center justify-between gap-1.5 px-2 py-1.5 rounded-sm bg-surface"
+    >
+      <View class="flex-row items-center gap-2 flex-1 min-w-0">
+        <View class="w-5 h-5 items-center justify-center shrink-0">
+          <Icon icon={props.iconUri} size={15} class={iconClassFor(scheme(), "default")} />
+        </View>
+        <View class="flex-1 min-w-0">
+          <Text class="text-xs font-medium text-foreground truncate">{props.name}</Text>
+          <Text class="text-[10px] text-muted-foreground truncate">{props.sourceLabel}</Text>
+        </View>
+      </View>
+      <Button
+        variant="outline"
+        size="sm"
+        testID={props.useTestID}
+        disabled={props.disabled || props.busy}
+        onPress={props.onUse}
+      >
+        {props.busy ? <Spinner size="xs" /> : null}
+        {props.useLabel}
+      </Button>
+    </View>
+  );
+}
 
-                {() =>
-                  props.editorError() ? (
-                    <SettingsNotice
-                      testID="settings.models.error"
-                      tone="error"
-                      compact
-                      message={props.editorError()}
-                    />
-                  ) : !props.isDirty() && props.probeStatus() ? (
-                    <SettingsNotice
-                      testID="settings.models.probeResult"
-                      tone="success"
-                      compact
-                      message={props.probeStatus()}
-                    />
-                  ) : null
-                }
-
-                {() =>
-                  props.isDirty() ? (
-                    <View class="flex-row items-center justify-end gap-2">
-                      <Text
-                        testID="settings.models.dirtyBadge"
-                        style={{
-                          fontSize: tokens.typography.micro,
-                          fontWeight: "500",
-                          color: palette().warningText,
-                        }}
-                      >
-                        {tr("Unsaved")}
-                      </Text>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        testID="settings.models.discard"
-                        disabled={props.saving}
-                        onPress={props.onDiscard}
-                      >
-                        {tr("Discard")}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        testID="settings.models.saveProvider"
-                        disabled={
-                          !props.writable || props.locked || props.saving || props.hasConflict
-                        }
-                        onPress={props.onSave}
-                      >
-                        {tr("Save")}
-                      </Button>
-                    </View>
-                  ) : null
-                }
-              </View>
-            )}
-
-            {/* Models List (Primary Focus) */}
-            <View class={props.statusInfo.kind === "off" ? "gap-1.5 opacity-55" : "gap-1.5"}>
-              <View class="flex-row items-center justify-between gap-2 pt-1">
-                <Text class="text-xs font-semibold text-muted-foreground">
-                  {l(
-                    `Models (${props.enabledModelsCount}/${props.totalModelsCount} enabled)`,
-                    `模型（已启用 ${props.enabledModelsCount}/${props.totalModelsCount}）`,
-                  )}
-                </Text>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  testID="settings.models.addModel"
-                  disabled={props.fieldsDisabled}
-                  onPress={props.onAddModel}
-                >
-                  {l("Add model", "添加模型")}
-                </Button>
-              </View>
-
-              {props.totalModelsCount > 8 ? (
-                <SettingsSearchInput
-                  testID="settings.models.modelSearch"
-                  size="sm"
-                  disabled={props.statusInfo.kind === "off"}
-                  accessibilityLabel={l("Search model name or ID", "搜索模型名称或 ID")}
-                  placeholder={l("Search model name or ID", "搜索模型名称或 ID")}
-                  value={props.modelSearch}
-                  onChange={(e) => props.onModelSearchChange(e.value)}
-                />
-              ) : null}
-
-              {props.models.length === 0 ? (
-                <Text class="text-xs py-2 text-muted-foreground">
-                  {props.modelSearch
-                    ? l("No matching models.", "无匹配模型。")
-                    : tr("No models configured for this provider.")}
-                </Text>
-              ) : (
-                <View>
-                  {props.models.map((m, idx) => (
-                    <ModelRow
-                      model={m}
-                      divider={idx > 0}
-                      disabled={props.fieldsDisabled}
-                      onToggle={() => props.onToggleModel(m.id)}
-                      onEdit={() => props.onEditModel(m)}
-                    />
-                  ))}
-                </View>
-              )}
-            </View>
-          </View>
-        ) : null
-      }
+export function ProviderGroupHeader(props: { title: string; count?: number; testID?: string }) {
+  return (
+    <View testID={props.testID} class="flex-row items-center justify-between px-2 pt-2 pb-1">
+      <Text class="text-[11px] font-semibold text-muted-foreground">{props.title}</Text>
+      {typeof props.count === "number" ? (
+        <Badge variant="secondary">{String(props.count)}</Badge>
+      ) : null}
     </View>
   );
 }

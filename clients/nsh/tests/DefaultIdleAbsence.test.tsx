@@ -90,11 +90,11 @@ test("the General language selector updates both windows in both directions", as
   await app.press("id:settings.general.locale.select");
   await app.press("text:简体中文");
   await app.waitFor("text:新会话");
-  await app.waitFor("text:模型设置");
+  await app.waitFor("text:供应商");
   await app.press("id:settings.nav.more");
   await app.waitFor("id:settings.nav.cloud");
   for (const page of ["常规", "外观", "使用情况", "插件", "Snapshots", "浏览器", "工作树", "钩子",
-    "模型设置", "会话配置", "云端", "数据飞轮", "手机连接"]) {
+    "供应商", "会话配置", "云端", "数据飞轮", "手机连接"]) {
     expect(app.texts()).toContain(page);
   }
   expect(app.texts()).not.toContain("Labs");
@@ -104,13 +104,13 @@ test("the General language selector updates both windows in both directions", as
   await app.press("id:settings.diagnostics.backToGeneral");
   await app.waitFor("id:settings.general.locale.select");
   expect(app.texts().includes("New conversation")).toBe(false);
-  expect(app.texts().includes("Models")).toBe(false);
+  expect(app.texts().includes("Providers")).toBe(false);
   await app.press("id:settings.general.locale.select");
   await app.press("text:English");
   await app.waitFor("text:New conversation");
-  await app.waitFor("text:Models");
+  await app.waitFor("text:Providers");
   expect(app.texts().includes("新会话")).toBe(false);
-  expect(app.texts().includes("模型设置")).toBe(false);
+  expect(app.texts().includes("供应商")).toBe(false);
 });
 
 test("plugin banner follows confirmed write methods and clears on recovery", async () => {
@@ -136,10 +136,10 @@ test("Chinese model editor and all four plugin tabs use the shell locale", async
   await app.waitFor("id:settings.models.provider.openai");
   await app.press("id:settings.models.provider.openai");
   await app.waitFor("id:settings.models.modelRow.gpt-5.4");
-  for (const label of ["配置", "发现模型", "测试", "添加模型"]) {
+  for (const label of ["获取模型", "测试连接", "添加模型"]) {
     expect(app.texts()).toContain(label);
   }
-  await app.press("id:settings.models.configure");
+  await app.press("id:settings.models.advancedToggle");
   await app.waitFor("id:settings.models.editor.name");
   expect(app.texts()).toContain("供应商名称");
   await app.press("id:settings.nav.plugins");

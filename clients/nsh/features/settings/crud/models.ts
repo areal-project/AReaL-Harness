@@ -94,6 +94,15 @@ export function providerGroups(status: Status, query = "") {
     })),
   };
 }
+export function isKeylessDefinition(item: Pick<Definition, "keyless" | "authMethods">): boolean {
+  return (
+    item.keyless === true ||
+    (Array.isArray(item.authMethods) &&
+      item.authMethods.length > 0 &&
+      item.authMethods.every((m) => m === "none"))
+  );
+}
+
 export function providerDraft(item: Definition | Status["data"][number]): Draft {
   const { name, baseUrl, protocol, models } = item;
   requireValue(item.id !== "chatgpt-siwc" || "connection" in item, "Use subscription login");
@@ -106,9 +115,41 @@ export function providerDraft(item: Definition | Status["data"][number]): Draft 
     baseUrl,
     protocol,
     models: models.map((m) => ({ ...m })),
+    ...(item.apiKeyHeader ? { apiKeyHeader: item.apiKeyHeader } : {}),
+    ...(item.apiVersion ? { apiVersion: item.apiVersion } : {}),
     ...("connection" in item
       ? { id: item.id, enabled: item.enabled, parameters: item.parameters }
       : { enabled: true }),
+  };
+}
+
+export function duplicateProviderDraft(
+  provider: Status["data"][number],
+  existingNames: readonly string[],
+): Draft {
+  const baseName = provider.name.trim() || provider.id;
+  const taken = new Set(existingNames.map((n) => n.trim().toLowerCase()));
+  let suffix = 2;
+  let candidate = `${baseName} (${suffix})`;
+  while (taken.has(candidate.toLowerCase())) {
+    suffix += 1;
+    candidate = `${baseName} (${suffix})`;
+  }
+  const protocol =
+    provider.protocol === "responses" ? "responses" : "chatCompletions";
+  return {
+    name: candidate,
+    baseUrl: provider.baseUrl,
+    protocol,
+    enabled: true,
+    models: provider.models.map((m) => ({
+      ...m,
+      parameters: m.parameters ? { ...m.parameters } : undefined,
+      capabilities: m.capabilities ? { ...m.capabilities } : undefined,
+    })),
+    ...(provider.parameters ? { parameters: { ...provider.parameters } } : {}),
+    ...(provider.apiKeyHeader ? { apiKeyHeader: provider.apiKeyHeader } : {}),
+    ...(provider.apiVersion ? { apiVersion: provider.apiVersion } : {}),
   };
 }
 function limits(params: Draft["parameters"]) {
@@ -193,6 +234,9 @@ export class ProviderEditor {
     const index =
       previousId === undefined ? rows.length : rows.findIndex((m) => m.id === previousId);
     requireValue(index >= 0);
+    if (previousId === undefined) {
+      requireValue(rows.length < 64, "A provider can save at most 64 models");
+    }
     rows[index] = editModel(
       model,
       rows.filter((_, i) => i !== index),
@@ -244,11 +288,17 @@ export class ModelsController extends CrudSession {
     requireValue(status(result));
     return result;
   }
+  async detectLocal() {
+    const result = await this.read<Status>("providers.read", { operation: "detectLocal" });
+    requireValue(status(result));
+    return result;
+  }
   command<C extends Command>(input: C) {
     safeObject(input);
     const op = input.operation;
     if (op !== "probe" && op !== "discover" && op !== "authorizeStorage")
       text(input.expectedRevision);
+    if (op === "importLocalSource") text(input.localSource);
     if (op === "remove" || op === "removeAndApply" || op === "probe") text(input.id);
     if (op === "save" || op === "saveAndApply") {
       const p = input.provider;
@@ -263,6 +313,7 @@ export class ModelsController extends CrudSession {
           ["chatCompletions", "responses"].includes(p.protocol),
         "Invalid provider endpoint",
       );
+      requireValue(p.models.length <= 64, "A provider can save at most 64 models");
       requireValue(!(input.authentication === "none" && input.apiKey !== undefined));
       input = {
         ...input,

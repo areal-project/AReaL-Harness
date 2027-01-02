@@ -4,6 +4,7 @@ import {
   CHROME_BUDGET_CONTRACT,
   checkAutomationsChromeBudget,
   checkChromeBudgetTree,
+  checkProvidersChromeBudget,
 } from "./check-chrome-budget.mjs";
 
 const CLEAN_COPY = `
@@ -261,11 +262,25 @@ test("structural row gate: catches distinct-ID second filter row (tasks.scopeBar
   );
 });
 
-test("real clients/nsh Automations source tree passes Chrome Budget with zero violations", () => {
+test("real clients/nsh Automations and Providers source trees pass Chrome Budget with zero violations", () => {
   const result = checkChromeBudgetTree();
   assert.equal(
     result.ok,
     true,
     `Real NSH tree violated Chrome Budget:\n${JSON.stringify(result.violations, null, 2)}`,
   );
+  assert.deepEqual(result.checkedPages, ["Automations", "Providers"]);
+});
+
+test("Providers Chrome Budget catches legacy Models nav label, fake More in plugins footer, and base64 PNG icons", () => {
+  const violations = checkProvidersChromeBudget({
+    copySource: `const EN_COPY = { nav: { models: "Models" } }; const ZH_COPY = { nav: { models: "模型设置" } };`,
+    workbenchSource: `<Text>More in plugins</Text>`,
+    settingsWindowSource: `<View />`,
+    chatgptSource: `const png = "data:image/png;base64,AAA";`,
+    iconsSource: `export const X = "";`,
+  });
+  assert.ok(violations.some((v) => v.ruleId === "h1-matches-nav-label"));
+  assert.ok(violations.some((v) => v.ruleId === "no-fake-plugins-footer"));
+  assert.ok(violations.some((v) => v.ruleId === "monochrome-svg-icons-only"));
 });

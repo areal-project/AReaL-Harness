@@ -17,8 +17,10 @@ for (const theme of ["light", "dark"] as const) {
     await app.press("id:settings.models.provider.openai");
     await app.waitFor("id:settings.models.modelRow.gpt-5.4");
 
-    // 触发一次探活，使“Connected (direct)”实时探活状态可见
+    // 触发一次探活，使“Connected · 42ms”实时探活状态可见
     await app.press("id:settings.models.probe");
+    await app.waitFor("id:settings.models.probePopover");
+    await app.press("id:settings.models.probeModel.gpt-5.4");
     await app.waitFor("id:settings.models.probeResult");
 
     // 视图 (a)：Models 双栏工作台（Provider 分组 + 详情表单 + 模型列表 + 诊断/探活结果）

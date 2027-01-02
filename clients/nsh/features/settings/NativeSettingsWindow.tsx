@@ -100,6 +100,7 @@ export const NATIVE_SETTINGS_WINDOW_MIN_SIZE = { width: 780, height: 560 } as co
 
 const NAV_RAIL_WIDTH = SETTINGS_NAV_WIDTH;
 const READING_MAX_WIDTH = SETTINGS_CONTENT_MAX_WIDTH;
+const PROVIDERS_MAX_WIDTH = 960;
 const SUBTITLE_PAGES = new Set<SettingsPageId>(["browser", "worktree", "hooks", "mobile"]);
 const SECONDARY_SETTINGS_PAGE_SET = new Set<SettingsPageId>(SECONDARY_SETTINGS_PAGE_IDS);
 
@@ -650,7 +651,7 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
             <View
               style={{
                 width: "100%",
-                maxWidth: READING_MAX_WIDTH,
+                maxWidth: activePage() === "models" ? PROVIDERS_MAX_WIDTH : READING_MAX_WIDTH,
                 gap: tokens.spacing.md,
               }}
             >
@@ -757,6 +758,8 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
                       <GeneralPage
                         ctx={sharedCtx}
                         librarySettings={effectiveLibrary}
+                        projects={() => props.snapshot.projects}
+                        activeProjectId={() => props.snapshot.activeTarget?.projectId}
                         onSavedLibrary={(key, value) =>
                           libraryOverrides.set({ ...libraryOverrides(), [key]: value })
                         }

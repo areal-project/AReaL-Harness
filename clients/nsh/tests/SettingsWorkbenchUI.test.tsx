@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 import { contrastRatio, surfacePalette } from "../ui-kit/desktopTokens";
 import { elevatedTabPillColors, settingsIndicators } from "../components/settings-kit/SettingsControls";
 
-test("ModelsPage single-column: groups, diagnostics, key reveal/hide, probe, discover, ModelEditor, TemplatePicker, ChatGPT subscription", async () => {
+test("ProvidersPage 2-column Option A: groups, diagnostics, key reveal/hide, probe, discover, ModelEditor, Add Custom Provider, ChatGPT subscription", async () => {
   const app = await open("./visual/ProdSettingsModelsApp.tsx", {
     platform: "macos",
     width: 1160,
@@ -12,42 +12,33 @@ test("ModelsPage single-column: groups, diagnostics, key reveal/hide, probe, dis
 
   await app.waitFor("id:settings.page.models");
   await app.waitFor("id:settings.models.workbench");
-  expect(app.texts()).toContain("Subscriptions");
-  expect(app.count("id:settings.models.scope")).toBe(0);
+  await app.waitFor("id:settings.models.leftRail");
+  await app.waitFor("id:settings.models.detailPane");
   await app.waitFor("id:settings.models.provider.openai");
   await app.waitFor("id:settings.models.provider.anthropic");
   await app.waitFor("id:settings.models.provider.local-ollama");
   await app.waitFor("id:settings.models.credentialDiagnostics");
   await app.waitFor("id:settings.models.overridesNotice");
 
-  // Initial load starts calmly collapsed; clicking a Ready provider expands Connection Summary + Models FIRST
-  expect(app.count("id:settings.models.connectionSummary")).toBe(0);
-  await app.press("id:settings.models.provider.openai");
-  await app.waitFor("id:settings.models.connectionSummary");
+  // Initial mount auto-selects first enabled provider (OpenAI) with Connection card + Models section
   await app.waitFor("id:settings.models.modelRow.gpt-5.4");
   expect(app.texts().some((t) => t.includes("GPT-5.4 Flagship"))).toBe(true);
 
-  // Open Configure -> Reveal API key -> shows transient value, Hide clears it
-  await app.press("id:settings.models.configure");
-  await app.waitFor("id:settings.models.providerEditorCard");
+  // Reveal API key -> shows transient value, Hide clears it
   await app.press("id:settings.models.editor.revealKey");
-  await app.waitUntil(() =>
-    app.texts().some((t) => t.includes("Hide")),
-  );
+  await app.waitUntil(() => app.texts().some((t) => t.includes("Hide")));
   await app.press("id:settings.models.editor.revealKey");
-  await app.waitUntil(() =>
-    app.texts().some((t) => t.includes("Reveal")),
-  );
+  await app.waitUntil(() => app.texts().some((t) => t.includes("Reveal")));
 
-  // Test connection (probe) displays direct route
+  // Test connection (probe) opens model-picker popover when >1 models exist and displays Connected · 42ms
   await app.press("id:settings.models.probe");
+  await app.waitFor("id:settings.models.probePopover");
+  await app.press("id:settings.models.probeModel.gpt-5.4");
   await app.waitFor("id:settings.models.probeResult");
-  expect(app.texts().some((t) => t.includes("Connected (direct)"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("Connected · 42ms"))).toBe(true);
 
-  // Discover models in focused Dialog -> select and batch add -> auto-saves cleanly
+  // Fetch models directly merges discovered models into list while preserving existing overrides
   await app.press("id:settings.models.discover");
-  await app.waitFor("id:settings.models.discoveredPanel");
-  await app.press("id:settings.models.addDiscovered");
   await app.waitFor("id:settings.models.modelRow.gpt-5.4-pro");
 
   // ModelEditor dialog: open on gpt-5.4, verify 7 reasoning levels + reorder/remove controls
@@ -58,7 +49,9 @@ test("ModelsPage single-column: groups, diagnostics, key reveal/hide, probe, dis
   await app.waitFor("id:settings.models.modelEditor.remove");
   await app.press("id:settings.models.modelEditor.cancel");
 
-  // Dirty draft switch guard: editing name then switching to Anthropic opens AlertDialog
+  // Dirty draft switch guard: editing name in Advanced then switching to Anthropic opens AlertDialog
+  await app.press("id:settings.models.advancedToggle");
+  await app.waitFor("id:settings.models.editor.name");
   await app.type("id:settings.models.editor.name", " Edited");
   await app.waitFor("id:settings.models.dirtyBadge");
   await app.press("id:settings.models.provider.anthropic");
@@ -66,15 +59,12 @@ test("ModelsPage single-column: groups, diagnostics, key reveal/hide, probe, dis
   await app.press("id:settings.models.dirtySwitchConfirm");
   await app.waitFor("id:settings.models.modelRow.claude-sonnet-4");
 
-  // Add Provider template picker Dialog
+  // Add Custom Provider modal
   await app.press("id:settings.models.addProvider");
-  await app.waitFor("id:settings.models.templatePicker");
-  await app.press("id:settings.models.template.custom-compatible");
-  await app.waitUntil(() =>
-    app.texts().some((t) => t.includes("Custom OpenAI-Compatible")),
-  );
+  await app.waitFor("id:settings.models.addCustomDialog");
+  await app.press("id:settings.models.addCustom.cancel");
 
-  // Subscription section: signed-in status, model list, refresh catalog
+  // Unified ChatGPT Subscription detail pane: signed-in status, model list, refresh catalog
   await app.press("id:settings.models.chatgptEntry");
   await app.waitFor("id:settings.models.chatgptPanel");
   await app.waitFor("id:settings.models.chatgpt.statusRow");
@@ -251,8 +241,6 @@ test("[R1 P1-2 & P1-3] Reveal disabled without nativeDesktop, in-flight reveal i
   await app.waitFor("id:settings.page.models");
   await app.waitFor("id:settings.models.provider.openai");
   await app.press("id:settings.models.provider.openai");
-  await app.waitFor("id:settings.models.configure");
-  await app.press("id:settings.models.configure");
   await app.waitFor("id:settings.models.editor.revealKey");
 
   // [P1-2] 无可信 nativeDesktop 时 Reveal 严格禁用
@@ -503,24 +491,18 @@ const providerProbe = () => open("./ProviderLifecycleProbe.tsx", {
   platform: "macos", width: 1280, height: 900,
 });
 
-test("disabling provider drops checked discovery results even after enable", async () => {
+test("disabling provider locks model controls and preserves saved config until re-enabled", async () => {
   const app = await providerProbe();
   await app.waitFor("id:settings.models.provider.openai");
   await app.press("id:settings.models.provider.openai");
-  await app.waitFor("id:settings.models.configure");
-  await app.press("id:settings.models.configure");
-  await app.press("id:settings.models.advancedToggle");
   await app.waitFor("id:settings.models.editor.enabled");
-  await app.press("id:settings.models.discover");
-  await app.waitFor("id:settings.models.addDiscovered");
-  expect(app.accessibility("id:settings.models.addDiscovered")?.disabled).toBe(false);
-  await app.press("text:Dismiss");
   await app.press("id:settings.models.editor.enabled");
   await app.waitFor("id:settings.models.clearDefault");
-  expect(app.count("id:settings.models.addDiscovered")).toBe(0);
+  expect(app.accessibility("id:settings.models.discover")?.disabled).toBe(true);
+  expect(app.accessibility("id:settings.models.probe")?.disabled).toBe(true);
   await app.press("id:settings.models.editor.enabled");
-  expect(app.count("id:settings.models.discoveredPanel")).toBe(0);
-  expect(app.count("id:settings.models.modelRow.gpt-5.4-pro")).toBe(0);
+  await app.waitUntil(() => app.accessibility("id:settings.models.discover")?.disabled === false);
+  expect(app.count("id:settings.models.modelRow.gpt-5.4")).toBe(1);
 });
 
 test("late discovery belongs to the previous provider editor", async () => {
@@ -534,7 +516,7 @@ test("late discovery belongs to the previous provider editor", async () => {
   await app.waitFor("id:settings.models.modelRow.claude-sonnet-4");
   await app.press("id:release");
   await app.waitUntil(() => app.accessibility("id:settings.models.discover")?.disabled === false);
-  expect(app.count("id:settings.models.addDiscovered")).toBe(0);
+  expect(app.count("id:settings.models.modelRow.gpt-5.4-pro")).toBe(0);
   expect(app.count("id:settings.models.dirtyBadge")).toBe(0);
 });
 
@@ -542,8 +524,6 @@ test("R2 discard restores API Key before clearing the default and disabling the 
   const app = await providerProbe();
   await app.waitFor("id:settings.models.provider.openai");
   await app.press("id:settings.models.provider.openai");
-  await app.waitFor("id:settings.models.configure");
-  await app.press("id:settings.models.configure");
   await app.press("id:settings.models.advancedToggle");
   await app.waitFor("id:settings.models.editor.auth.none");
   await app.press("id:settings.models.editor.auth.none");
@@ -669,8 +649,6 @@ test("inspecting a stored key is read-only and clears on hide, window blur and p
   const app = await open("./visual/ProdSettingsR1ModelsApp.tsx", { platform: "macos", width: 1180, height: 900 });
   await app.waitFor(modelId("provider.openai"));
   await app.press(modelId("provider.openai"));
-  await app.waitFor(modelId("configure"));
-  await app.press(modelId("configure"));
   await app.waitFor(modelId("editor.revealKey"));
   await app.press("id:probe.enableNativeDesktop");
   const visible = () => app.texts().includes("fixture-revealed-key-value");
@@ -678,7 +656,7 @@ test("inspecting a stored key is read-only and clears on hide, window blur and p
     await app.press(modelId("editor.revealKey"));
     await app.waitUntil(() => app.texts().includes("Hide"));
     expect(app.count(modelId("dirtyBadge"))).toBe(0);
-    expect(app.accessibility(modelId("saveProvider"))?.disabled).toBe(true);
+    expect(app.count(modelId("saveProvider"))).toBe(0);
     expect(visible()).toBe(true);
     await app.press(action);
     await app.waitUntil(() => !visible());
@@ -693,9 +671,6 @@ for (const action of ["disable", "replace"]) {
       const app = await open("./visual/ProdSettingsR1ModelsApp.tsx", { platform: "macos", width: 1180, height: 900 });
       await app.waitFor(modelId("provider.openai"));
       await app.press(modelId("provider.openai"));
-      await app.waitFor(modelId("configure"));
-      await app.press(modelId("configure"));
-      if (action === "disable") await app.press(modelId("advancedToggle"));
       await app.waitFor(modelId("editor.revealKey"));
       await app.press("id:probe.enableNativeDesktop");
       if (pending) await app.press("id:probe.armSlowReveal");
@@ -705,7 +680,6 @@ for (const action of ["disable", "replace"]) {
       if (action === "disable") await app.press(modelId("editor.enabled"));
       else await app.type(modelId("editor.apiKey"), "replacement");
       if (pending) {
-        // 点击回包按钮会触发输入框失焦，先确认输入时已取消显密。
         if (action === "replace") expect(app.accessibility(modelId("editor.revealKey"))?.disabled).toBe(false);
         await app.press("id:probe.resolveSlowReveal");
         await app.waitUntil(() => app.texts().some(t => t.includes("slow=false")));
@@ -722,30 +696,28 @@ for (const action of ["disable", "replace"]) {
   }
 }
 
-test("provider errors appear by the actions and a replacement key switches Test to Save & Test", async () => {
+test("provider errors appear inline without blocking save, and a replacement key switches Test to Save & Test", async () => {
   const app = await providerProbe();
   await app.waitFor(modelId("provider.openai"));
   await app.press(modelId("provider.openai"));
-  await app.waitFor(modelId("configure"));
-  await app.press(modelId("configure"));
   await app.waitFor(modelId("probe"));
   await app.press("id:fail");
-  for (const op of ["probe", "discover", "save"]) {
-    if (op === "save") {
-      await app.type(modelId("editor.apiKey"), "replacement");
-      expect(app.accessibility(modelId("probe"))?.disabled).toBe(false);
-      expect(app.texts(modelId("probe")).join(" ")).toContain("Save & Test");
-    }
-    await app.press(modelId(op === "save" ? "saveProvider" : op));
-    await app.waitUntil(() => app.texts().some(t => t.includes("Failed operation " + op)));
-    const error = app.layout(modelId("error"))!;
-    expect(error.y).toBeGreaterThan(app.layout(modelId("providerEditorCard"))!.y);
-    expect(error.y).toBeLessThan(app.layout(modelId("editorActions"))!.y);
-  }
+  await app.press(modelId("probe"));
+  await app.waitFor(modelId("probePopover"));
+  await app.press(modelId("probeModel.gpt-5.4"));
+  await app.waitUntil(() => app.texts().some(t => t.includes("Failed operation probe")));
+  await app.press(modelId("discover"));
+  await app.waitUntil(() => app.texts().some(t => t.includes("Failed operation discover")));
+  await app.type(modelId("editor.apiKey"), "replacement");
+  expect(app.accessibility(modelId("probe"))?.disabled).toBe(false);
+  expect(app.texts(modelId("probe")).join(" ")).toContain("Save & Test");
+  expect(app.accessibility(modelId("saveProvider"))?.disabled).toBe(false);
+  await app.press(modelId("saveProvider"));
+  await app.waitUntil(() => app.texts().some(t => t.includes("Failed operation save")));
   expect(app.texts()).toContain("replacement received");
 });
 
-test("calm low-density Models view omits default-model card, pendingApply badge, and model badge soup", async () => {
+test("calm low-density Providers view omits inline default-model card and shows model capability pills + toolbar", async () => {
   const app = await providerProbe();
   await app.waitFor(modelId("provider.openai"));
   await app.press(modelId("provider.openai"));
@@ -753,43 +725,24 @@ test("calm low-density Models view omits default-model card, pendingApply badge,
   expect(app.count(modelId("defaultRow"))).toBe(0);
   expect(app.count(modelId("pendingApply"))).toBe(0);
   expect(app.texts().some((t) => t.includes("400k · Reasoning · Vision · Tools"))).toBe(true);
-  expect(app.count(modelId("modelSearch"))).toBe(0);
+  expect(app.count(modelId("modelSearch"))).toBe(1);
   expect(app.count(modelId("modelDefault.gpt-5.4-mini"))).toBe(0);
 });
 
-test("custom endpoint is localized and pinned ahead of subscriptions and API presets", async () => {
-  const app = await providerProbe();
-  await app.waitFor(modelId("addProvider"));
-  await app.press(modelId("addProvider"));
-  await app.waitFor(modelId("template.custom-compatible"));
-  expect(app.texts()).toContain("Custom OpenAI-Compatible");
-  expect(app.texts().includes("自定义供应商")).toBe(false);
-  const top = (id: string) => app.layout(modelId("template." + id))!.y;
-  expect(top("custom-compatible")).toBeLessThan(top("chatgpt-siwc"));
-  expect(top("chatgpt-siwc")).toBeLessThan(top("openai"));
-  await app.type(modelId("templatePicker.search"), "compatible");
-  await app.waitUntil(() => app.count(modelId("template.chatgpt-siwc")) === 0);
-  expect(app.count(modelId("template.custom-compatible"))).toBe(1);
-});
-
-test("discovery bulk actions affect only filtered matches", async () => {
+test("search-scoped bulk Select all / Invert affects only filtered models", async () => {
   const app = await providerProbe();
   await app.waitFor(modelId("provider.openai"));
   await app.press(modelId("provider.openai"));
-  await app.waitFor(modelId("discover"));
   await app.press(modelId("discover"));
-  await app.waitFor(modelId("discoveredPanel"));
-  await app.type(modelId("discoverySearch"), "PRO");
-  await app.waitUntil(() => app.count(modelId("discovered.gpt-5.4-nano")) === 0);
-  expect(app.count(modelId("discovered.gpt-5.4-nano"))).toBe(0);
-  await app.press(modelId("toggleDiscovered"));
-  expect(app.texts()).toContain("Add Selected (1)");
-  await app.press(modelId("toggleDiscovered"));
-  expect(app.texts()).toContain("Add Selected (2)");
-  await app.press(modelId("toggleDiscovered"));
-  await app.press(modelId("addDiscovered"));
+  await app.waitFor(modelId("modelRow.gpt-5.4-pro"));
   await app.waitFor(modelId("modelRow.gpt-5.4-nano"));
-  expect(app.count(modelId("modelRow.gpt-5.4-pro"))).toBe(0);
+  await app.type(modelId("modelSearch"), "nano");
+  await app.waitUntil(() => app.count(modelId("modelRow.gpt-5.4-pro")) === 0);
+  await app.press(modelId("bulkSelectAll"));
+  await app.waitUntil(() => app.accessibility(modelId("modelToggle.gpt-5.4-nano"))?.checked === "true");
+  await app.clear(modelId("modelSearch"));
+  await app.waitFor(modelId("modelRow.gpt-5.4-pro"));
+  expect(app.accessibility(modelId("modelToggle.gpt-5.4-pro"))?.checked).toBe("false");
 });
 
 test("empty subscription starts ChatGPT sign-in without a migration ID", async () => {
@@ -898,10 +851,10 @@ test("Save reports a deferred project even if the aggregate says applied", async
   const app = await open("./ProviderLifecycleProbe.tsx", { platform: "macos", width: 1160, height: 820 });
   await app.waitFor(modelId("provider.openai"));
   await app.press(modelId("provider.openai"));
-  await app.waitFor(modelId("configure"));
-  await app.press(modelId("configure"));
-  await app.waitFor(modelId("saveProvider"));
+  await app.press(modelId("advancedToggle"));
+  await app.waitFor(modelId("editor.name"));
   await app.type(modelId("editor.name"), " Edited");
+  await app.waitFor(modelId("saveProvider"));
   await app.press(modelId("saveProvider"));
   await app.waitFor(modelId("saved"));
   expect(app.texts()).toContain("Provider saved. Application to this project is pending.");
@@ -963,23 +916,18 @@ for (const edit of ["disable", "rename", "remove"]) test("R2 resolve default bef
   expect(app.count(modelId("modelRow.gpt-5.4"))).toBe(edit === "disable" ? 1 : 0);
 });
 
-test("R2 new empty provider saves and rereads without discovery", async () => {
+test("R2 new empty custom provider saves and rereads without discovery", async () => {
   const app = await providerProbe();
   await app.waitFor(modelId("addProvider"));
   await app.press(modelId("addProvider"));
-  await app.press(modelId("template.custom-compatible"));
-  await app.clear(modelId("editor.name"));
-  await app.type(modelId("editor.name"), "Offline");
-  await app.clear(modelId("editor.baseUrl"));
-  await app.type(modelId("editor.baseUrl"), "https://offline.example/v1");
-  await app.press(modelId("advancedToggle"));
-  await app.press(modelId("editor.auth.none"));
-  await app.press(modelId("saveProvider"));
-  expect(app.texts()).toContain("ops save");
+  await app.waitFor(modelId("addCustomDialog"));
+  await app.type(modelId("addCustom.name"), "Offline");
+  await app.type(modelId("addCustom.baseUrl"), "https://offline.example/v1");
+  await app.press(modelId("addCustom.submit"));
   await app.waitFor("prov-rev-13|gpt-5.4|true|gpt-5.4,gpt-5.4-mini|0");
   await app.waitFor(modelId("provider.offline"));
-  expect(app.texts()).toContain("offline.example · Chat Completions · No auth");
-  expect(app.texts()).toContain("Provider saved. Application to this project is pending.");
+  expect(app.texts()).toContain("ops save");
+  expect(app.texts()).toContain("Custom provider added.");
 });
 
 test("R2 model ordering via ModelEditorDialog auto-saves without clearing the default", async () => {
