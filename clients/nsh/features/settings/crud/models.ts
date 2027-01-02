@@ -270,7 +270,7 @@ export class ModelsController extends CrudSession {
       };
     }
     if ("id" in input) text(input.id);
-    if (op === "probe") text(input.model);
+    if (op === "probe") text("model" in input ? input.model : input.modelId);
     if ((op === "default" || op === "defaultAndApply") && input.model) {
       text(input.model.providerId);
       text(input.model.modelId);
