@@ -86,14 +86,20 @@ test("Browser discloses shared sign-ins only on contextual actions and keeps sha
   expect(app.count("id:browser.profileNotice")).toBe(0);
   await app.press("id:browser.clear");
   await app.waitFor("Clearing site data can sign you out across projects in this app.");
+  // Clicking + opens a normal new tab immediately in 1 click without any chooser bar or shared-session notice.
   await app.press("id:browser.add");
-  await app.waitFor(shared);
+  expect(app.count("id:browser.new")).toBe(0);
+  expect(app.count("id:browser.profileNotice")).toBe(0);
+  expect(app.texts().includes(shared)).toBe(false);
+  expect(app.enabled("id:browser.clear")).toBe(true);
+  // Incognito tab remains cleanly accessible via the toolbar overflow menu.
+  await app.press("id:browser.more");
+  await app.waitFor("id:browser.private");
   await app.press("id:browser.private");
   await app.waitFor("This incognito tab keeps its cookies separate.");
   expect(app.enabled("id:browser.clear")).toBe(false);
   expect(app.texts().includes(shared)).toBe(false);
   await app.press("id:browser.add");
-  await app.press("id:browser.new");
   expect(app.count("id:browser.profileNotice")).toBe(0);
   expect(app.enabled("id:browser.clear")).toBe(true);
 });
@@ -152,7 +158,8 @@ test("Browser toolbar imports site cookies with shared-profile disclosure and di
   await app.waitFor("Cookie import was cancelled after writing 1 cookies into the shared browser profile.");
 
   // Incognito tab keeps import disabled even after loading an http URL.
-  await app.press("id:browser.add");
+  await app.press("id:browser.more");
+  await app.waitFor("id:browser.private");
   await app.press("id:browser.private");
   await app.waitFor("This incognito tab keeps its cookies separate.");
   expect(app.enabled("id:browser.importCookies")).toBe(false);
@@ -267,9 +274,8 @@ test("Browser tab strip bounds single-tab width (Alma 3A) and keeps + immediatel
   expect(plusBox.x - (tabBox.x + tabBox.width)).toBeLessThanOrEqual(16);
   expect(plusBox.x).toBeGreaterThanOrEqual(tabBox.x + tabBox.width - 1);
 
-  // Opening a second tab keeps both bounded and + immediately trailing the second tab.
+  // Opening a second tab in 1 click keeps both bounded and + immediately trailing the second tab.
   await app.press("id:browser.add");
-  await app.press("id:browser.new");
   const twoChipIds = findTestIds(app.layoutTree(), "browser.tabChip.");
   expect(twoChipIds.length).toBe(2);
   const firstChip = app.layout("id:" + twoChipIds[0])!;

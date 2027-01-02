@@ -415,19 +415,21 @@ test("SendKey headless UI regression: Shift+Enter newline, Enter clears input + 
   await liveApp.waitUntil(() => liveApp.value("id:composer.input") === "Line one\n");
   expect(readCounts().sends).toBe(0);
 
-  // Clear and type a single message, then press Enter: input clears + optimistic user bubble + Frame-0 Working… appear together before host resolves.
+  // Clear and type a single message, then press Enter: input clears + optimistic user bubble + Frame-0 Thinking… shimmer appear together before host resolves.
   await liveApp.clear("id:composer.input");
   await liveApp.type("id:composer.input", "Ship Slim P1 atomically");
   await liveApp.keyboard.press("enter");
 
   await liveApp.waitUntil(() => liveApp.value("id:composer.input") === "");
   expect(liveApp.texts().some((t) => t.includes("Ship Slim P1 atomically"))).toBe(true);
-  expect(liveApp.texts().some((t) => t.includes("Working…"))).toBe(true);
+  expect(liveApp.texts().some((t) => t.includes("Thinking…"))).toBe(true);
+  expect(liveApp.texts().some((t) => t.includes("Working…"))).toBe(false);
+  expect(liveApp.count("role:progressbar")).toBe(0);
   const afterSend = readCounts();
   expect(afterSend.sends).toBe(1);
 
   // Inspect every reactive signal publication across ChatFeature's live send path:
-  // from the moment the message is ready to send, zero intermediate frames may show an empty draft without optimistic bubble + Working….
+  // from the moment the message is ready to send, zero intermediate frames may show an empty draft without optimistic bubble + Thinking….
   const sendStartIdx = afterSend.frames.findIndex((f) => f.draft === "Ship Slim P1 atomically");
   expect(sendStartIdx).toBeGreaterThanOrEqual(0);
   const sendTransitionFrames = afterSend.frames.slice(sendStartIdx + 1);

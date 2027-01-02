@@ -1,7 +1,7 @@
 export * from "./model";
 export {
-  OverviewFloatingPill,
+  OverviewTitlebarTrigger,
   OverviewPanel,
-  type OverviewFloatingPillProps,
+  type OverviewTitlebarTriggerProps,
   type OverviewPanelProps,
 } from "./OverviewPanel";

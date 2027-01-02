@@ -221,7 +221,8 @@ test("switching Explorer -> Side Chat -> Browser -> Changes -> Explorer retains 
   await app.press("id:workbench.tab.browser");
   expect(app.value("id:browser.url")).toBe("https://example.org/");
   expect(eventLog().split(",").filter(e => e === "browser.mount")).toHaveLength(1);
-  await app.press("id:browser.add");
+  await app.press("id:browser.more");
+  await app.waitFor("id:browser.private");
   await app.press("id:browser.private");
   expect(app.value("id:browser.url")).toBe("");
   expect(app.texts().includes("New Incognito Tab")).toBe(true);

@@ -162,7 +162,8 @@ test("Escape during an unprojected send stops only its accepted turn", async () 
   await app.type("id:composer.input", "first");
   await app.keyboard.press("enter");
   await app.waitFor("sends-1");
-  expect(app.texts()).toContain("Working…");
+  expect(app.texts()).toContain("Thinking…");
+  expect(app.texts().includes("Working…")).toBe(false);
   await app.keyboard.press("escape");
   await app.press("id:release.first");
   await app.waitFor("text:stop:turn-sent-1");

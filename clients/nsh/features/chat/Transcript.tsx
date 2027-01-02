@@ -50,11 +50,12 @@ import {
   RotateCcw,
   X,
 } from "nsh-icon-lucide";
-import { Badge, Button, Spinner } from "nsh-longbridge";
+import { Badge, Button, Spinner, Tooltip } from "nsh-longbridge";
 import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
 import {
   BREAKPOINTS,
   EDGE_FADE,
+  SUBTLE_COLOR_TRANSITION,
   calmNoticeColors,
   iconClassFor,
   markdownViewStyles,
@@ -2278,7 +2279,6 @@ export function Transcript(props: {
         });
         if (!button.visible || props.composerPopup?.() || source().length === 0) return null;
         const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
         return (
           <View
             style={{
@@ -2288,24 +2288,29 @@ export function Transcript(props: {
               pointerEvents: "box-none",
             }}
           >
-            <Button
-              variant="outline"
-              size="sm"
-              testID={incoming ? "chat.newMessages" : "chat.jumpToBottom"}
-              accessibilityLabel={label}
-              style={{
-                borderRadius: 999,
-                backgroundColor: palette.surfaceElevated,
-                borderColor: palette.borderStrong,
-              }}
-              onPress={() => {
-                button.onPress();
-                bumpFollow();
-              }}
-            >
-              <Icon icon={ArrowDown} size={14} class={iconClassFor(scheme, "default")} />
-              {label}
-            </Button>
+            <View class="relative">
+              <Button
+                variant="outline"
+                size="lg"
+                iconOnly
+                testID={incoming ? "chat.newMessages" : "chat.jumpToBottom"}
+                accessibilityLabel={label}
+                tooltip={<Tooltip>{label}</Tooltip>}
+                class={`rounded-full bg-surface-elevated border-input hover:bg-nav-hover ${SUBTLE_COLOR_TRANSITION}`}
+                onPress={() => {
+                  button.onPress();
+                  bumpFollow();
+                }}
+              >
+                <Icon icon={ArrowDown} size={18} class={iconClassFor(scheme, "default")} />
+              </Button>
+              {incoming ? (
+                <View
+                  testID="chat.newMessages.dot"
+                  class="pointer-events-none absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-primary"
+                />
+              ) : null}
+            </View>
           </View>
         );
       }}

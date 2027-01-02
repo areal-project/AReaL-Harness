@@ -46,27 +46,23 @@ const { t } = createFeatureI18n("overview", {
   },
 });
 
-export type OverviewFloatingPillProps = {
+export type OverviewTitlebarTriggerProps = {
   open: () => boolean;
-  diffSummary: () => OverviewDiffSummary;
   showAttentionDot: () => boolean;
   onToggle: () => void;
   anchorRef?: (node: ViewRef | undefined) => void;
 };
 
 /**
- * Compact, unobtrusive in-conversation floating trigger pill anchored at the top-right
- * of the conversation canvas (`absolute top-3 right-4 z-20`). Shows subtle icon + "Overview",
- * live `+N -M` diff delta when non-zero, and a subtle attention dot when active Swarm or
- * scheduled findings exist while closed.
+ * Compact, calm titlebar trigger placed immediately left of the Right Workbench toggle.
+ * Keeps titlebar chrome quiet (icon + "Overview" + subtle chevron, plus subtle attention
+ * dot when Swarm or scheduled findings need attention while closed) — diff stats and live
+ * counts stay inside the anchored Overview popover.
  */
-export function OverviewFloatingPill(props: OverviewFloatingPillProps) {
+export function OverviewTitlebarTrigger(props: OverviewTitlebarTriggerProps) {
   cleanup(() => props.anchorRef?.(undefined));
   return (
-    <View
-      ref={(node) => props.anchorRef?.(node)}
-      class="absolute top-3 right-4 z-20"
-    >
+    <View ref={(node) => props.anchorRef?.(node)} class="shrink-0">
       <BaseButton
         testID="overview.toggle"
         selected={props.open()}
@@ -75,8 +71,8 @@ export function OverviewFloatingPill(props: OverviewFloatingPillProps) {
         onPress={props.onToggle}
         class={
           props.open()
-            ? "h-7 px-2.5 flex-row items-center gap-1.5 rounded-full border border-border bg-popover hover:bg-nav-hover focus-visible:border-foreground"
-            : "h-7 px-2.5 flex-row items-center gap-1.5 rounded-full border border-border bg-surface-elevated hover:bg-nav-hover focus-visible:border-foreground"
+            ? "h-7 px-2 flex-row items-center gap-1.5 rounded-(--radius-nav) bg-nav-selected hover:bg-nav-selected-hover focus-visible:border focus-visible:border-foreground"
+            : "h-7 px-2 flex-row items-center gap-1.5 rounded-(--radius-nav) hover:bg-nav-hover focus-visible:border focus-visible:border-foreground"
         }
       >
         {() =>
@@ -89,27 +85,21 @@ export function OverviewFloatingPill(props: OverviewFloatingPillProps) {
         }
         <Icon
           icon={FileText}
-          size={13}
+          size={14}
           class={iconClassFor(colorScheme(), props.open() ? "default" : "muted")}
         />
-        <Text class="text-[12px] font-medium text-foreground">{tr("Overview")}</Text>
-        {() => {
-          const stats = props.diffSummary();
-          if (stats.additions <= 0 && stats.deletions <= 0) return null;
-          return (
-            <View testID="overview.toggle.diff" class="flex-row items-center gap-1">
-              <Text class="text-[11px] font-semibold text-success tabular-nums">
-                {`+${stats.additions}`}
-              </Text>
-              <Text class="text-[11px] font-semibold text-destructive tabular-nums">
-                {`-${stats.deletions}`}
-              </Text>
-            </View>
-          );
-        }}
+        <Text
+          class={
+            props.open()
+              ? "text-[12.5px] font-medium text-foreground"
+              : "text-[12.5px] font-medium text-muted-foreground"
+          }
+        >
+          {tr("Overview")}
+        </Text>
         <Icon
           icon={props.open() ? ChevronUp : ChevronDown}
-          size={12}
+          size={11}
           class={iconClassFor(colorScheme(), "muted")}
         />
       </BaseButton>
@@ -529,7 +519,7 @@ export function OverviewPanel(props: OverviewPanelProps) {
         anchor={anchorNode}
         placement="bottom"
         align="end"
-        offset={8}
+        offset={10}
         margin={12}
         onPressOutside={props.onDismissOverlay}
         onCancel={props.onClose}

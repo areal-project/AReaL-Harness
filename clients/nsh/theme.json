@@ -2,6 +2,7 @@
   "cssVars": {
     "theme": {
       "dialog-animate": "0",
+      "shimmer-duration": "1600",
       "radius": "10px",
       "radius-sm": "10px",
       "radius-md": "12px",

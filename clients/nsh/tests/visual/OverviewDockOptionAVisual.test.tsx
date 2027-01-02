@@ -25,8 +25,10 @@ for (const theme of ["dark", "light"] as const) {
     await app.press("id:workbench.tab.terminal");
     await app.waitFor("id:terminal.pane");
 
-    // Verify calm 2-icon main top-right header (only workbench.toggle + workspace.more).
+    // Verify calm titlebar top-right group: [Overview] [Workbench] [More] (zero floating canvas pill, zero diff counters in titlebar).
     expect(app.count("id:terminal.toggle")).toBe(0);
+    expect(app.count("id:overview.toggle")).toBe(1);
+    expect(app.count("id:overview.toggle.diff")).toBe(0);
     expect(app.count("id:workbench.toggle")).toBe(1);
     expect(app.count("id:workspace.more")).toBe(1);
 
@@ -41,14 +43,18 @@ for (const theme of ["dark", "light"] as const) {
       expect(tab.x).toBeGreaterThanOrEqual(tabBar.x);
     }
 
-    // When Right Workbench is open on Terminal, the floating Overview pill MUST be hidden (zero overlap with top-right user bubble).
-    expect(app.count("id:overview.toggle")).toBe(0);
+    // Overview trigger stays cleanly inside workspace.titlebar immediately left of workbench.toggle (zero overlap with user bubbles).
+    const titleBar = app.layout("id:workspace.titlebar")!;
+    const overviewTrigger = app.layout("id:overview.toggle")!;
+    const workbenchToggle = app.layout("id:workbench.toggle")!;
+    expect(overviewTrigger.y).toBeGreaterThanOrEqual(titleBar.y);
+    expect(overviewTrigger.y + overviewTrigger.height).toBeLessThanOrEqual(titleBar.y + titleBar.height);
+    expect(overviewTrigger.x + overviewTrigger.width).toBeLessThanOrEqual(workbenchToggle.x + 1);
     await app.screenshot(`${OUT}/item403-stage3b-dock-open-no-pill-${theme}.png`);
 
-    // Open floating Overview popover via ⌘⌥O while Right Workbench is open on Terminal -> ZERO layout shift!
-    const titleBar = app.layout("id:workspace.titlebar")!;
+    // Open anchored Overview popover via titlebar trigger while Right Workbench is open on Terminal -> ZERO layout shift!
     const chatWidthBefore = app.layout("id:chat.list")!.width;
-    await app.keyboard.press("mod+alt+o");
+    await app.press("id:overview.toggle");
     await app.waitFor("id:overview.popover");
     await app.waitFor("id:overview.row.changes.stats");
     const popover = app.layout("id:overview.popover")!;

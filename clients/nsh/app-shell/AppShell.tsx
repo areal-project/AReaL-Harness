@@ -177,7 +177,7 @@ import {
 import { listSchedules, scheduleDomain, watchScheduleDomain } from "../features/tasks/scheduleDomain";
 import { projectAutomations, scheduleRow, type NormalizedScheduleTask } from "../../client-ts/src/schedules/index.ts";
 import {
-  OverviewFloatingPill,
+  OverviewTitlebarTrigger,
   OverviewPanel,
   dismissOverviewState,
   filterContextualSchedules,
@@ -2466,7 +2466,6 @@ export function AppShell(props: AppShellProps) {
         });
 
   const overviewAvailable = () => !props.demo && threadVisible() && !startupVisible();
-  const overviewPillVisible = () => overviewAvailable() && !inspectorVisible();
 
   const overviewPresentation = () =>
     overviewAvailable()
@@ -2741,7 +2740,7 @@ export function AppShell(props: AppShellProps) {
     overviewReviewWasRunning = running;
   });
   effect(() => {
-    const overviewActive = overviewPillVisible() || overviewPresentation() === "popover";
+    const overviewActive = overviewAvailable();
     const scopeKey = currentOverviewReviewScopeKey();
     const connScope = hostConnectionScope();
     const target = active();
@@ -3493,6 +3492,16 @@ export function AppShell(props: AppShellProps) {
               }}
             >
               {() =>
+                overviewAvailable() ? (
+                  <OverviewTitlebarTrigger
+                    open={() => overviewPresentation() === "popover"}
+                    showAttentionDot={showOverviewAttentionDot}
+                    onToggle={toggleOverview}
+                    anchorRef={(node) => overviewAnchorRef.set(node)}
+                  />
+                ) : null
+              }
+              {() =>
                 !isProjectlessEmpty() ? (
                   <Button
                     variant="ghost"
@@ -3945,17 +3954,6 @@ export function AppShell(props: AppShellProps) {
         ) : null}
         {() => props.slots?.surfaces?.(slotProps()) ?? null}
         {props.demo ? <Notices /> : null}
-        {() =>
-          overviewPillVisible() ? (
-            <OverviewFloatingPill
-              open={() => overviewPresentation() === "popover"}
-              diffSummary={overviewDiffSummary}
-              showAttentionDot={showOverviewAttentionDot}
-              onToggle={toggleOverview}
-              anchorRef={(node) => overviewAnchorRef.set(node)}
-            />
-          ) : null
-        }
         {() => {
           if (props.demo || overviewPresentation() !== "popover") return null;
           return (

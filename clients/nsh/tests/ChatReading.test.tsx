@@ -74,8 +74,13 @@ test("unread requires incoming text away from the tail and clears on press, scro
     await app.scroll("id:chat.list", -800);
     await app.waitFor(jump);
     expect(app.count(pill)).toBe(0);
+    expect(app.count("id:chat.newMessages.dot")).toBe(0);
+    expect(app.texts().some((t) => t.includes("Jump to bottom"))).toBe(false);
     await app.press("id:append");
     await app.waitFor(pill);
+    expect(app.count("id:chat.newMessages.dot")).toBe(1);
+    expect(app.texts().some((t) => t.includes("New messages"))).toBe(false);
+    expect(app.accessibility(pill)?.name).toBe("New messages");
     if (action === "scroll") {
       // 首次进入视口的行测量后可能撑高列表，再滚过剩余距离。
       await app.scroll("id:chat.list", 2400);

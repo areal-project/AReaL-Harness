@@ -117,8 +117,10 @@ test("rich chat stream renders tool groups, command details, deferred load, file
     height: 860,
   });
 
-  // 1. 初始已滚至顶部（restoreScrolledUp=true），JumpToBottomButton 可见
+  // 1. 初始已滚至顶部（restoreScrolledUp=true），圆形纯图标 JumpToBottomButton 可见且不显示文本
   await app.waitFor("id:chat.jumpToBottom");
+  expect(app.texts().some((t) => t.includes("Jump to bottom"))).toBe(false);
+  expect(app.accessibility("id:chat.jumpToBottom")?.name).toBe("Jump to bottom");
   expect(app.texts().some((t) => t.includes("Edited 1 file · Explored 2 items · Ran 1 command"))).toBe(
     true,
   );

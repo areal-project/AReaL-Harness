@@ -9,7 +9,7 @@ import {
   RotateCcw,
   TriangleAlert,
 } from "nsh-icon-lucide";
-import { Alert, AlertAction, AlertDescription, AlertTitle, Badge, Button, Spinner } from "nsh-longbridge";
+import { Alert, AlertAction, AlertDescription, AlertTitle, Badge, Button, Shimmer } from "nsh-longbridge";
 import { calmNoticeColors, iconClassFor } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { formatDurationMs, type KeyedStore } from "./chatFormat";
@@ -21,6 +21,7 @@ export type TurnActivityLineProps = {
   turn?: TimelineTurn;
   failureOverride?: ReturnType<typeof turnFailure>;
   expandedFailures: KeyedStore<boolean>;
+  reducedMotion?: boolean;
 };
 
 /**
@@ -65,12 +66,15 @@ export function TurnActivityLine(props: TurnActivityLineProps) {
                 }}
               >
                 {activity.liveCompaction ? (
-                  <>
-                    <Spinner size="xs" />
-                    <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+                  props.reducedMotion ? (
+                    <Text class="text-sm text-muted-foreground">
                       {tr("Compacting conversation context…")}
                     </Text>
-                  </>
+                  ) : (
+                    <Shimmer class="text-sm">
+                      {tr("Compacting conversation context…")}
+                    </Shimmer>
+                  )
                 ) : activity.retry ? (
                   <View
                     style={{
@@ -94,13 +98,14 @@ export function TurnActivityLine(props: TurnActivityLineProps) {
                           : "", activity.retry.message ? ` · ${activity.retry.message}` : "")}
                     </Text>
                   </View>
+                ) : props.reducedMotion ? (
+                  <Text class="text-sm text-muted-foreground">
+                    {tr("Thinking…")}
+                  </Text>
                 ) : (
-                  <>
-                    <Spinner size="xs" />
-                    <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
-                      {tr("Working…")}
-                    </Text>
-                  </>
+                  <Shimmer class="text-sm">
+                    {tr("Thinking…")}
+                  </Shimmer>
                 )}
               </View>
             ) : null}

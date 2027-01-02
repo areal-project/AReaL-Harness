@@ -7,7 +7,7 @@ function flattenLayout(nodes: LayoutTreeNode[]): LayoutTreeNode[] {
   return nodes.flatMap((node) => [node, ...flattenLayout(node.children)]);
 }
 
-test("Option A: calm 2-icon main top-right, floating in-conversation Overview popover (zero layout shift), Esc & click-outside dismiss, and unconditional BrowserSlot keep-alive", async () => {
+test("Option 1: calm titlebar Overview trigger left of Workbench toggle, anchored Overview popover (zero layout shift), Esc & click-outside dismiss, and unconditional BrowserSlot keep-alive", async () => {
   const app = await open("./OverviewHubProbe.tsx", {
     platform: "macos",
     width: 1440,
@@ -16,23 +16,28 @@ test("Option A: calm 2-icon main top-right, floating in-conversation Overview po
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
 
-  // Main title bar stays ultra-calm: only Workbench toggle + More (no terminal.toggle, Overview is inside conversation canvas).
+  // Main title bar right group is ONE clean horizontal row: [Overview] [Workbench] [More] (zero floating canvas pill, zero diff/active counters in titlebar).
+  expect(app.count("id:overview.toggle")).toBe(1);
   expect(app.count("id:workbench.toggle")).toBe(1);
   expect(app.count("id:workspace.more")).toBe(1);
   expect(app.count("id:terminal.toggle")).toBe(0);
-  expect(app.count("id:overview.toggle")).toBe(1);
   expect(app.count("id:overview.popover")).toBe(0);
   expect(app.count("id:overview.toggle.attention")).toBe(0);
+  expect(app.count("id:overview.toggle.diff")).toBe(0);
+  expect(firstText(app, "id:overview.toggle")).toBe("Overview");
 
-  // Floating Overview pill sits inside the conversation canvas below the 46pt title bar.
+  // Overview trigger sits cleanly inside the top titlebar, immediately left of Workbench toggle.
   const titleBar = app.layout("id:workspace.titlebar")!;
-  const pill = app.layout("id:overview.toggle")!;
-  expect(pill.y).toBeGreaterThanOrEqual(titleBar.y + titleBar.height);
+  const trigger = app.layout("id:overview.toggle")!;
+  const workbenchToggle = app.layout("id:workbench.toggle")!;
+  expect(trigger.y).toBeGreaterThanOrEqual(titleBar.y);
+  expect(trigger.y + trigger.height).toBeLessThanOrEqual(titleBar.y + titleBar.height);
+  expect(trigger.x + trigger.width).toBeLessThanOrEqual(workbenchToggle.x + 1);
 
   // Capture chat width before opening popover to assert ZERO layout shift.
   const chatWidthBefore = app.layout("id:chat.list")!.width;
 
-  // Toggle Overview via keyboard shortcut ⌘⌥O -> opens 320px floating AGY popover card with ZERO layout shift!
+  // Toggle Overview via keyboard shortcut ⌘⌥O -> opens 320px anchored popover card with ZERO layout shift!
   await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.popover");
   expect(app.count("id:overview.overlay")).toBe(1);
@@ -40,6 +45,7 @@ test("Option A: calm 2-icon main top-right, floating in-conversation Overview po
   const popoverFrame = app.layout("id:overview.popover")!;
   expect(popoverFrame.width).toBe(320);
   expect(popoverFrame.height).toBeLessThan(600);
+  expect(popoverFrame.y).toBeGreaterThanOrEqual(titleBar.y + titleBar.height);
   expect(app.layout("id:chat.list")!.width).toBe(chatWidthBefore);
   expect(app.layout("id:sidebar.root")!.width).toBeGreaterThan(0);
 
@@ -48,14 +54,14 @@ test("Option A: calm 2-icon main top-right, floating in-conversation Overview po
   expect(app.count("id:overview.section.schedules")).toBe(0);
   expect(app.count("id:overview.section.background")).toBe(0);
 
-  // Launching Changes from Overview opens Right Workbench on Changes tab, dismisses popover, and hides floating Overview pill.
+  // Launching Changes from Overview opens Right Workbench on Changes tab, dismisses popover, and keeps titlebar trigger cleanly in titlebar.
   await app.press("id:overview.row.changes");
   await app.waitFor("id:workbench.tabbar");
   await app.waitFor("id:review.pane");
   expect(app.count("id:overview.popover")).toBe(0);
-  expect(app.count("id:overview.toggle")).toBe(0);
+  expect(app.count("id:overview.toggle")).toBe(1);
 
-  // While Right Workbench is open, ⌘⌥O still opens floating popover via anchor fallback with ZERO layout shift!
+  // While Right Workbench is open, ⌘⌥O still opens anchored popover with ZERO layout shift!
   const chatWidthWithWorkbench = app.layout("id:chat.list")!.width;
   await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.popover");
@@ -66,7 +72,7 @@ test("Option A: calm 2-icon main top-right, floating in-conversation Overview po
   await app.keyboard.press("escape");
   await app.waitFor("id:overview.popover", { state: "gone" });
   expect(app.count("id:workbench.tabbar")).toBe(1);
-  expect(app.count("id:overview.toggle")).toBe(0);
+  expect(app.count("id:overview.toggle")).toBe(1);
 
   // Opening popover via ⌘⌥O and launching Explorer auto-dismisses popover and switches Workbench to Explorer.
   await app.keyboard.press("mod+alt+o");
@@ -127,13 +133,13 @@ test("R1 P1-2: clicking sibling Right Workbench Explorer tab or top/side chrome 
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
 
-  // Open Changes in Right Workbench (hides floating pill), then open floating Overview popover via ⌘⌥O.
+  // Open Changes in Right Workbench, then open anchored Overview popover via ⌘⌥O.
   await app.press("id:overview.toggle");
   await app.waitFor("id:overview.popover");
   await app.press("id:overview.row.changes");
   await app.waitFor("id:review.pane");
   expect(app.accessibility("id:workbench.tab.changes")?.selected).toBe(true);
-  expect(app.count("id:overview.toggle")).toBe(0);
+  expect(app.count("id:overview.toggle")).toBe(1);
 
   await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.popover");
@@ -224,8 +230,8 @@ test("Overview popover populated sections cap at 4 + See all, show worktree badg
   expect(app.count("id:overview.popover")).toBe(0);
   expect(app.accessibility("id:workbench.tab.swarm")?.selected).toBe(true);
 
-  // Re-open Overview popover via ⌘⌥O while Right Workbench is open and click All Automations -> opens ScheduledTasksWorkspace and hides Overview pill on non-chat view!
-  expect(app.count("id:overview.toggle")).toBe(0);
+  // Re-open Overview popover via ⌘⌥O while Right Workbench is open and click All Automations -> opens ScheduledTasksWorkspace and hides Overview trigger on non-chat view!
+  expect(app.count("id:overview.toggle")).toBe(1);
   await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.schedules.all");
   await app.press("id:overview.schedules.all");
@@ -257,8 +263,8 @@ test("Right Workbench keep-alive TerminalPane survives tab switches and Workbenc
   const terminalFrame = app.layout("id:terminal.pane")!;
   expect(terminalFrame.x).toBeGreaterThanOrEqual(inspector.x - 1);
 
-  // Overview Terminal row displays live tab count badge once mounted (opened via ⌘⌥O while pill is hidden).
-  expect(app.count("id:overview.toggle")).toBe(0);
+  // Overview Terminal row displays live tab count badge once mounted.
+  expect(app.count("id:overview.toggle")).toBe(1);
   await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.row.terminal.badge");
   expect(firstText(app, "id:overview.row.terminal.badge")).toContain("1");
@@ -378,7 +384,7 @@ test("P1-1: live schedules.subscribe updates closed-state attention dot without 
   expect(app.count("id:overview.popover")).toBe(1);
 });
 
-test("R1 P1-3: closed Overview pill shows initial +42 / -9 workspace delta and refreshes to +55 / -12 on turn completion while both Overview and Changes remain closed", async () => {
+test("R1 P1-3: titlebar Overview trigger stays calm without +N -M counters, while Overview popover shows live +42/-9 -> +55/-12 workspace delta and clears on clean thread switch", async () => {
   const app = await open("./OverviewHubProbe.tsx", {
     platform: "macos",
     width: 1440,
@@ -387,40 +393,51 @@ test("R1 P1-3: closed Overview pill shows initial +42 / -9 workspace delta and r
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
 
-  // Both Overview popover and Right Workbench Changes are closed -> closed pill MUST still display initial +42 / -9!
+  // Titlebar trigger stays calm: NO +N -M diff counters on overview.toggle itself.
   expect(app.count("id:overview.popover")).toBe(0);
   expect(app.count("id:workbench.tabbar")).toBe(0);
   expect(app.count("id:review.pane")).toBe(0);
-  await app.waitFor("id:overview.toggle.diff");
-  expect(firstText(app, "id:overview.toggle.diff")).toContain("+42");
-  expect(firstText(app, "id:overview.toggle.diff")).toContain("-9");
+  expect(app.count("id:overview.toggle.diff")).toBe(0);
+  expect(firstText(app, "id:overview.toggle")).toBe("Overview");
+
+  // Opening Overview displays the live +42 / -9 workspace delta inside row.changes.
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.popover");
+  await app.waitFor("id:overview.row.changes.stats");
+  expect(firstText(app, "id:overview.row.changes.stats")).toContain("+42");
+  expect(firstText(app, "id:overview.row.changes.stats")).toContain("-9");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:overview.popover", { state: "gone" });
 
   // Simulate an edit/turn completion updating workspace diff to +55 / -12 while BOTH panels remain closed!
   await app.press("id:probe.turn.complete");
   expect(app.count("id:overview.popover")).toBe(0);
   expect(app.count("id:workbench.tabbar")).toBe(0);
-  await app.waitUntil(() => firstText(app, "id:overview.toggle.diff").includes("+55"));
-  expect(firstText(app, "id:overview.toggle.diff")).toContain("-12");
+  expect(app.count("id:overview.toggle.diff")).toBe(0);
 
-  // Opening Overview now shows the matching +55 / -12 stats on row.changes too.
+  // Opening Overview now shows the refreshed +55 / -12 stats on row.changes.
   await app.press("id:overview.toggle");
   await app.waitFor("id:overview.popover");
-  await app.waitFor("id:overview.row.changes.stats");
-  expect(firstText(app, "id:overview.row.changes.stats")).toContain("+55");
+  await app.waitUntil(() => firstText(app, "id:overview.row.changes.stats").includes("+55"));
   expect(firstText(app, "id:overview.row.changes.stats")).toContain("-12");
   await app.keyboard.press("escape");
   await app.waitFor("id:overview.popover", { state: "gone" });
 
-  // Switch to clean target thread while both panels remain closed -> badge clears cleanly without stale stats!
+  // Switch to clean target thread -> stats clear cleanly without stale data!
   await app.press("id:sidebar.thread/proj-areal/thread-review");
-  await app.waitFor("id:overview.toggle.diff", { state: "gone" });
-  expect(app.count("id:overview.popover")).toBe(0);
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.popover");
+  await app.waitFor("id:overview.row.changes.stats", { state: "gone" });
+  await app.keyboard.press("escape");
+  await app.waitFor("id:overview.popover", { state: "gone" });
 
-  // Switch back to dirty thread while both panels remain closed -> closed pill restores +55 / -12 BEFORE opening Overview!
+  // Switch back to dirty thread -> opening Overview restores +55 / -12 cleanly!
   await app.press("id:sidebar.thread/proj-areal/thread-chrome");
-  await app.waitUntil(() => firstText(app, "id:overview.toggle.diff").includes("+55"));
-  expect(firstText(app, "id:overview.toggle.diff")).toContain("-12");
-  expect(app.count("id:overview.popover")).toBe(0);
+  await app.press("id:overview.toggle");
+  await app.waitFor("id:overview.popover");
+  await app.waitUntil(() => firstText(app, "id:overview.row.changes.stats").includes("+55"));
+  expect(firstText(app, "id:overview.row.changes.stats")).toContain("-12");
+  expect(app.count("id:overview.toggle.diff")).toBe(0);
 });
 
 test("Stage 3B P1-1: pinned Terminal mounts & renders immediately after cross-project draft graduation (zero blank pane)", async () => {
@@ -478,7 +495,7 @@ test("Stage 3B P1-1: pinned Terminal mounts & renders immediately after cross-pr
   ).toBe(2);
 });
 
-test("Stage 3B P1-2: floating Overview pill is visible when Right Dock is closed, hides cleanly when Right Dock opens, and reappears immediately on close", async () => {
+test("Option 1: titlebar Overview trigger stays inside workspace.titlebar across Right Dock open/close with zero floating canvas overlap", async () => {
   const app = await open("./OverviewHubProbe.tsx", {
     platform: "macos",
     width: 1440,
@@ -487,45 +504,58 @@ test("Stage 3B P1-2: floating Overview pill is visible when Right Dock is closed
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/u1") === 1);
 
-  // Right Dock closed -> floating Overview pill is visible with live workspace diff badge.
+  const assertTriggerInTitlebar = () => {
+    const titleBar = app.layout("id:workspace.titlebar")!;
+    const trigger = app.layout("id:overview.toggle")!;
+    const workbenchToggle = app.layout("id:workbench.toggle")!;
+    expect(trigger.y).toBeGreaterThanOrEqual(titleBar.y);
+    expect(trigger.y + trigger.height).toBeLessThanOrEqual(titleBar.y + titleBar.height);
+    expect(trigger.x + trigger.width).toBeLessThanOrEqual(workbenchToggle.x + 1);
+    expect(app.count("id:overview.toggle.diff")).toBe(0);
+  };
+
+  // Right Dock closed -> Overview trigger lives in the top titlebar (zero floating canvas pill).
   expect(app.count("id:workbench.tabbar")).toBe(0);
   expect(app.count("id:overview.toggle")).toBe(1);
-  await app.waitFor("id:overview.toggle.diff");
+  assertTriggerInTitlebar();
 
-  // Open Right Dock -> floating Overview pill hides cleanly so it never overlaps the top-right user bubble.
+  // Open Right Dock -> Overview trigger stays cleanly in the top titlebar, strictly above the transcript canvas (never overlapping user bubbles).
   await app.press("id:workbench.toggle");
   await app.waitFor("id:workbench.tabbar");
-  expect(app.count("id:overview.toggle")).toBe(0);
-  expect(flattenLayout(app.layoutTree()).some((node) => node.testID === "overview.toggle")).toBe(false);
+  expect(app.count("id:overview.toggle")).toBe(1);
+  assertTriggerInTitlebar();
+  const chatList = app.layout("id:chat.list")!;
+  const triggerOpen = app.layout("id:overview.toggle")!;
+  expect(triggerOpen.y + triggerOpen.height).toBeLessThanOrEqual(chatList.y);
 
-  // Pill stays hidden across Right Dock tabs (Changes, Terminal, Explorer).
+  // Trigger stays in titlebar across Right Dock tabs (Changes, Terminal).
   await app.press("id:workbench.tab.changes");
   await app.waitFor("id:review.pane");
-  expect(app.count("id:overview.toggle")).toBe(0);
+  assertTriggerInTitlebar();
   await app.press("id:workbench.tab.terminal");
   await app.waitFor("id:terminal.pane");
-  expect(app.count("id:overview.toggle")).toBe(0);
+  assertTriggerInTitlebar();
 
-  // ⌘⌥O still opens/toggles Overview popover gracefully while Right Dock is open and pill is hidden.
+  // Clicking titlebar trigger or pressing ⌘⌥O opens anchored Overview popover gracefully while Right Dock is open.
   const chatWidth = app.layout("id:chat.list")!.width;
-  await app.keyboard.press("mod+alt+o");
+  await app.press("id:overview.toggle");
   await app.waitFor("id:overview.popover");
   await app.waitFor("id:overview.row.changes.stats");
   const popover = app.layout("id:overview.popover")!;
   expect(popover.width).toBe(320);
   expect(popover.clipped).toBe(false);
+  expect(popover.y).toBeGreaterThanOrEqual(triggerOpen.y + triggerOpen.height);
   expect(app.layout("id:chat.list")!.width).toBe(chatWidth);
   await app.keyboard.press("mod+alt+o");
   await app.waitFor("id:overview.popover", { state: "gone" });
-  expect(app.count("id:overview.toggle")).toBe(0);
+  assertTriggerInTitlebar();
 
-  // Close Right Dock -> floating Overview pill reappears immediately!
+  // Close Right Dock -> Overview trigger remains cleanly in the top titlebar.
   await app.press("id:workbench.close");
   await app.waitFor("id:workbench.tabbar", { state: "gone" });
-  await app.waitFor("id:overview.toggle");
-  expect(app.count("id:overview.toggle")).toBe(1);
-  const pill = app.layout("id:overview.toggle")!;
+  assertTriggerInTitlebar();
+  const triggerClosed = app.layout("id:overview.toggle")!;
   await app.press("id:overview.toggle");
   await app.waitFor("id:overview.popover");
-  expect(app.layout("id:overview.popover")!.y).toBeGreaterThanOrEqual(pill.y + pill.height);
+  expect(app.layout("id:overview.popover")!.y).toBeGreaterThanOrEqual(triggerClosed.y + triggerClosed.height);
 });
