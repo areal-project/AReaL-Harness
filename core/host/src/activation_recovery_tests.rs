@@ -2936,7 +2936,8 @@ async fn reading_an_interrupted_stop_does_not_finish_the_relay_or_release_admiss
 }
 
 #[tokio::test]
-async fn canonical_alias_cannot_admit_while_original_ensure_waits_for_gate() -> Result<()> {
+async fn canonical_alias_cannot_admit_while_original_ensure_waits_for_service_status() -> Result<()>
+{
     let root = tempfile::tempdir()?;
     let host = schedules::tests::fixture(root.path());
     let mut sibling = sibling_slot(&host, "sibling");
@@ -2945,15 +2946,19 @@ async fn canonical_alias_cannot_admit_while_original_ensure_waits_for_gate() -> 
     sibling.registration.data_dir = root.path().join("data-link");
     std::os::unix::fs::symlink(&dir, &sibling.registration.data_dir)?;
     host.slots.borrow_mut().insert("sibling".into(), sibling);
-    let _gate = host.gate("project")?.write_owned().await;
+    let service = cleaned_service(&host);
+    let registry = storage::registry(&host.home, &service.identity.service_id)?;
+    let lock = storage::open_private(&registry.join("start.lock"), true)?;
+    fs2::FileExt::try_lock_exclusive(&lock)?;
     let mut alias = input(&host);
     alias.project_id = "sibling".into();
     {
-        let running = host.ensure_generation(input(&host), false, None);
+        let running =
+            host.ensure_generation(input(&host), true, Some(&service.identity.generation));
         tokio::pin!(running);
         tokio::select! {
             biased;
-            result = &mut running => panic!("ensure crossed held gate: {result:?}"),
+            result = &mut running => panic!("ensure crossed held startup lock: {result:?}"),
             _ = tokio::task::yield_now() => {}
         }
         assert!(host.slots.borrow()["project"].live_ensure.is_some());

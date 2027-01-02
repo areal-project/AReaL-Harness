@@ -3175,7 +3175,7 @@ impl Host {
         let (done, _) = watch::channel(false);
         let entry = LiveEnsure {
             request_id: request_id.to_owned(),
-            admitted: Rc::new(std::cell::Cell::new(true)),
+            admitted: Rc::new(std::cell::Cell::new(false)),
             done: Rc::new(done),
         };
         slot.live_ensure = Some(entry.clone());
@@ -3483,22 +3483,13 @@ impl Host {
         service_generation: Option<&str>,
     ) -> Result<Value> {
         let _execution = self.execution()?;
-        // Never replace a concurrent owner's guard while queued on the same project.
-        loop {
-            let prior = self
-                .slots
-                .borrow()
-                .get(&input.project_id)
-                .and_then(|slot| slot.live_ensure.as_ref().map(|live| live.done.subscribe()));
-            let Some(mut done) = prior else { break };
-            let _ = done.changed().await;
-        }
+        self.generation(&input.expected_generation)?;
+        // Queue on the project gate before publishing a live ensure. Claim it
+        // before checking other aliases or awaiting the service startup lock.
+        let guard = self.gate(&input.project_id)?.write_owned().await;
         let live = self.install_scoped_live_ensure(&input.project_id, &input.request_id);
-        if let Some(guard) = &live {
-            guard.entry.admitted.set(false);
-        }
         let (_guard, digest, previous) = self
-            .admit_ensure(&input, scheduled, service_generation, None)
+            .admit_ensure_locked(&input, scheduled, service_generation, None, guard)
             .await?;
         if let Some(previous) = previous {
             return previous_result(previous);
@@ -3518,6 +3509,17 @@ impl Host {
         self.generation(&input.expected_generation)?;
         self.admission()?;
         let guard = self.gate(&input.project_id)?.write_owned().await;
+        self.admit_ensure_locked(input, scheduled, service_generation, live, guard)
+            .await
+    }
+    async fn admit_ensure_locked(
+        &self,
+        input: &Ensure,
+        scheduled: bool,
+        service_generation: Option<&str>,
+        live: Option<&LiveEnsure>,
+        guard: OwnedRwLockWriteGuard<()>,
+    ) -> Result<(OwnedRwLockWriteGuard<()>, String, Option<Value>)> {
         self.admission()?;
         worktree_catalog::lifecycle::allow_activation(self, &input.project_id)?;
         {

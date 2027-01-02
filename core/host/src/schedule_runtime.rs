@@ -129,6 +129,11 @@ impl Host {
     }
 
     pub(in crate::server) fn global_schedule_busy(&self) -> Result<bool> {
+        // Preserve the degraded-domain fence when scheduling is unavailable.
+        // A readable store's historical rows, however, are not live leases.
+        if self.schedules.store.is_none() {
+            return Ok(true);
+        }
         Ok(self
             .schedules
             .engines
