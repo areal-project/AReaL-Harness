@@ -183,6 +183,17 @@ impl SourceSubscription {
         SourceAccounts::read(&self.registry.vault, &self.source, &self.registry)
             .map_err(Failure::storage)
     }
+    // 普通读取只等待本账号的槽位。等待期间可能退出登录或切换账号。
+    async fn accounts_at(&self, epoch: u64) -> network::Result<SourceAccounts> {
+        self.check_epoch(epoch)?;
+        let (_, cancel) = self.epoch();
+        let result = tokio::select! {
+            _ = cancel.cancelled() => return Err(Failure::new("account_changed", "account")),
+            result = SourceAccounts::read_async(&self.registry.vault, &self.source, &self.registry) => result,
+        };
+        self.check_epoch(epoch)?;
+        result.map_err(Failure::storage)
+    }
     fn commit_pending(&self) -> network::Result<()> {
         let Some(mut pending) = self.state.borrow().pending.clone() else {
             return Ok(());
@@ -253,6 +264,18 @@ impl SourceSubscription {
         }
         Ok(())
     }
+    async fn commit_rotation(&self, epoch: u64) -> network::Result<()> {
+        if self.state.borrow().pending.is_none() {
+            return Ok(());
+        }
+        let (_, cancel) = self.epoch();
+        let _guard = tokio::select! {
+            _ = cancel.cancelled() => return Err(Failure::new("account_changed", "account")),
+            guard = self.registry.vault.subscription_commit_guard() => guard,
+        };
+        self.check_epoch(epoch)?;
+        self.commit_pending()
+    }
     async fn rotate(
         &self,
         epoch: u64,
@@ -260,8 +283,8 @@ impl SourceSubscription {
         rejected: Option<String>,
     ) -> network::Result<AccessToken> {
         self.check_epoch(epoch)?;
-        self.commit_pending()?;
-        let accounts = self.accounts()?;
+        self.commit_rotation(epoch).await?;
+        let accounts = self.accounts_at(epoch).await?;
         let mut directory = accounts
             .directory
             .ok_or_else(|| Failure::new("credential_missing", "account"))?;
@@ -306,10 +329,12 @@ impl SourceSubscription {
             request_id: uuid::Uuid::new_v4().to_string(),
             terminal,
         });
-        self.commit_pending()?;
+        self.commit_rotation(current_epoch).await?;
         self.check_epoch(epoch)?;
-        let accounts = self.accounts()?;
-        let directory = accounts.directory.unwrap();
+        let accounts = self.accounts_at(epoch).await?;
+        let directory = accounts
+            .directory
+            .ok_or_else(|| Failure::new("credential_missing", "account"))?;
         Ok(AccessToken(
             directory
                 .active()
