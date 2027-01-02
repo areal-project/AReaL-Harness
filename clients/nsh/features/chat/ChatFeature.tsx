@@ -86,7 +86,7 @@ import {
   projectOptimisticTranscript,
 } from "./composer/optimisticSend";
 import { messageReceipt } from "./composer/controller";
-import { composerActions, configurationRevision, pendingMessage, previewMatches } from "../../../client-ts/src/composer-session/index.ts";
+import { canCapture, canDispatch, composerActions, configurationRevision, ownsDraftRevision, pendingMessage, previewMatches } from "../../../client-ts/src/composer-session/index.ts";
 import { promptText, type Selection, type TranscriptAnchor } from "./advancedProjection";
 import { ForkErrorNotice, ForkUnknownNotice } from "./ForkActionAndInheritedHeader";
 import { ModelTrajectoryInspector } from "./ModelTrajectoryInspector";
@@ -417,6 +417,9 @@ export function ChatFeature(props: ChatFeatureProps) {
   const sidePending = signal<Composer["pendingSide"]>(undefined);
   const compactPending = signal<Composer["pendingCompact"]>(undefined);
   const checkingSubmission = signal(false);
+  const slowSend = signal<string | undefined>(undefined);
+  let recovery: ReturnType<Submissions["watchSend"]>;
+  let recoveryOwner: Composer | null = null;
   const recoveringSide = signal(false);
   const checkingCompact = signal(false);
   const goalMode = signal(false);
@@ -579,6 +582,20 @@ export function ChatFeature(props: ChatFeatureProps) {
     sidePending.set(stageAComposer?.pendingSide);
     compactPending.set(stageAComposer?.pendingCompact);
   };
+
+  // Wait for both publications: dispatch finally releases the in-flight flag before drain records UNKNOWN.
+  effect(() => {
+    const pending = submissionPending();
+    const id = pending?.outboxId && !pending.sending && localRows().some(row =>
+      row.id === pending.outboxId && row.status === "unknown" && row.requestId === pending.commandId)
+      ? pending.commandId : undefined;
+    if (recovery?.commandId === id && recoveryOwner === stageAComposer) return;
+    recovery?.stop();
+    recoveryOwner = stageAComposer;
+    recovery = id && outgoing && stageAComposer?.submissions.key === threadScope
+      ? stageAComposer?.submissions.watchSend(id, outgoing, () => slowSend.set(id))
+      : undefined;
+  });
 
   // A snapshot can win the race with the failed RPC, or arrive after remount.
   effect(() => {
@@ -821,6 +838,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     const auth = shellHost?.authority?.();
     if (!owner || !shellHost || !auth) return;
     if (boundOwner === owner && stageAComposer) {
+      recovery?.wake();
       syncSubmissionPending();
       return;
     }
@@ -908,6 +926,8 @@ export function ChatFeature(props: ChatFeatureProps) {
   let checkedTurnCount = 0;
   let requestedSchedules = false;
   const syncSnapshot = (next: ReadingSnapshot) => {
+    if (next.freshness === "fresh" && next.threadId === props.threadId && !onlyReplyText(snapshot(), next))
+      recovery?.wake();
     if (props.loadScheduledTasks && next.threadId === props.threadId && next.freshness === "fresh") {
       if (next.generation !== scheduleGeneration) {
         scheduleGeneration = next.generation;
@@ -988,7 +1008,7 @@ export function ChatFeature(props: ChatFeatureProps) {
 
   const clearSubmittedDraft = (expectedRevision?: number) => {
     // 若用户在发送期间已继续键入新内容，按原 expectedRevision 跳过清理，绝不误清后续草稿。
-    if (expectedRevision !== undefined && workflow.currentDraftRevision() !== expectedRevision) {
+    if (!ownsDraftRevision(workflow.currentDraftRevision(), expectedRevision)) {
       return;
     }
     batch(() => {
@@ -1201,6 +1221,7 @@ export function ChatFeature(props: ChatFeatureProps) {
   });
   cleanup(() => {
     disposed = true;
+    recovery?.stop();
     unsubscribeRows?.();
     unsubscribeDeferred?.();
     unsubscribeIdentity();
@@ -1458,6 +1479,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     const ctrl = stageAComposer;
     const pendingBefore = ctrl?.submissions.sendPending ?? ctrl?.submissions.queuePending.find(p => !p.sending);
     if (!ctrl || !pendingBefore || checkingSubmission() || pendingBefore.sending) return;
+    if (pendingBefore.outboxId) return recovery?.wake();
     const pendingRev = pendingBefore.draftRevision;
     checkingSubmission.set(true);
     error.set("");
@@ -1466,8 +1488,6 @@ export function ChatFeature(props: ChatFeatureProps) {
       .then((receipt) => {
         if (pendingBefore.method === "desktop.command" && receipt?.turnId)
           turns.started(pendingBefore.commandId, receipt.turnId);
-        if (receipt && pendingBefore.outboxId)
-          outgoing?.accept(pendingBefore.outboxId, messageReceipt(receipt));
         if (disposed) return;
         if (receipt) {
           // 查回执确认已接受后，仅当草稿修订未变更时清掉已提交原文，防止留原稿二发。
@@ -1477,8 +1497,6 @@ export function ChatFeature(props: ChatFeatureProps) {
         }
       })
       .catch((e) => {
-        if (pendingBefore.outboxId && !ctrl.submissions.sendPending)
-          outgoing?.reject(pendingBefore.outboxId, String(e));
         if (!disposed) error.set(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
@@ -1888,35 +1906,41 @@ export function ChatFeature(props: ChatFeatureProps) {
     const tree = props.worktreeModel?.()?.tree();
     return !!tree && setupGate(tree) !== "ready";
   };
+  const threadCapture = () => Boolean(composerReady() && outgoing && effectiveConfig() && !props.demo &&
+    shellHost?.authority?.() && stageAComposer?.submissions.key === threadScope &&
+    scopeKey(shellHost, props, props.threadId) === threadScope);
   const available = () => {
-    if (worktreeBlocked() || deferredBusy() || snapshot().desktop?.archived) return false;
-    const state = cold();
-    if (
-      state &&
-      (state.readOnly ||
-        (!pipelineActive() && shellHost?.authority?.() && Submissions.busy(scopeKey(shellHost, props, props.threadId))))
-    )
-      return false;
+    const snap = snapshot(), state = cold(), config = effectiveConfig();
+    if (threadScope && shellHost?.authority?.() && scopeKey(shellHost, props, props.threadId) !== threadScope) return false;
+    if (worktreeBlocked() || deferredBusy() || snap.desktop?.archived || snap.writable === false ||
+        (config && !isPlan(config) && (config.readOnly || config.profile?.readOnly || config.options?.readOnly))) return false;
+    if (state?.readOnly || (state && !threadCapture() && shellHost?.authority?.() &&
+        Submissions.busy(scopeKey(shellHost, props, props.threadId)))) return false;
     if (!composerReady() && outgoing?.opening) return openingCreation();
-    return snapshot().canSend || state?.local === true;
+    return snap.canSend || state?.local === true;
   };
-  const sendBlocked = () =>
-    disposed ||
-    stoppingTurn() ||
-    !props.capabilities.canSend ||
-    !available() ||
-    sending() ||
-    picking() ||
-    configuring() ||
-    snapshot().pendingUnknownCount ||
-    (submissionPending() && !pipelineActive()) ||
-    localRows().some(row => row.status === "unknown") ||
-    sidePending() ||
-    compactPending();
+  const inputBlocked = () => disposed || stoppingTurn() || !props.capabilities.canSend ||
+    !available() || sending() || picking() || configuring() || sidePending() || compactPending();
+  const dispatchBlocked = () => !canDispatch(localRows(), Boolean(submissionPending()), snapshot().pendingUnknownCount);
+  const sendBlocked = () => inputBlocked() || dispatchBlocked();
+  const captureAllowed = () => {
+    const state = composerState();
+    const ordinary = threadCapture() && !goalMode() && !props.swarm?.direct(props) &&
+      !/^\/(?:side|btw|compact|swarm)(?:\s|$)/.test(state.draft.trimStart());
+    return canCapture({
+      hasContent: Boolean(state.draft.trim() || attachments().length || pastedBlocks().length || pendingUploads().length),
+      composing: state.isComposing,
+      invalidAttachment: !!missingAttachments(attachments()).length,
+      archived: snapshot().desktop?.archived,
+      writable: !inputBlocked(),
+      permitted: props.capabilities.canSend,
+      localOutbox: ordinary,
+      dispatchReady: !dispatchBlocked(),
+    });
+  };
 
   const drain = async () => {
-    if (!outgoing || disposed || !stageAComposer || sendBlocked() || submissionPending() ||
-        !shellHost?.authority?.() || scopeKey(shellHost, stageAComposer.owner, stageAComposer.owner.threadId) !== threadScope) return;
+    if (!outgoing || !stageAComposer || sendBlocked() || !threadCapture()) return;
     outgoing.project(snapshot());
     const job = outgoing.take(runningTurn()?.id);
     if (!job) return;
@@ -1953,7 +1977,7 @@ export function ChatFeature(props: ChatFeatureProps) {
 
   // 附件选择、配置变更及断线恢复都可能暂时阻塞队首。只在准入条件恢复后继续。
   effect(() => {
-    if (composerReady() && localRows().some(row => row.status === "waiting") && !sendBlocked() && !submissionPending())
+    if (composerReady() && localRows().some(row => row.status === "waiting") && !sendBlocked())
       queueMicrotask(() => void drain());
   });
 
@@ -1988,9 +2012,13 @@ export function ChatFeature(props: ChatFeatureProps) {
   };
 
   const handleSend = (overrideBusyMode?: "queue" | "steer") => {
-    if (sendBlocked()) return;
     const state = composer.snapshot();
     if (state.isComposing) return;
+    if (canContinue()) return continueExecution();
+    if (!captureAllowed()) {
+      if (missingAttachments(attachments()).length > 0) error.set(tr("Re-attach missing files before sending."));
+      return;
+    }
     if (openingCreation()) {
       const revision = workflow.currentDraftRevision();
       const text = composeFinalMessageText(state.draft, pastedBlocks(), chips());
@@ -1999,13 +2027,8 @@ export function ChatFeature(props: ChatFeatureProps) {
       });
       return;
     }
-    if (canContinue()) return continueExecution();
     if (pendingUploads().length) {
       void retryUploads();
-      return;
-    }
-    if (missingAttachments(attachments()).length > 0) {
-      error.set(tr("Re-attach missing files before sending."));
       return;
     }
     const brief = swarmBrief(state.draft);
@@ -2187,7 +2210,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     const hasQuotes = Boolean(capturedQuotes && capturedQuotes.conversationQuotes.length > 0);
     const settings = cold();
     const commands = props.adapter.deferred?.();
-    if (settings?.local && !hasQuotes && commands && outbox) {
+    if (settings?.local && !hasQuotes && commands && outbox && !dispatchBlocked() &&
+        !localRows().some(row => row.status === "waiting")) {
       if (restoring || (outbox.delta && settings.expectedConfigRevision === undefined)) {
         gate.set(
           tr("Waiting for conversation settings. Your draft is saved. Send again when ready."),
@@ -3191,7 +3215,8 @@ export function ChatFeature(props: ChatFeatureProps) {
         {/* 跨重挂载 Stage A UNKNOWN 提交锁（仅查原 commandId，严禁重发） */}
         {() => {
           const pending = submissionPending() ?? queuePending().find(p => !p.sending);
-          if (!pending || pipelineActive() || (pending.method === "desktop.command" && pending.sending)) return null;
+          if (!pending || pipelineActive() || (pending.outboxId && slowSend() !== pending.commandId) ||
+              (pending.method === "desktop.command" && pending.sending)) return null;
           return (
             <Alert variant="warning" icon="triangle-alert" testID="composer.submissionLock">
               <AlertTitle>{tr("Previous action status unconfirmed")}</AlertTitle>
@@ -3783,13 +3808,14 @@ export function ChatFeature(props: ChatFeatureProps) {
                   const scheme = colorScheme();
                   const palette = surfacePalette(scheme);
                   const resume = canContinue();
-                  const sendDisabled = Boolean(sendBlocked() || composerState().isComposing || missingAttachments(attachments()).length);
-
                   const hasDraft = Boolean(
                     composerState().draft.trim() ||
                       attachments().length > 0 ||
                       pastedBlocks().length > 0,
                   );
+                  // An empty editor shows readiness with a muted button. handleSend still requires content.
+                  const sendDisabled = hasDraft ? !captureAllowed() :
+                    Boolean((resume ? sendBlocked() : inputBlocked()) || composerState().isComposing);
                   const { showStop, showSend } = composerActions(Boolean(canStop()), hasDraft, Boolean(resume));
                   const sendVisuallyMuted = sendDisabled || (!hasDraft && !resume);
                   return (

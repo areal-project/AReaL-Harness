@@ -6,3 +6,4 @@ export * from "./first-message.ts";
 export * from "./worktree.ts";
 export * from "./image.ts";
 export * from "./controls.ts";
+export * from "./reconcile.ts";

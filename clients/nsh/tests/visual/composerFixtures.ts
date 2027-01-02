@@ -390,6 +390,7 @@ export function createActiveComposerFixture(options?: {
       return {
         commandId,
         method: "session.send",
+        receipt: { queueItemId: "queued-" + commandId },
         admissionState: "accepted",
         submissionUnknown: false,
         target: {
@@ -404,6 +405,7 @@ export function createActiveComposerFixture(options?: {
       return {
         commandId,
         method: lastMethod,
+        ...(lastMethod === "session.send" && { receipt: { queueItemId: "queued-" + commandId } }),
         admissionState: "accepted",
         submissionUnknown: false,
         target: {
@@ -706,6 +708,7 @@ export function createDraftWorktreeFixture(options?: {
       return {
         commandId,
         method: "session.send",
+        receipt: { queueItemId: "queued-" + commandId },
         admissionState: "accepted",
         submissionUnknown: false,
         target: {

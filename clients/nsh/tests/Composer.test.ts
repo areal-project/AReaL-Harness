@@ -281,6 +281,7 @@ test("accepted send clears only matching persisted revision on the target thread
     composerSend: async (_: unknown, commandId: string) => ({
       commandId,
       method: "session.send",
+      turnId: "accepted-turn",
       target: { threadId: owner.threadId, expectedConfigRevision: 2 },
       submissionUnknown: false,
       admissionState: "accepted",
@@ -650,6 +651,7 @@ test("[R1 P1-2] clear on accepted respects original expectedRevision and preserv
     readFrozenReceipt: async () => ({
       commandId: capturedCmd,
       method: "session.send",
+      turnId: "accepted-turn",
       submissionUnknown: false,
       admissionState: "accepted",
       target: { projectId: owner.projectId, threadId: threadOwner.threadId, expectedConfigRevision: 2 },
@@ -662,6 +664,7 @@ test("[R1 P1-2] clear on accepted respects original expectedRevision and preserv
   releaseSend({
     commandId: capturedCmd,
     method: "session.send",
+    turnId: "accepted-turn",
     submissionUnknown: false,
     admissionState: "accepted",
     target: { projectId: owner.projectId, threadId: threadOwner.threadId, expectedConfigRevision: 2 },
@@ -687,6 +690,7 @@ test("[R1 P1-2] clear on accepted respects original expectedRevision and preserv
     readFrozenReceipt: async () => ({
       commandId: cmd2,
       method: "session.send",
+      turnId: "accepted-turn",
       submissionUnknown: false,
       admissionState: "accepted",
       target: { projectId: owner.projectId, threadId: threadOwner2.threadId, expectedConfigRevision: 4 },
@@ -1012,6 +1016,7 @@ test("[R2 P1-1] DraftComposer first-send completes after unmount: remounted view
   releaseSend({
     commandId: sendCmdId,
     method: "session.send",
+    turnId: "accepted-turn",
     submissionUnknown: false,
     admissionState: "accepted",
     target: { projectId: proj.projectId, threadId: "t-sent-after-unmount", expectedConfigRevision: 1 },
@@ -1188,6 +1193,7 @@ test("[R2 P1-4] Submissions notifies remounted listeners with confirmed draftRev
   releaseSend({
     commandId: cmdId,
     method: "session.send",
+    turnId: "accepted-turn",
     submissionUnknown: false,
     admissionState: "accepted",
     target: { projectId: owner.projectId, threadId: threadOwner.threadId, expectedConfigRevision: 1 },
@@ -1536,7 +1542,7 @@ test("Composer sends review context across files once and reconciles only the ma
     composerSend: async (_: unknown, commandId: string, params: unknown) => {
       writes++; id = commandId; sent = params; throw Error("disconnect");
     },
-    readFrozenReceipt: async () => ({ commandId: receiptId, method: "session.send", admissionState: "accepted",
+    readFrozenReceipt: async () => ({ commandId: receiptId, method: "session.send", admissionState: "accepted", turnId: "review-turn",
       submissionUnknown: false, target: { threadId: owner.threadId, expectedConfigRevision: 2 } }),
   });
   const message = { text: "", draftRevision: 9, review: { key, comments } };

@@ -169,8 +169,12 @@ test("Starting accepts click and Enter locally and transfers the FIFO once acros
   await app.press("id:switch");
   await app.press("id:switch");
   await app.press("id:release");
+  // The running turn shows Stop alone until the editor has another draft.
+  await app.waitFor("id:composer.interrupt");
+  await app.type("id:composer.input", "new draft");
   await app.waitUntil(() => app.enabled("id:composer.send"));
   await verifyDelivery(app, ["2", "3"]);
+  expect(app.value("id:composer.input")).toBe("new draft");
 });
 
 test("delayed session.open accepts local sends and leaves later edits alone", async () => {
