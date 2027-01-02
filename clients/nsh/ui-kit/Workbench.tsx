@@ -1,6 +1,13 @@
 import { statusText, tr } from "../shared/i18n";
-import { Overlay, Text, View, cleanup, colorScheme, effect, signal } from "nsh";
+import { Overlay, Text, View, cleanup, colorScheme, effect, platform, signal, type Point } from "nsh";
 import { Toast, ToastStack } from "nsh/base";
+import {
+  Menu,
+  displays,
+  isAvailable as desktopAvailable,
+  windowState,
+  type MenuItem as NativeMenuItem,
+} from "nsh/desktop";
 import { createWindowToastRouter, type Notice, type NoticeWindow } from "./windowToastRouter";
 import { SurfaceButton } from "./SurfacePrimitives";
 import {
@@ -121,24 +128,95 @@ export function Notices(props?: {
   };
 }
 
-type RowAction = { label: string; disabled?: boolean; onSelect: () => void };
-export function RowMenu(props: { trigger: ReturnType<typeof View>; items: RowAction[] }) {
-  return (
-    <ContextMenu
-      trigger={props.trigger}
-      contentStyle={floatingMaterialStyle(colorScheme())}
-    >
-      {() =>
-        props.items.map((item) => (
-          <DropdownMenuItem
-            disabled={item.disabled}
-            onSelect={item.onSelect}
-            labelStyle={{ color: surfacePalette(colorScheme()).text }}
-          >
-            {item.label}
-          </DropdownMenuItem>
-        ))
-      }
-    </ContextMenu>
-  );
+export type RowAction = {
+  label: string;
+  disabled?: boolean;
+  destructive?: boolean;
+  symbol?: string;
+  shortcut?: string;
+  separatorBefore?: boolean;
+  onSelect: () => void;
+};
+
+export function isHeadlessDesktop(): boolean {
+  const activeDisplay = windowState()?.display ?? displays()[0];
+  return activeDisplay?.name === "Headless";
+}
+
+export function canUseNativeContextMenu(options?: {
+  os?: string;
+  available?: boolean;
+  hasPopup?: boolean;
+  headless?: boolean;
+}): boolean {
+  const os = options?.os ?? platform.os;
+  const available = options?.available ?? desktopAvailable;
+  const hasPopup = options?.hasPopup ?? typeof Menu?.popup === "function";
+  const headless = options?.headless ?? isHeadlessDesktop();
+  return available && os === "macos" && hasPopup && !headless;
+}
+
+export function mapRowActionsToNativeMenuItems(
+  items: readonly RowAction[],
+): NativeMenuItem[] {
+  const nativeItems: NativeMenuItem[] = [];
+  for (const item of items) {
+    if (item.separatorBefore && nativeItems.length > 0) {
+      nativeItems.push({ type: "separator" });
+    }
+    const entry: NativeMenuItem = {
+      label: item.label,
+      onSelect: item.onSelect,
+    };
+    if (item.symbol) entry.symbol = item.symbol;
+    if (item.shortcut) entry.shortcut = item.shortcut;
+    if (item.disabled !== undefined) entry.disabled = item.disabled;
+    if (item.destructive !== undefined) entry.destructive = item.destructive;
+    nativeItems.push(entry);
+  }
+  return nativeItems;
+}
+
+export function RowMenu(props: {
+  trigger: ReturnType<typeof View>;
+  items: RowAction[];
+  nativePopup?: boolean;
+}) {
+  const fallbackToOverlay = signal(false);
+  const useNative = () =>
+    (props.nativePopup ?? canUseNativeContextMenu()) && !fallbackToOverlay();
+  const openNativePopup = async (at?: Point) => {
+    try {
+      await Menu.popup(mapRowActionsToNativeMenuItems(props.items), at);
+    } catch {
+      fallbackToOverlay.set(true);
+    }
+  };
+  return () =>
+    useNative() ? (
+      <View
+        onContextMenu={(event) => {
+          void openNativePopup(event.pagePosition);
+        }}
+      >
+        {props.trigger}
+      </View>
+    ) : (
+      <ContextMenu
+        trigger={props.trigger}
+        contentStyle={floatingMaterialStyle(colorScheme())}
+      >
+        {() =>
+          props.items.map((item) => (
+            <DropdownMenuItem
+              disabled={item.disabled}
+              onSelect={item.onSelect}
+              labelStyle={{ color: surfacePalette(colorScheme()).text }}
+            >
+              {item.label}
+            </DropdownMenuItem>
+          ))
+        }
+      </ContextMenu>
+    );
 }

@@ -120,7 +120,7 @@ fn validate(raw: &str) -> Result<(), String> {
                         || ["x", "y", "width", "height"].iter().all(|k| {
                             v["rect"][k]
                                 .as_f64()
-                                .is_some_and(|x| x >= 0.0 && x <= 16384.0)
+                                .is_some_and(|x| (0.0..=16384.0).contains(&x))
                         }))
             }
             _ => false,
@@ -194,11 +194,17 @@ mod tests {
         assert!(validate(&import_req.to_string()).is_ok());
 
         let mut missing_epoch = import_req.clone();
-        missing_epoch.as_object_mut().unwrap().remove("expectedDocEpoch");
+        missing_epoch
+            .as_object_mut()
+            .unwrap()
+            .remove("expectedDocEpoch");
         assert!(validate(&missing_epoch.to_string()).is_err());
 
         let mut missing_origin = import_req.clone();
-        missing_origin.as_object_mut().unwrap().remove("expectedOrigin");
+        missing_origin
+            .as_object_mut()
+            .unwrap()
+            .remove("expectedOrigin");
         assert!(validate(&missing_origin.to_string()).is_err());
 
         let mut empty_origin = import_req.clone();

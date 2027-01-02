@@ -176,6 +176,7 @@ export class Rows implements ReadonlyListSource<Row> {
   private readonly tail?: TimelineTurn;
   streaming?: Row["streaming"];
   newReply = false;
+  readonly newReplyKeys: string[] = [];
   private serial = 0;
   constructor(snapshot: ReadingSnapshot, previous?: Rows, smooth = false, onStreamFrame?: () => void, findings: readonly ScheduleFinding[] = []) {
     this.threadId = snapshot.threadId;
@@ -211,7 +212,10 @@ export class Rows implements ReadonlyListSource<Row> {
       const old = prior?.at(prior.index.get(key) ?? -1) ??
         (message && source && turn === this.tail ? prior?.promoted(snapshot, turn, source, text) : undefined);
       const reply = turn === this.tail && type === "agentMessage" && snapshot.freshness === "fresh";
-      if (reply && live && text && old?.text !== text) this.newReply = true;
+      if (reply && live && text && old?.text !== text) {
+        this.newReply = true;
+        this.newReplyKeys.push(key);
+      }
       const liveTail = reply && turn.status === "inProgress" && items.at(-1) === source;
       const pace = smooth && liveTail;
       this.index.set(key, this.rows.length);

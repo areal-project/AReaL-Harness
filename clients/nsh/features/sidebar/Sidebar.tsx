@@ -136,6 +136,8 @@ export function Sidebar(props: {
       const adjacent = rows[rows.indexOf(row) + (direction === "up" ? -1 : 1)];
       return {
         label: direction === "up" ? tr("Move up") : tr("Move down"),
+        symbol: direction === "up" ? "arrow.up" : "arrow.down",
+        separatorBefore: direction === "up",
         disabled: !manual || adjacent?.pinned !== row.pinned,
         onSelect: () => {
           const target = move(rows, row, limit, direction);
@@ -148,10 +150,12 @@ export function Sidebar(props: {
     return [
       {
         label: row.pinned ? tr("Unpin") : tr("Pin"),
+        symbol: row.pinned ? "pin.slash" : "pin",
         onSelect: () => props.change({ row, operation: "pinThread" }),
       },
       {
         label: tr("Rename"),
+        symbol: "pencil",
         disabled: !canRename,
         onSelect: () => {
           draft.set(row.title);
@@ -160,6 +164,7 @@ export function Sidebar(props: {
       },
       {
         label: row.archived ? tr("Unarchive") : tr("Archive"),
+        symbol: row.archived ? "tray.and.arrow.up" : "archivebox",
         disabled: !row.archived && (row.running || row.attention),
         onSelect: () => props.change({ row, operation: row.archived ? "unarchive" : "archive" }),
       },

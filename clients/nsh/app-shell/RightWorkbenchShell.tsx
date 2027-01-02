@@ -1,4 +1,4 @@
-import { type JSX, Scroll, Text, View, colorScheme, perfStats, type Signal } from "nsh";
+import { type JSX, Scroll, Text, View, colorScheme, perfStats, type Signal, type ViewRef } from "nsh";
 import { ResizablePanel } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import type { BenchmarkMetrics } from "../features/chat/benchmarkFixtures";
@@ -94,6 +94,7 @@ type RightWorkbenchShellProps = {
   onToggleExpand: () => void;
   onCloseDemo: () => void;
   metrics: () => BenchmarkMetrics;
+  panelRef?: (node: ViewRef) => void;
 };
 
 export function RightWorkbenchShell(props: RightWorkbenchShellProps) {
@@ -105,6 +106,7 @@ export function RightWorkbenchShell(props: RightWorkbenchShellProps) {
   const { canRunPluginSlot, pluginTabs } = props.panes.plugins;
   return (
     <ResizablePanel
+      ref={props.panelRef}
       fixed
       testID="inspector.root"
       size={

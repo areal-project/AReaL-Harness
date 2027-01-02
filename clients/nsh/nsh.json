@@ -6,7 +6,7 @@
   "icon": { "macos": "assets/icon-1024.png" },
   "singleInstance": true,
   "theme": "theme.json",
-  "features": ["plot"],
+  "features": ["plot", "math"],
   "timeZones": [
     "UTC",
     "Asia/Shanghai",

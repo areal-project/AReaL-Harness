@@ -30,22 +30,30 @@ impl Default for MarkdownDocument {
     }
 }
 
+fn markdown_options(streaming: bool) -> MarkdownOptions {
+    MarkdownOptions {
+        math: true,
+        alerts: true,
+        streaming,
+        ..Default::default()
+    }
+}
+
 #[class]
 impl MarkdownDocument {
     /// 创建空文档。
     pub fn new() -> Self {
         Self {
-            stream: MarkdownStream::new(Parser::new().options(MarkdownOptions {
-                streaming: true,
-                ..Default::default()
-            })),
+            stream: MarkdownStream::new(Parser::new().options(markdown_options(true))),
             text: String::new(),
         }
     }
     /// 完整文本按普通 Markdown 解析，保留终态未闭合的字面标记。
     pub fn update(&mut self, source: String) -> Document {
         self.text = source;
-        Parser::new().markdown(&self.text)
+        Parser::new()
+            .options(markdown_options(false))
+            .markdown(&self.text)
     }
     /// 仅将新增后缀跨桥传入，MarkdownStream 自行复用已稳定的块。
     pub fn append(&mut self, suffix: String) -> Document {
@@ -262,4 +270,50 @@ fn streaming_markdown_repairs_only_the_live_tail() {
         assert_eq!(doc.append(close.into()), Parser::new().markdown(&complete));
         assert_eq!(doc.update(open.into()), Parser::new().markdown(open));
     }
+}
+
+#[test]
+fn markdown_document_enables_math_and_alerts() {
+    use nsh_base::text_view::{Alert, Block, Inline};
+
+    let inline_math = "Energy $E = mc^2$ holds.";
+    let block_math = "$$\n\\sum_{i=1}^n i\n$$";
+    let note_alert = "> [!NOTE]\n> Keep isolation intact.";
+    let warning_alert = "> [!WARNING]\n> Check receipts before retry.";
+
+    let mut streamed = MarkdownDocument::new();
+    let inline_doc = streamed.append(inline_math.into());
+    assert!(matches!(
+        inline_doc.blocks.first(),
+        Some(Block::Paragraph { content: inlines, .. })
+            if inlines
+                .iter()
+                .any(|inline| matches!(inline, Inline::Math { tex } if tex == "E = mc^2"))
+    ));
+
+    let mut full = MarkdownDocument::new();
+    let math_doc = full.update(block_math.into());
+    assert!(matches!(
+        math_doc.blocks.first(),
+        Some(Block::Math { tex }) if tex.contains("\\sum_{i=1}^n i")
+    ));
+
+    let mut alert_stream = MarkdownDocument::new();
+    let note_doc = alert_stream.append(note_alert.into());
+    assert!(matches!(
+        note_doc.blocks.first(),
+        Some(Block::Blockquote {
+            alert: Some(Alert::Note),
+            ..
+        })
+    ));
+
+    let warning_doc = full.update(warning_alert.into());
+    assert!(matches!(
+        warning_doc.blocks.first(),
+        Some(Block::Blockquote {
+            alert: Some(Alert::Warning),
+            ..
+        })
+    ));
 }

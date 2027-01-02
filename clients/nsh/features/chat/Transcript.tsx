@@ -7,6 +7,7 @@ import type { NormalizedScheduleTask } from "../../../client-ts/src/schedules/in
 import { expandInherited } from "../../../client-ts/src/history-projection/inherited.ts";
 import { statusText, tr, uiLocale } from "../../shared/i18n";
 import {
+  Animated,
   Image,
   List,
   Scroll,
@@ -15,10 +16,12 @@ import {
   cleanup,
   colorScheme,
   computed,
+  createAnimatedValue,
   effect,
   reduceMotion,
   signal,
   untracked,
+  type CompositeAnimation,
   type ListRef,
   type ViewProps,
   type ViewRef,
@@ -62,6 +65,7 @@ import {
   transcriptHorizontalPadding,
 } from "../../ui-kit/design";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
+import { floatingPillStyle } from "../../ui-kit/material";
 import {
   normalizeWorkspacePath,
   openWorkspaceFileExternal,
@@ -206,7 +210,12 @@ export function Transcript(props: {
     (message) => props.fail(message),
   );
   const follow = new ReadingFollowController();
-  const unread = signal(false);
+  const unreadCount = signal(0);
+  const unseenReplyKeys = new Set<string>();
+  const clearUnread = () => {
+    unseenReplyKeys.clear();
+    unreadCount.set(0);
+  };
   const followTick = signal(0);
   const bumpFollow = () => followTick.set(followTick() + 1);
   const expandedGroups = new KeyedStore<boolean>();
@@ -841,9 +850,16 @@ export function Transcript(props: {
       }
       const prevRows = source();
       const rows = new Rows(snapshot, prevRows, !reduceMotion(), followTail, posts);
-      if (rows.threadId !== prevRows.threadId || rows.generation !== prevRows.generation || follow.isAtEnd())
-        unread.set(false);
-      else if (rows.newReply) unread.set(true);
+      if (rows.threadId !== prevRows.threadId || rows.generation !== prevRows.generation || follow.isAtEnd()) {
+        clearUnread();
+      } else if (rows.newReply) {
+        if (rows.newReplyKeys.length > 0) {
+          for (const key of rows.newReplyKeys) unseenReplyKeys.add(key);
+        } else {
+          unseenReplyKeys.add("__tail");
+        }
+        unreadCount.set(unseenReplyKeys.size);
+      }
       source.set(rows);
       if (!restored || rows.length !== prevRows.length ||
           rows.rows.some((row, i) => row.key !== prevRows.at(i).key))
@@ -967,8 +983,71 @@ export function Transcript(props: {
     );
   };
 
+  const pillMounted = signal(false);
+  const pillOpacity = createAnimatedValue(0);
+  const pillTranslateY = createAnimatedValue(8);
+  let pillAnim: CompositeAnimation | null = null;
+  let pillWasShown = false;
+  let exitingIncoming = false;
+  let exitingCount = 0;
+  const isPillVisible = () => {
+    followTick();
+    if (props.composerPopup?.() || source().length === 0) return false;
+    return follow.jumpToBottomButton(() => {}).visible;
+  };
+  effect(() => {
+    const show = isPillVisible();
+    const count = unreadCount();
+    if (show) {
+      exitingIncoming = count > 0;
+      exitingCount = count;
+    }
+    if (show === pillWasShown) return;
+    pillWasShown = show;
+    untracked(() => {
+      pillAnim?.stop();
+      pillAnim = null;
+      if (reduceMotion()) {
+        pillOpacity.set(show ? 1 : 0);
+        pillTranslateY.set(show ? 0 : 8);
+        queueMicrotask(() => {
+          if (!disposed) pillMounted.set(false);
+        });
+        return;
+      }
+      if (show) {
+        if (!pillMounted()) {
+          pillOpacity.set(0);
+          pillTranslateY.set(8);
+          queueMicrotask(() => {
+            if (!disposed && pillWasShown) pillMounted.set(true);
+          });
+        }
+        pillAnim = Animated.parallel([
+          Animated.timing(pillOpacity, { toValue: 1, duration: 150, easing: "easeOut" }),
+          Animated.timing(pillTranslateY, { toValue: 0, duration: 150, easing: "easeOut" }),
+        ]);
+        void pillAnim.start();
+      } else if (pillMounted()) {
+        pillAnim = Animated.parallel([
+          Animated.timing(pillOpacity, { toValue: 0, duration: 120, easing: "easeIn" }),
+          Animated.timing(pillTranslateY, { toValue: 8, duration: 120, easing: "easeIn" }),
+        ]);
+        void pillAnim.start(({ finished }) => {
+          if (finished && !disposed && !untracked(isPillVisible)) {
+            pillMounted.set(false);
+          }
+        });
+      }
+    });
+  });
+  cleanup(() => {
+    pillAnim?.stop();
+    pillAnim = null;
+  });
+
   return (
-    <View style={{ flex: 1, position: "relative" }}>
+    <View class="flex-1 relative">
       {chat.demo ? (
         <View
           class="flex-row items-center justify-between gap-1 flex-wrap px-4 py-[3px] border-b border-border bg-surface"
@@ -1257,7 +1336,7 @@ export function Transcript(props: {
             isProgrammatic: syncProgrammaticScroll,
           });
           bumpFollow();
-          if (follow.isAtEnd()) unread.set(false);
+          if (follow.isAtEnd()) clearUnread();
           if (follow.isAtEnd() && source().length) {
             props.advanced?.onVisibleRowChange(source().length - 1, true);
           }
@@ -2147,16 +2226,18 @@ export function Transcript(props: {
         }}
       </List>
       {() => {
-        followTick();
-        const incoming = unread();
+        const show = isPillVisible();
+        if (!show && !pillMounted()) return null;
+        const count = show ? unreadCount() : exitingCount;
+        const incoming = show ? count > 0 : exitingIncoming;
         const label = incoming ? tr("New messages") : tr("Jump to bottom");
+        const badgeText = count > 99 ? "99+" : String(count);
         const button = follow.jumpToBottomButton(() => {
-          unread.set(false);
+          clearUnread();
           followTail();
           props.advanced?.onVisibleRowChange(source().length - 1, true);
           bumpFollow();
         });
-        if (!button.visible || props.composerPopup?.() || source().length === 0) return null;
         const scheme = colorScheme();
         return (
           <View
@@ -2165,6 +2246,8 @@ export function Transcript(props: {
               bottom: tokens.spacing.sm,
               alignSelf: "center",
               pointerEvents: "box-none",
+              opacity: pillOpacity,
+              transform: [{ translateY: pillTranslateY }],
             }}
           >
             <View class="relative">
@@ -2175,7 +2258,7 @@ export function Transcript(props: {
                 testID={incoming ? "chat.newMessages" : "chat.jumpToBottom"}
                 accessibilityLabel={label}
                 tooltip={<Tooltip>{label}</Tooltip>}
-                class={`rounded-full bg-surface-elevated border-input hover:bg-nav-hover ${SUBTLE_COLOR_TRANSITION}`}
+                style={floatingPillStyle(scheme)}
                 onPress={() => {
                   button.onPress();
                   bumpFollow();
@@ -2186,8 +2269,15 @@ export function Transcript(props: {
               {incoming ? (
                 <View
                   testID="chat.newMessages.dot"
-                  class="pointer-events-none absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-primary"
-                />
+                  class="pointer-events-none absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-primary items-center justify-center"
+                >
+                  <Text
+                    testID="chat.newMessages.count"
+                    class="text-[10px] font-semibold text-primary-foreground tabular-nums"
+                  >
+                    {badgeText}
+                  </Text>
+                </View>
               ) : null}
             </View>
           </View>
