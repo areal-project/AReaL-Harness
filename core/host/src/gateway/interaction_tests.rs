@@ -15,6 +15,9 @@ mod deferred_tests;
 #[path = "composer_controls_tests.rs"]
 mod composer_controls_tests;
 
+#[path = "rapid_send_burst_tests.rs"]
+mod rapid_send_burst_tests;
+
 #[path = "queue_tests.rs"]
 mod queue_tests;
 
@@ -167,7 +170,14 @@ impl Fixture {
         blob_http: Option<mpsc::UnboundedSender<tokio::net::TcpStream>>,
         engine: Option<std::sync::Arc<areal_engine::Engine>>,
     ) -> Self {
-        let root = tempfile::tempdir().unwrap();
+        Self::with_server_in(tempfile::tempdir().unwrap(), hook, blob_http, engine).await
+    }
+    async fn with_server_in(
+        root: tempfile::TempDir,
+        hook: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+        blob_http: Option<mpsc::UnboundedSender<tokio::net::TcpStream>>,
+        engine: Option<std::sync::Arc<areal_engine::Engine>>,
+    ) -> Self {
         let mut host = crate::server::schedules::tests::fixture(root.path());
         Rc::get_mut(&mut host.registry).unwrap().vault =
             crate::vault::Vault::isolated_files(&host.home);
