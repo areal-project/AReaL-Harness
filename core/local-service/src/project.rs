@@ -34,6 +34,12 @@ fn instance(service: &Service) -> Option<Arc<Instance>> {
         .filter(|p| p.service.identity == service.identity && p.service.owner == service.owner)
         .cloned()
 }
+
+/// A cancelled or temporarily unavailable port can still have a running supervisor.
+pub fn engine_generation_present(generation: &str) -> bool {
+    PROJECTS.lock().unwrap().contains_key(generation)
+}
+
 pub fn engine(service: &Service) -> Result<Arc<dyn EnginePort>> {
     instance(service)
         .filter(|p| !p.stop.is_cancelled())

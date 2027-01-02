@@ -68,6 +68,16 @@ fn deleted(reg: &ProjectRegistration) -> bool {
     matches!(reg.workspace.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
 }
 
+// Only these static predicates may reach the fault log. Underlying errors can contain paths.
+#[derive(Debug)]
+pub(super) struct RemapCheck(pub(super) &'static str);
+
+impl std::fmt::Display for RemapCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
 fn stop_target_key(
     registration: &ProjectRegistration,
     record: &Operation,
@@ -199,6 +209,37 @@ impl Host {
             )?))
     }
 
+    fn remapped_cleanup(&self, new: &ProjectRegistration) -> Result<Option<Service>> {
+        use futures_util::FutureExt;
+        let id = Self::service_id(new);
+        let path = storage::registry(&self.home, &id)?.join("service.json");
+        let Some(service) = storage::read_optional::<Service>(&path)? else {
+            return Ok(None);
+        };
+        if service.state != State::Stopped
+            || service.owner.as_ref() != Some(&self.owner())
+            || service.host_pid != std::process::id()
+            || service.core_pid != std::process::id()
+            || service.endpoint != format!("in-process://{}", service.identity.generation)
+        {
+            return Ok(None);
+        }
+        ensure!(
+            service.identity.data_dir == new.data_dir
+                && service.identity.workspace == new.workspace,
+            RemapCheck("currentIdentity")
+        );
+        storage::validate_service_directory(&service, &id)
+            .context(RemapCheck("currentIdentity"))?;
+        // operation() needs start.lock. Poll once before taking either set of locks or
+        // borrowing slots. A contended lookup cannot authorize this admission.
+        self.cleanup_proof(&service)
+            .now_or_never()
+            .context(RemapCheck("cleanupBusy"))?
+            .context(RemapCheck("cleanupUnconfirmed"))?;
+        Ok(Some(service))
+    }
+
     pub(super) fn retire_remapped_stop(
         &self,
         only_locked: Option<&str>,
@@ -230,20 +271,37 @@ impl Host {
         }
         ensure!(
             record.evidence["schedulingIntentPending"] != true
+                && ["projectId", "serviceId", "serviceGeneration", "requestId"]
+                    .iter()
+                    .all(|field| target["receipt"]
+                        .get(*field)
+                        .is_none_or(|v| v == &target[*field]))
+                && target["receipt"]
+                    .get("strategy")
+                    .is_none_or(|v| v == &r["strategy"])
                 && matches!(target["dispatch"].as_str(), Some("started" | "notStarted"))
                 && target["requestId"]
                     .as_str()
                     .is_some_and(|s| wire::request_id(s).is_ok())
                 && target["serviceGeneration"]
                     .as_str()
-                    .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok())
+                    .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok()),
+            RemapCheck("stopTarget")
         );
-        self.verify_epoch()?;
+        self.verify_epoch().context(RemapCheck("hostEpoch"))?;
         let _peer = if only_locked.is_some_and(|locked| project != locked) {
-            Some(self.gate(project)?.try_write_owned()?)
+            Some(
+                self.gate(project)?
+                    .try_write_owned()
+                    .context(RemapCheck("projectGate"))?,
+            )
         } else {
             None
         };
+        // Defer errors until the cold path has invalidated this target's cached proof.
+        let cleanup = route
+            .as_ref()
+            .map_or(Ok(None), |(_, new)| self.remapped_cleanup(new));
         let key = {
             let mut slots = self.slots.borrow_mut();
             let slot = slots.get_mut(project).context("missing project")?;
@@ -263,6 +321,7 @@ impl Host {
         let Some((old, new)) = route else {
             return Ok(false);
         };
+        let cleanup = cleanup?;
         let old_id = Self::service_id(&old);
         let new_id = Self::service_id(&new);
         let inv = self.inventory()?.context("missing inventory")?;
@@ -282,7 +341,8 @@ impl Host {
                 && slot
                     .service
                     .as_ref()
-                    .is_none_or(|s| s.state == State::Stopped)
+                    .is_none_or(|s| s.state == State::Stopped),
+            RemapCheck("projectSlot")
         );
         // 旧锁不能由已迁移的清单代证。新旧两组锁同时持有时才可解除这一项的阻塞。
         let old_dir = storage::registry(&self.home, &old_id)?;
@@ -291,16 +351,51 @@ impl Host {
             &old.data_dir,
             &old.workspace,
             &old_id,
-        )?;
-        let _current = inv.hold_project(project)?;
+        )
+        .context(RemapCheck("oldRegistry"))?;
+        let _current = inv
+            .hold_project(project)
+            .context(RemapCheck("currentLocks"))?;
         let new_dir = storage::registry(&self.home, &new_id)?;
-        verify_cutover_registry(&new_dir, &new_id, &new.data_dir, &new.workspace)?;
-        for dir in [old_dir, new_dir] {
-            if let Some(service) = storage::read_optional::<Service>(&dir.join("service.json"))? {
-                ensure!(process_gone(service.host_pid) && process_gone(service.core_pid));
-            }
+        verify_cutover_registry(&new_dir, &new_id, &new.data_dir, &new.workspace)
+            .context(RemapCheck("currentRegistry"))?;
+        if let Some(service) = storage::read_optional::<Service>(&old_dir.join("service.json"))? {
+            ensure!(
+                process_gone(service.host_pid) && process_gone(service.core_pid),
+                RemapCheck("oldProcess")
+            );
         }
-        old_locks.verify()?;
+        let current = storage::read_optional::<Service>(&new_dir.join("service.json"))?;
+        if let Some(expected) = cleanup {
+            let observed = current.context(RemapCheck("currentMissing"))?;
+            ensure!(
+                json!(observed) == json!(expected),
+                RemapCheck("currentChanged")
+            );
+            ensure!(
+                !areal_local_service::retirement::engine_generation_present(
+                    &observed.identity.generation
+                ),
+                RemapCheck("enginePresent")
+            );
+            ensure!(
+                inventory::load(&self.home)? == inv,
+                RemapCheck("inventoryChanged")
+            );
+            ensure!(
+                crate::workbench_cutover::routes(&self.home)
+                    .context(RemapCheck("route"))?
+                    .get(project)
+                    == Some(&(old, new)),
+                RemapCheck("route")
+            );
+        } else if let Some(service) = current {
+            ensure!(
+                process_gone(service.host_pid) && process_gone(service.core_pid),
+                RemapCheck("currentProcess")
+            );
+        }
+        old_locks.verify().context(RemapCheck("oldRegistry"))?;
         slot.retired_stop_targets.insert(key);
         Ok(true)
     }
