@@ -293,7 +293,7 @@ impl Schedules {
     // Legacy two-commit intents have no ordering token relative to controls. Fence
     // this project once, retaining the raw receipt. A later explicit resume wins.
     pub(super) fn recover_control(&self, project: &str, request: &str) -> Result<()> {
-        let key = format!("legacySchedulingIntent/{request}");
+        let key = format!("legacySchedulingIntent/{request}/{project}");
         if self.store()?.borrow().db.query_row(
             "SELECT EXISTS(SELECT 1 FROM meta WHERE key=? AND value=?)",
             params![key, project],
@@ -872,7 +872,22 @@ pub(super) mod tests {
         assert!(Schedules::load(&host.home).unwrap().suppressed("project"));
         host.accepted(&resume.request_id, "project.ensure", &resume, "project")
             .unwrap();
+        let mut second_stop = stop;
+        second_stop.request_id = uuid::Uuid::new_v4().to_string();
+        db.borrow().db.execute_batch("CREATE TEMP TRIGGER fail_pause BEFORE INSERT ON host_journal BEGIN SELECT RAISE(ABORT,'test'); END").unwrap();
+        assert!(
+            host.accepted(
+                &second_stop.request_id,
+                "project.stop",
+                &second_stop,
+                "project"
+            )
+            .is_err()
+        );
+        assert!(host.receipt(&second_stop.request_id).unwrap().is_none());
+        assert!(!host.schedules.suppressed("project"));
         let restarted = Schedules::load(&host.home).unwrap();
+        assert!(!restarted.suppressed("project"));
         restarted.recover_control("project", old_id).unwrap();
         assert!(!restarted.suppressed("project"));
         assert_eq!(host.receipt(old_id).unwrap().unwrap().evidence, op.evidence);

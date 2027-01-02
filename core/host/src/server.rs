@@ -4787,6 +4787,40 @@ impl Host {
             .as_object_mut()
             .unwrap()
             .remove("preparationPending");
+        // A single target makes its own atomic idle decision. With multiple
+        // services, check every target before the first service can be stopped.
+        if services.len() > 1 && matches!(input.strategy, StopStrategy::IfIdle) {
+            for (i, service) in services.iter().enumerate() {
+                let id = receipt["projects"][i]["projectId"].as_str().unwrap();
+                let (registration, supervised) = {
+                    let slots = self.slots.borrow();
+                    (slots[id].registration.clone(), slots[id].writer.is_some())
+                };
+                let observed = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    crate::activity::observe(
+                        &self.home,
+                        &registration,
+                        &self.owner(),
+                        supervised,
+                        Some(service),
+                    ),
+                )
+                .await;
+                if !matches!(observed, Ok(Ok(ref activity)) if crate::activity::idle_allowed(activity))
+                {
+                    receipt["state"] = json!(ReceiptState::Blocked);
+                    for target in receipt["projects"].as_array_mut().unwrap() {
+                        target["receipt"] = json!({"version":VERSION,"requestId":target["requestId"],
+                            "projectId":target["projectId"],"serviceId":target["serviceId"],
+                            "serviceGeneration":target["serviceGeneration"],"strategy":input.strategy,
+                            "state":"blocked","message":"Host could not confirm all projects were idle"});
+                    }
+                    self.save_host_refusal(&input.request_id, &digest, &receipt, Value::Null)?;
+                    return Ok(receipt);
+                }
+            }
+        }
         self.save_host_stop(&input.request_id, &digest, &receipt)?;
         for (i, service) in services.iter().enumerate() {
             receipt["projects"][i]["dispatch"] = json!("started");

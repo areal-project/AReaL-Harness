@@ -1828,10 +1828,18 @@ async fn run_post_cutover_activation(project: &str, bundled_runtime: bool) -> Re
         &active.identity.data_dir.join("service.lock")
     )?);
     if project == "project" {
+        // The idle peer sorts first. A refused stop must leave it running too.
+        write_activation_inputs(&host, "peer", provider.local_addr()?.port())?;
+        let peer = session.request(&json!({"id":"peer","method":"project.activate","params":{},"context":{"projectId":"peer"}})).await?;
+        assert_eq!(peer["state"], "ready", "{peer}");
         Box::pin(assert_busy_engine_survives_idle_stop(
             &host, &active, provider,
         ))
         .await?;
+        assert_eq!(
+            peer["serviceGeneration"],
+            host.ready_generation("peer").unwrap()
+        );
     }
     let mut stop = quit(&host);
     stop.project_id = Some(project.into());
@@ -1907,11 +1915,14 @@ async fn assert_busy_engine_survives_idle_stop(
     let _connection = tokio::time::timeout(Duration::from_secs(10), provider.accept()).await??;
     let refused = host.stop_host(quit(host)).await?;
     assert_eq!(refused["state"], "blocked", "{refused}");
-    assert_eq!(
-        refused["projects"][0]["serviceGeneration"],
-        service.identity.generation
-    );
-    assert_eq!(refused["projects"][0]["receipt"]["state"], "blocked");
+    let targets = refused["projects"].as_array().unwrap();
+    assert_eq!(targets.len(), 2);
+    assert_eq!(targets[0]["projectId"], "peer");
+    assert_eq!(targets[1]["serviceGeneration"], service.identity.generation);
+    for target in targets {
+        assert_eq!(target["dispatch"], "notStarted");
+        assert_eq!(target["receipt"]["state"], "blocked");
+    }
     host.admission()?;
     let inspect = || rpc(service, "areal/thread/inspect", json!({"threadId":thread}));
     assert_eq!(inspect().await?["activeTurnId"], *turn);
@@ -2879,6 +2890,28 @@ async fn surviving_process_holds_service_lock_after_host_generation_change() -> 
     assert_eq!(done["state"], "completed");
     assert_ne!(done["requestId"], request);
     assert_eq!(done["generation"], host.identity.generation);
+    assert_eq!(crate::records::fixture::read(&path), bytes);
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn reading_an_interrupted_stop_does_not_finish_the_relay_or_release_admission() -> Result<()>
+{
+    let root = tempfile::tempdir()?;
+    let host = schedules::tests::fixture(root.path());
+    let request = id();
+    let pending = json!({"version":VERSION,"requestId":request,"hostId":host.identity.host_id,
+        "generation":host.identity.generation,"strategy":"ifIdle","state":"acceptedPending",
+        "projects":[],"localRelay":{"state":"acceptedPending"}});
+    host.save_host_stop(&request, "fixture", &pending)?;
+    let path = wire::operation_path(&host.home, &request);
+    let bytes = crate::records::fixture::read(&path);
+    let read = host
+        .dispatch("host.operation", json!({"requestId":request}))
+        .await?;
+    assert_eq!(read["operation"], pending);
+    assert_eq!(host.stop.borrow().as_ref(), Some(&pending));
+    assert!(host.admission().is_err());
     assert_eq!(crate::records::fixture::read(&path), bytes);
     Ok(())
 }
