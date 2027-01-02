@@ -1,6 +1,6 @@
-import { Image, Text, View, cleanup, colorScheme, signal } from "nsh";
+import { Text, View, cleanup, colorScheme, signal } from "nsh";
 import { Icon } from "nsh-icon";
-import { ChevronDown, ChevronRight, RefreshCw } from "nsh-icon-lucide";
+import { ChevronDown, ChevronRight, Plus, RefreshCw, Zap } from "nsh-icon-lucide";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -12,6 +12,10 @@ import {
   AlertDialogTitle,
   Button,
   Input,
+  Popover,
+  ScrollArea,
+  Select,
+  Separator,
   Spinner,
 } from "nsh-longbridge";
 import type {
@@ -22,40 +26,69 @@ import type {
 import { SettingsGroup, SettingsNotice, SettingsRow } from "../../../components/settings-kit";
 import { statusText, tr } from "../../../shared/i18n";
 import { iconClassFor } from "../../../ui-kit/design";
-import { surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
 import { openExternalUrl, validateHttpUrl } from "../../../shared/urls";
 import {
   SettingsReader,
   SubscriptionController,
   isFirstSignIn,
-  type SettingsTarget,
 } from "../settingsController";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
 import { StatusIndicator, type ProviderSemanticStatus } from "./ProviderCard";
-
-// NSH 不打包应用目录以外的图片，内嵌 Electron 的 provider-icons/model-provider-openai.png 原图。
-export const openaiMark =
-  "data:image/png;base64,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";
+import { providerBrandIcon } from "./providerIcons";
 
 function errMsg(error: unknown): string {
   return statusText(error instanceof Error ? error.message : String(error));
 }
 
+export function resolveSubscriptionStatus(
+  reader: SettingsReader<SubscriptionSnapshot>,
+  ctrl: SubscriptionController,
+  locale: SharedSettingsPageContext["locale"],
+): { kind: ProviderSemanticStatus; label: string } {
+  const l = (en: string, zh: string) => (locale() === "zh-CN" ? zh : en);
+  const state = reader.state;
+  const snap = state.kind === "ready" ? state.value : null;
+  if (state.kind === "loading" || ctrl.pending?.sending || ctrl.cancellation.pending?.sending) {
+    return { kind: "checking", label: tr("Checking…") };
+  }
+  if (state.kind === "error") {
+    return { kind: "error", label: l("Error", "错误") };
+  }
+  if (!snap) {
+    return { kind: "off", label: l("Unavailable", "不可用") };
+  }
+  if (snap.owner === "legacy" && !isFirstSignIn(snap)) {
+    return { kind: "needs_key", label: l("Needs migration", "需要迁移") };
+  }
+  if (snap.authenticated) {
+    return { kind: "ready", label: l("Ready", "就绪") };
+  }
+  return { kind: "needs_key", label: l("Sign in", "需登录") };
+}
+
+/**
+ * Unified ChatGPT (Subscription) detail pane rendered inside the 2-column Providers detail pane.
+ * Supports account switcher (`select`), `+ Add account` (`begin` with `newAccount`),
+ * `Refresh models`, `Test connection` (`probe`), Sign out, and available models.
+ */
 export function ChatGPTSubscriptionSection(props: {
   title: () => string;
   ctx: SharedSettingsPageContext;
-  target: () => SettingsTarget;
+  controller: () => SubscriptionController;
+  reader: () => SettingsReader<SubscriptionSnapshot>;
+  tick: () => number;
   canWrite: () => boolean;
-  expanded: () => boolean;
-  onToggleExpand: () => void;
+  codexOauthHint?: () => boolean;
+  onRefresh: (preserveFeedback?: boolean) => Promise<void>;
   onChanged: () => void;
 }) {
-  const ctrl = new SubscriptionController(props.ctx.host, props.target());
-  const reader = new SettingsReader<SubscriptionSnapshot>();
-  const tick = signal(0);
-  const bump = () => tick.set(tick() + 1);
   const actionError = signal<string | { message: string; requestId: string }>("");
   const actionNotice = signal("");
+  const probeStatus = signal("");
+  const probingModel = signal<string | null>(null);
+  const probePopoverOpen = signal(false);
+  const probeFilter = signal("");
+  const modelProbeResults = signal<Record<string, { ok: boolean; text: string }>>({});
   const confirmAuthUrl = signal<string | null>(null);
   const confirmLogoutOpen = signal(false);
   const migrateOpen = signal(false);
@@ -64,33 +97,16 @@ export function ChatGPTSubscriptionSection(props: {
   const proxyUrlDraft = signal("");
 
   let disposed = false;
-  const unsubMain = ctrl.subscribe(() => {
-    if (!disposed) bump();
-  });
-  const unsubCancel = ctrl.cancellation.subscribe(() => {
-    if (!disposed) bump();
-  });
   cleanup(() => {
     disposed = true;
-    reader.invalidate();
-    unsubMain();
-    unsubCancel();
   });
 
-  const refresh = async (preserveFeedback = false) => {
-    if (disposed || !props.ctx.host.localSettings) return;
-    if (!preserveFeedback) actionError.set("");
-    await reader.load(() => ctrl.readAccount());
-    if (!disposed) bump();
-  };
-
-  queueMicrotask(() => {
-    if (!disposed) void refresh();
-  });
+  const l = (en: string, zh: string) => (props.ctx.locale() === "zh-CN" ? zh : en);
 
   const runAction = async (label: string, fn: () => Promise<MutationReceipt>) => {
     actionError.set("");
     actionNotice.set("");
+    probeStatus.set("");
     try {
       const receipt = await fn();
       if (disposed) return;
@@ -99,12 +115,12 @@ export function ChatGPTSubscriptionSection(props: {
           message: tr("The subscription change was blocked. Check your account settings."),
           requestId: receipt.requestId,
         });
-        await refresh(true);
+        await props.onRefresh(true);
         return;
       }
       if (receipt.state === "acceptedPending") {
         actionNotice.set(tr("Operation accepted and awaiting Host completion."));
-        await refresh(true);
+        await props.onRefresh(true);
         props.onChanged();
         return;
       }
@@ -118,12 +134,52 @@ export function ChatGPTSubscriptionSection(props: {
         return;
       }
       actionNotice.set(label);
-      await refresh(true);
+      await props.onRefresh(true);
       props.onChanged();
     } catch (error) {
       if (!disposed) actionError.set(errMsg(error));
+    }
+  };
+
+  const runProbe = async (snap: SubscriptionSnapshot, modelId: string) => {
+    if (probingModel()) return;
+    probingModel.set(modelId);
+    actionError.set("");
+    probeStatus.set("");
+    const started = Date.now();
+    try {
+      const receipt = await props.controller().action(snap, { kind: "probe", model: modelId });
+      if (disposed) return;
+      const elapsed = Math.max(1, Date.now() - started);
+      if (receipt.state === "completed") {
+        const msg = l(`Connected · ${elapsed}ms`, `已连接 · ${elapsed}ms`);
+        probeStatus.set(`${msg} (${modelId})`);
+        modelProbeResults.set({
+          ...modelProbeResults(),
+          [modelId]: { ok: true, text: msg },
+        });
+      } else if (receipt.state === "blocked") {
+        const msg = tr("The subscription probe was blocked. Check your account settings.");
+        actionError.set({ message: msg, requestId: receipt.requestId });
+        modelProbeResults.set({
+          ...modelProbeResults(),
+          [modelId]: { ok: false, text: l("Failed", "失败") },
+        });
+      } else {
+        const msg = tr("Subscription probe status is unconfirmed.");
+        actionError.set({ message: msg, requestId: receipt.requestId });
+      }
+    } catch (error) {
+      if (!disposed) {
+        const msg = errMsg(error);
+        actionError.set(msg);
+        modelProbeResults.set({
+          ...modelProbeResults(),
+          [modelId]: { ok: false, text: msg },
+        });
+      }
     } finally {
-      if (!disposed) bump();
+      if (!disposed) probingModel.set(null);
     }
   };
 
@@ -131,11 +187,12 @@ export function ChatGPTSubscriptionSection(props: {
     actionError.set("");
     actionNotice.set("");
     try {
+      const ctrl = props.controller();
       const outcome = isCancel ? await ctrl.cancellation.check() : await ctrl.check();
       if (disposed) return;
       if (outcome === "accepted") {
         actionNotice.set(tr("Operation confirmed by Host."));
-        await refresh();
+        await props.onRefresh();
         props.onChanged();
       } else if (outcome === "rejected") {
         actionError.set(tr("Original subscription operation was rejected."));
@@ -144,22 +201,16 @@ export function ChatGPTSubscriptionSection(props: {
       }
     } catch (error) {
       if (!disposed) actionError.set(errMsg(error));
-    } finally {
-      if (!disposed) bump();
     }
   };
 
-  const l = (en: string, zh: string) => (props.ctx.locale() === "zh-CN" ? zh : en);
-
   return (
-    <SettingsGroup
-      testID="settings.models.subscriptionsGroup"
-      title={l("Subscriptions", "订阅")}
-    >
+    <View testID="settings.models.chatgptPanel" class="gap-4">
       {() => {
-        void tick();
+        void props.tick();
         const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
+        const ctrl = props.controller();
+        const reader = props.reader();
         const state = reader.state;
         const snap = state.kind === "ready" ? state.value : null;
         const mainPending = ctrl.pending;
@@ -169,401 +220,560 @@ export function ChatGPTSubscriptionSection(props: {
           typeof failure === "string" ? cancelPending?.id ?? mainPending?.id : failure.requestId;
         const locked = Boolean(mainPending || cancelPending);
         const writable = props.canWrite() && Boolean(props.ctx.host.localSettings);
-        const expanded = props.expanded();
+        const st = resolveSubscriptionStatus(reader, ctrl, props.ctx.locale);
+        const models = (snap?.models ?? []).filter((m): m is { id: string; name?: string } =>
+          Boolean(m.id),
+        );
+        const accounts = (snap?.accounts ?? []).filter(
+          (a): a is { id: string; email?: string | null; planType?: string | null } => Boolean(a.id),
+        );
 
-        const semanticStatus = (): { kind: ProviderSemanticStatus; label: string } => {
-          if (state.kind === "loading" || mainPending?.sending || cancelPending?.sending) {
-            return { kind: "checking", label: tr("Checking…") };
+        const renderTestButton = () => {
+          const disabled =
+            !writable || locked || !snap?.authenticated || models.length === 0 || Boolean(probingModel());
+          if (models.length <= 1) {
+            return (
+              <Button
+                variant="outline"
+                size="sm"
+                testID="settings.models.chatgpt.probe"
+                disabled={disabled}
+                onPress={() => {
+                  if (snap && models[0]) void runProbe(snap, models[0].id);
+                }}
+              >
+                {probingModel() ? (
+                  <Spinner size="xs" />
+                ) : (
+                  <Icon icon={Zap} size={13} class={iconClassFor(scheme, "default")} />
+                )}
+                {probingModel() ? tr("Testing…") : l("Test connection", "测试连接")}
+              </Button>
+            );
           }
-          if (state.kind === "error") {
-            return { kind: "error", label: l("Error", "错误") };
-          }
-          if (!snap) {
-            return { kind: "off", label: l("Unavailable", "不可用") };
-          }
-          if (snap.owner === "legacy" && !isFirstSignIn(snap)) {
-            return { kind: "needs_key", label: l("Needs migration", "需要迁移") };
-          }
-          if (snap.authenticated) {
-            return { kind: "ready", label: l("Ready", "就绪") };
-          }
-          return { kind: "needs_key", label: l("Sign in", "需登录") };
+
+          return (
+            <Popover
+              open={probePopoverOpen()}
+              placement="bottom"
+              align="end"
+              class="w-64 p-2 gap-2"
+              onOpenChange={(ev) => {
+                probePopoverOpen.set(ev.open);
+                if (!ev.open) probeFilter.set("");
+              }}
+              trigger={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  testID="settings.models.chatgpt.probe"
+                  disabled={disabled}
+                >
+                  {probingModel() ? (
+                    <Spinner size="xs" />
+                  ) : (
+                    <Icon icon={Zap} size={13} class={iconClassFor(scheme, "default")} />
+                  )}
+                  {probingModel() ? tr("Testing…") : l("Test connection", "测试连接")}
+                </Button>
+              }
+            >
+              <View testID="settings.models.chatgpt.probePopover" class="gap-2">
+                <Input
+                  testID="settings.models.chatgpt.probeSearch"
+                  size="sm"
+                  placeholder={l("Pick a model to test…", "选择要测试的模型…")}
+                  value={probeFilter()}
+                  onChange={(e) => probeFilter.set(e.value)}
+                />
+                <ScrollArea class="max-h-48">
+                  <View class="gap-0.5">
+                    {() => {
+                      const q = probeFilter().trim().toLowerCase();
+                      const filtered = models.filter((m) =>
+                        `${m.id} ${m.name ?? ""}`.toLowerCase().includes(q),
+                      );
+                      if (filtered.length === 0) {
+                        return (
+                          <Text class="text-xs text-muted-foreground px-2 py-1.5">
+                            {l("No matching models.", "无匹配模型。")}
+                          </Text>
+                        );
+                      }
+                      return filtered.map((m) => (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          testID={`settings.models.chatgpt.probeModel.${m.id}`}
+                          class="w-full justify-start"
+                          onPress={() => {
+                            probePopoverOpen.set(false);
+                            probeFilter.set("");
+                            if (snap) void runProbe(snap, m.id);
+                          }}
+                        >
+                          <Text class="text-xs text-foreground truncate">{m.name || m.id}</Text>
+                        </Button>
+                      ));
+                    }}
+                  </View>
+                </ScrollArea>
+              </View>
+            </Popover>
+          );
         };
-
-        const subtitle = () => {
-          if (!props.ctx.host.localSettings) return tr("Local Host subscription bridge unavailable");
-          if (state.kind === "loading" && !snap) return tr("Checking subscription account…");
-          if (snap?.authenticated) {
-            return `${snap.email ?? snap.activeAccountId ?? tr("ChatGPT Account")} · ${snap.planType ?? tr("Active")}`;
-          }
-          if (snap?.login?.loginId) return tr("Sign-in in progress");
-          return tr("Sign in with your ChatGPT account to access subscription models.");
-        };
-
-        const st = semanticStatus();
 
         return (
-          <View>
-            {/* Single calm subscription row */}
-            <Button
-              variant="ghost"
-              size="md"
-              selected={expanded}
-              testID="settings.models.chatgptEntry"
-              accessibilityLabel={`${props.title()}, ${st.label}`}
-              onPress={props.onToggleExpand}
-              class="w-full h-[52px] justify-between px-0"
-            >
+          <View class="gap-4">
+            {/* Detail Header */}
+            <View testID="settings.models.detailHeader" class="flex-row items-center justify-between gap-3">
               <View class="flex-row items-center gap-2.5 flex-1 min-w-0">
-                <View class="w-7 h-7 rounded-md border border-border bg-muted items-center justify-center shrink-0">
-                  <Image
-                    testID="settings.models.openaiMark"
-                    src={openaiMark}
-                    style={{ width: 16, height: 16, borderRadius: tokens.radius.sm }}
+                <View class="w-8 h-8 rounded-md border border-border bg-surface items-center justify-center shrink-0">
+                  <Icon
+                    testID="settings.models.providerIcon.chatgpt-siwc"
+                    icon={providerBrandIcon("chatgpt-siwc")}
+                    size={18}
+                    class={iconClassFor(scheme, "default")}
                   />
                 </View>
-                <View class="flex-1 min-w-0 items-start gap-0.5">
-                  <Text
-                    style={{
-                      fontSize: tokens.typography.body,
-                      fontWeight: "500",
-                      color: palette.text,
-                      numberOfLines: 1,
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {props.title()}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: tokens.typography.micro,
-                      color: palette.muted,
-                      numberOfLines: 1,
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {subtitle()}
-                  </Text>
-                </View>
-              </View>
-              <View class="flex-row items-center gap-2.5 shrink-0">
-                <StatusIndicator
-                  testID="settings.models.chatgpt.status"
-                  kind={st.kind}
-                  label={st.label}
-                />
-                <Icon
-                  icon={expanded ? ChevronDown : ChevronRight}
-                  size={14}
-                  class={iconClassFor(scheme, "muted")}
-                />
-              </View>
-            </Button>
-
-            {/* Expanded inline subscription panel */}
-            {expanded ? (
-              <View testID="settings.models.chatgptPanel" class="gap-2.5 pb-3 pt-1">
-                {failure ? (
-                  <SettingsNotice
-                    testID="settings.models.chatgpt.error"
-                    tone="error"
-                    message={typeof failure === "string" ? failure : failure.message}
-                    action={
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        testID="settings.models.chatgpt.dismiss"
-                        onPress={() => actionError.set("")}
-                      >
-                        {tr("Dismiss")}
-                      </Button>
-                    }
-                  />
-                ) : null}
-                {reference ? (
-                  <Text class="text-[11px] text-muted-foreground">
-                    {tr("Reference: {0}", reference)}
-                  </Text>
-                ) : null}
-                {actionNotice() ? (
-                  <SettingsNotice
-                    testID="settings.models.chatgpt.notice"
-                    tone="success"
-                    compact
-                    message={actionNotice()}
-                  />
-                ) : null}
-
-                {mainPending ? (
-                  <SettingsNotice
-                    testID="settings.models.chatgpt.pendingLock"
-                    tone="warning"
-                    title={tr("Subscription action awaiting confirmation")}
-                    message={tr("Check the status before starting another action.")}
-                    action={
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        testID="settings.models.chatgpt.checkPending"
-                        disabled={mainPending.sending}
-                        onPress={() => void checkPending(false)}
-                      >
-                        {mainPending.sending ? tr("Working…") : tr("Check status")}
-                      </Button>
-                    }
-                  />
-                ) : null}
-
-                {cancelPending ? (
-                  <SettingsNotice
-                    testID="settings.models.chatgpt.cancelLock"
-                    tone="warning"
-                    title={tr("Sign-in cancellation unconfirmed")}
-                    message={tr("Check the original cancel request status before retrying.")}
-                    action={
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        testID="settings.models.chatgpt.checkCancel"
-                        disabled={cancelPending.sending}
-                        onPress={() => void checkPending(true)}
-                      >
-                        {cancelPending.sending ? tr("Cancelling…") : tr("Check cancel")}
-                      </Button>
-                    }
-                  />
-                ) : null}
-
-                {!props.ctx.host.localSettings ? (
-                  <SettingsRow
-                    title={tr("Local Host subscription bridge unavailable")}
-                    description={tr(
-                      "Connect through the local desktop Host to manage ChatGPT subscription sign-in.",
-                    )}
-                  />
-                ) : state.kind === "loading" ? (
-                  <View class="flex-row items-center gap-2 p-2">
-                    <Spinner size="sm" />
-                    <Text class="text-xs text-muted-foreground">
-                      {tr("Checking subscription account…")}
+                <View class="flex-1 min-w-0 gap-0.5">
+                  <View class="flex-row items-center gap-2">
+                    <Text class="text-sm font-semibold text-foreground truncate">
+                      {props.title()}
                     </Text>
+                    <StatusIndicator
+                      testID="settings.models.chatgpt.status"
+                      kind={st.kind}
+                      label={st.label}
+                    />
                   </View>
-                ) : state.kind === "error" ? (
-                  <SettingsNotice
-                    testID="settings.models.chatgpt.loadError"
-                    tone="error"
-                    message={errMsg(state.error)}
-                    action={
-                      <Button variant="outline" size="sm" onPress={() => void refresh()}>
-                        {tr("Retry")}
-                      </Button>
+                  <Text class="text-xs text-muted-foreground truncate">
+                    {l(
+                      "Use your ChatGPT subscription without managing API keys.",
+                      "使用 ChatGPT 订阅账号直接访问模型，无需管理 API 密钥。",
+                    )}
+                  </Text>
+                </View>
+              </View>
+              <View class="flex-row items-center gap-1.5 shrink-0">
+                {renderTestButton()}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
+                  testID="settings.models.chatgpt.refresh"
+                  accessibilityLabel={tr("Refresh")}
+                  onPress={() => void props.onRefresh()}
+                >
+                  <Icon icon={RefreshCw} size={14} class={iconClassFor(scheme, "muted")} />
+                </Button>
+              </View>
+            </View>
+
+            {props.codexOauthHint?.() ? (
+              <SettingsNotice
+                testID="settings.models.chatgpt.codexHint"
+                tone="info"
+                compact
+                message={l(
+                  "Codex CLI is signed in with ChatGPT OAuth (no OpenAI API key stored). Sign in with ChatGPT here to use your subscription.",
+                  "检测到 Codex CLI 使用 ChatGPT OAuth 登录（未存 OpenAI API 密钥）。请在此处登录 ChatGPT 订阅账号。",
+                )}
+              />
+            ) : null}
+
+            {failure ? (
+              <SettingsNotice
+                testID="settings.models.chatgpt.error"
+                tone="error"
+                message={typeof failure === "string" ? failure : failure.message}
+                action={
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    testID="settings.models.chatgpt.dismiss"
+                    onPress={() => actionError.set("")}
+                  >
+                    {tr("Dismiss")}
+                  </Button>
+                }
+              />
+            ) : null}
+            {reference ? (
+              <Text class="text-[11px] text-muted-foreground">
+                {tr("Reference: {0}", reference)}
+              </Text>
+            ) : null}
+            {probeStatus() ? (
+              <SettingsNotice
+                testID="settings.models.chatgpt.probeResult"
+                tone="success"
+                compact
+                message={probeStatus()}
+              />
+            ) : null}
+            {actionNotice() ? (
+              <SettingsNotice
+                testID="settings.models.chatgpt.notice"
+                tone="success"
+                compact
+                message={actionNotice()}
+              />
+            ) : null}
+
+            {mainPending ? (
+              <SettingsNotice
+                testID="settings.models.chatgpt.pendingLock"
+                tone="warning"
+                title={tr("Subscription action awaiting confirmation")}
+                message={tr("Check the status before starting another action.")}
+                action={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    testID="settings.models.chatgpt.checkPending"
+                    disabled={mainPending.sending}
+                    onPress={() => void checkPending(false)}
+                  >
+                    {mainPending.sending ? tr("Working…") : tr("Check status")}
+                  </Button>
+                }
+              />
+            ) : null}
+
+            {cancelPending ? (
+              <SettingsNotice
+                testID="settings.models.chatgpt.cancelLock"
+                tone="warning"
+                title={tr("Sign-in cancellation unconfirmed")}
+                message={tr("Check the original cancel request status before retrying.")}
+                action={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    testID="settings.models.chatgpt.checkCancel"
+                    disabled={cancelPending.sending}
+                    onPress={() => void checkPending(true)}
+                  >
+                    {cancelPending.sending ? tr("Cancelling…") : tr("Check cancel")}
+                  </Button>
+                }
+              />
+            ) : null}
+
+            <SettingsGroup
+              testID="settings.models.chatgpt.accountGroup"
+              title={l("Account", "账号")}
+            >
+              {!props.ctx.host.localSettings ? (
+                <SettingsRow
+                  title={tr("Local Host subscription bridge unavailable")}
+                  description={tr(
+                    "Connect through the local desktop Host to manage ChatGPT subscription sign-in.",
+                  )}
+                />
+              ) : state.kind === "loading" && !snap ? (
+                <View class="flex-row items-center gap-2 py-3">
+                  <Spinner size="sm" />
+                  <Text class="text-xs text-muted-foreground">
+                    {tr("Checking subscription account…")}
+                  </Text>
+                </View>
+              ) : state.kind === "error" ? (
+                <SettingsNotice
+                  testID="settings.models.chatgpt.loadError"
+                  tone="error"
+                  message={errMsg(state.error)}
+                  action={
+                    <Button variant="outline" size="sm" onPress={() => void props.onRefresh()}>
+                      {tr("Retry")}
+                    </Button>
+                  }
+                />
+              ) : snap ? (
+                <View>
+                  <SettingsRow
+                    testID="settings.models.chatgpt.statusRow"
+                    title={tr("Account Status")}
+                    description={
+                      snap.authenticated
+                        ? `${snap.email ?? snap.activeAccountId ?? tr("ChatGPT Account")} · ${snap.planType ?? tr("Active")}`
+                        : snap.login?.loginId
+                          ? tr("Sign-in in progress")
+                          : tr("Not signed in")
+                    }
+                    control={
+                      accounts.length > 0 ? (
+                        <Select
+                          testID="settings.models.chatgpt.accountSelect"
+                          size="sm"
+                          value={snap.activeAccountId ?? accounts[0].id}
+                          disabled={!writable || locked}
+                          items={accounts.map((acc) => ({
+                            value: acc.id,
+                            title: acc.email || acc.id,
+                          }))}
+                          onChange={(e) => {
+                            const nextId = e.value;
+                            if (nextId && nextId !== snap.activeAccountId) {
+                              void runAction(l("Switched ChatGPT account.", "已切换 ChatGPT 账号。"), () =>
+                                ctrl.action(snap, { kind: "select", accountId: nextId }),
+                              );
+                            }
+                          }}
+                        />
+                      ) : undefined
                     }
                   />
-                ) : snap ? (
-                  <View>
+
+                  {snap.owner === "legacy" && !isFirstSignIn(snap) ? (
                     <SettingsRow
-                      testID="settings.models.chatgpt.statusRow"
-                      title={tr("Account Status")}
-                      description={
-                        snap.authenticated
-                          ? `${snap.email ?? snap.activeAccountId ?? tr("ChatGPT Account")} · ${snap.planType ?? tr("Active")}`
-                          : snap.login?.loginId
-                            ? tr("Sign-in in progress")
-                            : tr("Not signed in")
-                      }
+                      divider
+                      testID="settings.models.chatgpt.handoffRow"
+                      title={l("Migrate legacy subscription", "迁移旧版订阅")}
+                      description={l(
+                        "Complete account migration before signing in or refreshing models.",
+                        "请先完成账号迁移，再登录或刷新订阅模型。",
+                      )}
                       control={
                         <Button
                           variant="ghost"
                           size="sm"
-                          iconOnly
-                          testID="settings.models.chatgpt.refresh"
-                          accessibilityLabel={tr("Refresh")}
-                          disabled={false}
-                          onPress={() => void refresh()}
+                          expandable
+                          expanded={migrateOpen()}
+                          testID="settings.models.chatgpt.migrateToggle"
+                          onPress={() => migrateOpen.set(!migrateOpen())}
                         >
-                          <Icon icon={RefreshCw} size={14} class={iconClassFor(scheme, "muted")} />
+                          {l("Migrate", "迁移")}
+                          <Icon
+                            icon={migrateOpen() ? ChevronDown : ChevronRight}
+                            size={13}
+                            class={iconClassFor(scheme, "muted")}
+                          />
                         </Button>
                       }
+                      detail={
+                        migrateOpen() ? (
+                          <View testID="settings.models.chatgpt.migrateSheet" class="gap-2 pt-1">
+                            <Input
+                              testID="settings.models.chatgpt.migrationId"
+                              size="sm"
+                              placeholder={tr("Confirmed migration ID")}
+                              value={migrationIdDraft()}
+                              onChange={(e) => migrationIdDraft.set(e.value)}
+                            />
+                            <Input
+                              testID="settings.models.chatgpt.proxyUrl"
+                              size="sm"
+                              placeholder={tr("Optional HTTPS proxy URL")}
+                              value={proxyUrlDraft()}
+                              onChange={(e) => proxyUrlDraft.set(e.value)}
+                            />
+                            <View class="flex-row justify-end">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                testID="settings.models.chatgpt.handoff"
+                                disabled={!writable || locked || !migrationIdDraft().trim()}
+                                onPress={() => {
+                                  const proxy = proxyUrlDraft().trim();
+                                  const network: SubscriptionNetwork = proxy
+                                    ? { proxies: { https: proxy } }
+                                    : {};
+                                  void runAction(tr("Ownership migrated."), () =>
+                                    ctrl.handoff(snap, migrationIdDraft().trim(), network),
+                                  );
+                                }}
+                              >
+                                {l("Complete migration", "完成迁移")}
+                              </Button>
+                            </View>
+                          </View>
+                        ) : undefined
+                      }
                     />
+                  ) : (
+                    <SettingsRow
+                      divider
+                      testID="settings.models.chatgpt.actionsRow"
+                      title={tr("Session Controls")}
+                      description={
+                        snap.login?.authUrl
+                          ? tr(
+                              "Authorization link ready. Confirm explicitly before opening in your browser.",
+                            )
+                          : l(
+                              "Add accounts, refresh available subscription models, or sign out.",
+                              "添加账号、刷新可用订阅模型或退出登录。",
+                            )
+                      }
+                      detail={
+                        <View class="flex-row flex-wrap justify-end gap-2">
+                          {!snap.authenticated && !snap.login?.loginId ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              testID="settings.models.chatgpt.beginLogin"
+                              disabled={!writable || locked}
+                              onPress={() =>
+                                void runAction(tr("Sign-in started."), () =>
+                                  ctrl.action(snap, { kind: "begin" }),
+                                )
+                              }
+                            >
+                              {tr("Sign in with ChatGPT")}
+                            </Button>
+                          ) : null}
 
-                    {/* 过渡：到 0.2.0 删。跟随订阅迁移移除旧所有权。 */}
-                    {snap.owner === "legacy" && !isFirstSignIn(snap) ? (
-                      <SettingsRow
-                        divider
-                        testID="settings.models.chatgpt.handoffRow"
-                        title={l("Migrate legacy subscription", "迁移旧版订阅")}
-                        description={l(
-                          "Complete account migration before signing in or refreshing models.",
-                          "请先完成账号迁移，再登录或刷新订阅模型。",
-                        )}
-                        control={
+                          {snap.authenticated && !snap.login?.loginId ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              testID="settings.models.chatgpt.addAccount"
+                              disabled={!writable || locked}
+                              onPress={() =>
+                                void runAction(l("Add-account sign-in started.", "已发起添加账号登录。"), () =>
+                                  ctrl.action(snap, {
+                                    kind: "begin",
+                                    target: { kind: "newAccount" },
+                                  }),
+                                )
+                              }
+                            >
+                              <Icon icon={Plus} size={13} class={iconClassFor(scheme, "default")} />
+                              {l("Add account", "添加账号")}
+                            </Button>
+                          ) : null}
+
+                          {snap.login?.authUrl ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              testID="settings.models.chatgpt.openAuthUrl"
+                              onPress={() => {
+                                stagedAuthUrl = snap.login?.authUrl ?? null;
+                                confirmAuthUrl.set(stagedAuthUrl);
+                              }}
+                            >
+                              {tr("Open sign-in link…")}
+                            </Button>
+                          ) : null}
+
+                          {snap.login?.loginId ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              testID="settings.models.chatgpt.cancelLogin"
+                              disabled={!writable || Boolean(cancelPending)}
+                              onPress={() =>
+                                void runAction(tr("Sign-in cancelled."), () =>
+                                  ctrl.cancellation.cancel(snap),
+                                )
+                              }
+                            >
+                              {tr("Cancel sign-in")}
+                            </Button>
+                          ) : null}
+
+                          {snap.authenticated ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              testID="settings.models.chatgpt.refreshCatalog"
+                              disabled={!writable || locked}
+                              onPress={() =>
+                                void runAction(tr("Subscription catalog refreshed."), () =>
+                                  ctrl.action(snap, { kind: "refreshCatalog" }),
+                                )
+                              }
+                            >
+                              {tr("Refresh models")}
+                            </Button>
+                          ) : null}
+
+                          {snap.authenticated ? (
+                            <Button
+                              variant="destructive"
+                              size="sm"
+                              testID="settings.models.chatgpt.logout"
+                              disabled={!writable || locked}
+                              onPress={() => confirmLogoutOpen.set(true)}
+                            >
+                              {tr("Sign out")}
+                            </Button>
+                          ) : null}
+                        </View>
+                      }
+                    />
+                  )}
+                </View>
+              ) : null}
+            </SettingsGroup>
+
+            {/* Available Models */}
+            <SettingsGroup
+              testID="settings.models.chatgpt.modelsRow"
+              title={tr("Available Models ({0})", models.length)}
+            >
+              {models.length === 0 ? (
+                <SettingsRow title={tr("Sign in to load subscription models.")} />
+              ) : (
+                <View>
+                  {models.map((m, idx) => {
+                    const res = modelProbeResults()[m.id];
+                    const busy = probingModel() === m.id;
+                    return (
+                      <View testID={`settings.models.chatgpt.model.${m.id}`}>
+                        {idx > 0 ? <Separator /> : null}
+                        <View class="flex-row items-center justify-between gap-2 py-2.5">
+                          <View class="flex-1 min-w-0 gap-0.5">
+                            <Text class="text-xs font-medium text-foreground truncate">
+                              {m.name || m.id}
+                            </Text>
+                            <View class="flex-row items-center gap-1.5">
+                              {m.name && m.name !== m.id ? (
+                                <Text class="text-[11px] text-muted-foreground truncate">
+                                  {m.id}
+                                </Text>
+                              ) : null}
+                              {res ? (
+                                <Text
+                                  testID={`settings.models.chatgpt.modelResult.${m.id}`}
+                                  class={
+                                    res.ok
+                                      ? "text-[11px] font-medium text-success"
+                                      : "text-[11px] font-medium text-destructive"
+                                  }
+                                >
+                                  {res.text}
+                                </Text>
+                              ) : null}
+                            </View>
+                          </View>
                           <Button
                             variant="ghost"
                             size="sm"
-                            expandable
-                            expanded={migrateOpen()}
-                            testID="settings.models.chatgpt.migrateToggle"
-                            onPress={() => migrateOpen.set(!migrateOpen())}
+                            iconOnly
+                            testID={`settings.models.chatgpt.modelTest.${m.id}`}
+                            accessibilityLabel={tr("Test model {0}", m.name || m.id)}
+                            disabled={!writable || locked || !snap?.authenticated || Boolean(probingModel())}
+                            onPress={() => {
+                              if (snap) void runProbe(snap, m.id);
+                            }}
                           >
-                            {l("Migrate", "迁移")}
-                            <Icon
-                              icon={migrateOpen() ? ChevronDown : ChevronRight}
-                              size={13}
-                              class={iconClassFor(scheme, "muted")}
-                            />
+                            {busy ? (
+                              <Spinner size="xs" />
+                            ) : (
+                              <Icon icon={Zap} size={13} class={iconClassFor(scheme, "muted")} />
+                            )}
                           </Button>
-                        }
-                        detail={
-                          migrateOpen() ? (
-                            <View
-                              testID="settings.models.chatgpt.migrateSheet"
-                              class="gap-2 pt-1"
-                            >
-                              <Input
-                                testID="settings.models.chatgpt.migrationId"
-                                size="sm"
-                                placeholder={tr("Confirmed migration ID")}
-                                value={migrationIdDraft()}
-                                onChange={(e) => migrationIdDraft.set(e.value)}
-                              />
-                              <Input
-                                testID="settings.models.chatgpt.proxyUrl"
-                                size="sm"
-                                placeholder={tr("Optional HTTPS proxy URL")}
-                                value={proxyUrlDraft()}
-                                onChange={(e) => proxyUrlDraft.set(e.value)}
-                              />
-                              <View class="flex-row justify-end">
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  testID="settings.models.chatgpt.handoff"
-                                  disabled={!writable || locked || !migrationIdDraft().trim()}
-                                  onPress={() => {
-                                    const proxy = proxyUrlDraft().trim();
-                                    const network: SubscriptionNetwork = proxy
-                                      ? { proxies: { https: proxy } }
-                                      : {};
-                                    void runAction(tr("Ownership migrated."), () =>
-                                      ctrl.handoff(snap, migrationIdDraft().trim(), network),
-                                    );
-                                  }}
-                                >
-                                  {l("Complete migration", "完成迁移")}
-                                </Button>
-                              </View>
-                            </View>
-                          ) : undefined
-                        }
-                      />
-                    ) : (
-                      <SettingsRow
-                        divider
-                        testID="settings.models.chatgpt.actionsRow"
-                        title={tr("Session Controls")}
-                        description={
-                          snap.login?.authUrl
-                            ? tr(
-                                "Authorization link ready. Confirm explicitly before opening in your browser.",
-                              )
-                            : tr(
-                                "Start sign-in, refresh available subscription models, or sign out.",
-                              )
-                        }
-                        detail={
-                          <View class="flex-row flex-wrap justify-end gap-2">
-                            {!snap.authenticated && !snap.login?.loginId ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                testID="settings.models.chatgpt.beginLogin"
-                                disabled={!writable || locked}
-                                onPress={() =>
-                                  void runAction(tr("Sign-in started."), () =>
-                                    ctrl.action(snap, { kind: "begin" }),
-                                  )
-                                }
-                              >
-                                {tr("Sign in with ChatGPT")}
-                              </Button>
-                            ) : null}
-
-                            {snap.login?.authUrl ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                testID="settings.models.chatgpt.openAuthUrl"
-                                onPress={() => {
-                                  stagedAuthUrl = snap.login?.authUrl ?? null;
-                                  confirmAuthUrl.set(stagedAuthUrl);
-                                }}
-                              >
-                                {tr("Open sign-in link…")}
-                              </Button>
-                            ) : null}
-
-                            {snap.login?.loginId ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                testID="settings.models.chatgpt.cancelLogin"
-                                disabled={!writable || Boolean(cancelPending)}
-                                onPress={() =>
-                                  void runAction(tr("Sign-in cancelled."), () =>
-                                    ctrl.cancellation.cancel(snap),
-                                  )
-                                }
-                              >
-                                {tr("Cancel sign-in")}
-                              </Button>
-                            ) : null}
-
-                            {snap.authenticated ? (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                testID="settings.models.chatgpt.refreshCatalog"
-                                disabled={!writable || locked}
-                                onPress={() =>
-                                  void runAction(tr("Subscription catalog refreshed."), () =>
-                                    ctrl.action(snap, { kind: "refreshCatalog" }),
-                                  )
-                                }
-                              >
-                                {tr("Refresh models")}
-                              </Button>
-                            ) : null}
-
-                            {snap.authenticated ? (
-                              <Button
-                                variant="destructive"
-                                size="sm"
-                                testID="settings.models.chatgpt.logout"
-                                disabled={!writable || locked}
-                                onPress={() => confirmLogoutOpen.set(true)}
-                              >
-                                {tr("Sign out")}
-                              </Button>
-                            ) : null}
-                          </View>
-                        }
-                      />
-                    )}
-
-                    <SettingsRow
-                      divider
-                      testID="settings.models.chatgpt.modelsRow"
-                      title={tr("Available Models ({0})", snap.models?.length ?? 0)}
-                      description={
-                        snap.models && snap.models.length > 0
-                          ? snap.models.map((m) => m.name || m.id).join(" · ")
-                          : tr("Sign in to load subscription models.")
-                      }
-                    />
-                  </View>
-                ) : null}
-              </View>
-            ) : null}
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+            </SettingsGroup>
 
             <AlertDialog
               open={confirmAuthUrl() !== null}
@@ -664,6 +874,6 @@ export function ChatGPTSubscriptionSection(props: {
           </View>
         );
       }}
-    </SettingsGroup>
+    </View>
   );
 }

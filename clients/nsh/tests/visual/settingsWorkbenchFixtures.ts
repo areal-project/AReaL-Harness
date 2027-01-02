@@ -14,6 +14,13 @@ export interface SettingsWorkbenchFixtureOptions {
   subscriptionOwner?: "nativeV1" | "legacy";
   freshSubscription?: boolean;
   subscriptionPendingLogin?: boolean;
+  subscriptionAccounts?: Array<{ id: string; email: string; planType?: string }>;
+  localSources?: Array<
+    { providerId: string; envVar: string } | { providerId: string; source: "server" | "codex-cli" }
+  >;
+  emptyProviders?: boolean;
+  failDiscoverForProvider?: string;
+  discoveredModels?: string[];
   unknownNextMethod?: string;
   reconcileOutcome?: "accepted" | "rejected" | "stillUnknown";
   nativeDesktop?: boolean;
@@ -64,11 +71,15 @@ export function createSettingsWorkbenchFixture(
   }> = [];
 
   let providerRevNum = 12;
-  let defaultModel: { providerId: string; modelId: string } | null = {
-    providerId: "openai",
-    modelId: "gpt-5.4",
-  };
-  let providers: Array<Record<string, unknown>> = [
+  let defaultModel: { providerId: string; modelId: string } | null = options.emptyProviders
+    ? null
+    : {
+        providerId: "openai",
+        modelId: "gpt-5.4",
+      };
+  let providers: Array<Record<string, unknown>> = options.emptyProviders
+    ? []
+    : [
     {
       id: "openai",
       name: "OpenAI",
@@ -223,13 +234,20 @@ export function createSettingsWorkbenchFixture(
     },
   ];
 
-  let credentialErrors: Record<string, string> = {
-    "staging-azure": "storageLocked",
-  };
+  let credentialErrors: Record<string, string> = options.emptyProviders
+    ? {}
+    : {
+        "staging-azure": "storageLocked",
+      };
 
   let subscriptionOwner: "nativeV1" | "legacy" = options.subscriptionOwner ?? "nativeV1";
   let subscriptionPendingLogin = options.subscriptionPendingLogin === true;
-  let subscriptionAuthed = subscriptionOwner === "nativeV1" && !subscriptionPendingLogin;
+  let subscriptionAuthed =
+    subscriptionOwner === "nativeV1" && !subscriptionPendingLogin && !options.emptyProviders;
+  const subscriptionAccounts = options.subscriptionAccounts ?? [
+    { id: "acct-pro-1", email: "dev@areal-labs.ai", planType: "Pro" },
+  ];
+  let activeSubAccountId = subscriptionAccounts[0]?.id ?? "acct-pro-1";
   let accountEpoch = 4;
   let accountRevision = 6;
   let transportRevision = 3;
@@ -628,6 +646,9 @@ export function createSettingsWorkbenchFixture(
           baseUrl: "https://api.openai.com/v1",
           billing: "api",
           icon: "model-provider-openai.png",
+          iconId: "openai-api",
+          subtitle: "GPT and o-series models",
+          getKeyUrl: "https://platform.openai.com/api-keys",
           protocols: ["responses", "chatCompletions"],
           authMethods: ["apiKey"],
           models: [{ id: "gpt-5.4", enabled: true }],
@@ -649,6 +670,106 @@ export function createSettingsWorkbenchFixture(
           models: [{ id: "claude-sonnet-4", enabled: true }],
           configurationSchema: {},
           discovery: { strategy: "modelsEndpoint", path: "/models", shape: "anthropic" },
+          capabilityDefaults: { stream: true, tools: true, usage: true },
+          regions: [],
+        },
+        {
+          id: "moonshot",
+          name: "Moonshot (Kimi)",
+          kind: "api",
+          protocol: "chatCompletions",
+          baseUrl: "https://api.moonshot.cn/v1",
+          billing: "api",
+          icon: null,
+          iconId: "moonshot",
+          subtitle: "Moonshot AI",
+          getKeyUrl: "https://platform.moonshot.cn/console/api-keys",
+          protocols: ["chatCompletions"],
+          authMethods: ["apiKey"],
+          models: [{ id: "kimi-k3", enabled: true }],
+          configurationSchema: {},
+          discovery: { strategy: "models", path: "/models", shape: "data" },
+          capabilityDefaults: { stream: true, tools: true, usage: true },
+          regions: [
+            { id: "cn", name: "CN", baseUrl: "https://api.moonshot.cn/v1" },
+            { id: "global", name: "Global", baseUrl: "https://api.moonshot.ai/v1" },
+          ],
+        },
+        {
+          id: "azure-openai",
+          name: "Azure OpenAI",
+          kind: "api",
+          protocol: "chatCompletions",
+          baseUrl: "",
+          billing: "api",
+          icon: null,
+          iconId: "azure-openai",
+          subtitle: "Use your resource URL and deployment name",
+          getKeyUrl: "https://portal.azure.com/",
+          apiKeyHeader: "api-key",
+          apiVersion: "2024-08-01-preview",
+          protocols: ["chatCompletions", "responses"],
+          authMethods: ["apiKey"],
+          models: [{ id: "gpt-4o-mini", enabled: true }],
+          configurationSchema: {},
+          discovery: { strategy: "models", path: "/models", shape: "data" },
+          capabilityDefaults: { stream: true, tools: true, usage: true },
+          regions: [],
+        },
+        {
+          id: "openrouter",
+          name: "OpenRouter",
+          kind: "api",
+          protocol: "chatCompletions",
+          baseUrl: "https://openrouter.ai/api/v1",
+          billing: "api",
+          icon: null,
+          iconId: "openrouter",
+          subtitle: "Multi-provider gateway",
+          getKeyUrl: "https://openrouter.ai/keys",
+          protocols: ["chatCompletions"],
+          authMethods: ["apiKey"],
+          models: [{ id: "openai/gpt-4o-mini", enabled: true }],
+          configurationSchema: {},
+          discovery: { strategy: "models", path: "/models", shape: "data" },
+          capabilityDefaults: { stream: true, tools: true, usage: true },
+          regions: [],
+        },
+        {
+          id: "deepseek",
+          name: "DeepSeek",
+          kind: "api",
+          protocol: "chatCompletions",
+          baseUrl: "https://api.deepseek.com",
+          billing: "api",
+          icon: null,
+          iconId: "deepseek",
+          subtitle: "DeepSeek API",
+          getKeyUrl: "https://platform.deepseek.com/api_keys",
+          protocols: ["chatCompletions"],
+          authMethods: ["apiKey"],
+          models: [{ id: "deepseek-v4-pro", enabled: true }],
+          configurationSchema: {},
+          discovery: { strategy: "models", path: "/models", shape: "data" },
+          capabilityDefaults: { stream: true, tools: true, usage: true },
+          regions: [],
+        },
+        {
+          id: "ollama",
+          name: "Ollama",
+          kind: "api",
+          protocol: "chatCompletions",
+          baseUrl: "http://localhost:11434/v1",
+          billing: "local",
+          icon: null,
+          iconId: "ollama",
+          subtitle: "Discover installed models",
+          keyless: true,
+          protocols: ["chatCompletions"],
+          authMethods: ["none"],
+          models: [],
+          configurationSchema: {},
+          discovery: { strategy: "models", path: "/models", shape: "data" },
           capabilityDefaults: { stream: true, tools: true, usage: true },
           regions: [],
         },
@@ -685,39 +806,45 @@ export function createSettingsWorkbenchFixture(
           regions: [],
         },
       ],
+      ...(options.localSources ? { localSources: options.localSources } : {}),
     };
   };
 
-  const makeSubscriptionSnapshot = () => ({
-    sourceId: "src-s3",
-    generation: "gen-s3",
-    owner: subscriptionOwner,
-    accountRevision: options.freshSubscription ? 0 : accountRevision,
-    transportRevision: options.freshSubscription && !subscriptionPendingLogin ? 0 : transportRevision,
-    accountEpoch: options.freshSubscription ? 0 : accountEpoch,
-    authenticated: subscriptionAuthed,
-    state: subscriptionAuthed
-      ? "ready"
-      : subscriptionPendingLogin
-        ? "pending"
-        : "signed_out",
-    email: subscriptionAuthed ? "dev@areal-labs.ai" : null,
-    planType: subscriptionAuthed ? "Pro" : null,
-    activeAccountId: subscriptionAuthed ? "acct-pro-1" : null,
-    models: subscriptionAuthed
-      ? [
-          { id: "gpt-5.4", name: "GPT-5.4 (Subscription)" },
-          { id: "gpt-5.4-mini", name: "GPT-5.4 Mini (Subscription)" },
-          { id: "o4-mini", name: "o4-mini (Subscription)" },
-        ]
-      : [],
-    login: subscriptionPendingLogin
-      ? {
-          loginId: "login-chatgpt-42",
-          authUrl: "https://auth.openai.com/oauth/authorize?state=fixture",
-        }
-      : null,
-  });
+  const makeSubscriptionSnapshot = () => {
+    const activeAcc =
+      subscriptionAccounts.find((a) => a.id === activeSubAccountId) ?? subscriptionAccounts[0];
+    return {
+      sourceId: "src-s3",
+      generation: "gen-s3",
+      owner: subscriptionOwner,
+      accountRevision: options.freshSubscription ? 0 : accountRevision,
+      transportRevision: options.freshSubscription && !subscriptionPendingLogin ? 0 : transportRevision,
+      accountEpoch: options.freshSubscription ? 0 : accountEpoch,
+      authenticated: subscriptionAuthed,
+      state: subscriptionAuthed
+        ? "ready"
+        : subscriptionPendingLogin
+          ? "pending"
+          : "signed_out",
+      email: subscriptionAuthed ? (activeAcc?.email ?? "dev@areal-labs.ai") : null,
+      planType: subscriptionAuthed ? (activeAcc?.planType ?? "Pro") : null,
+      activeAccountId: subscriptionAuthed ? (activeAcc?.id ?? "acct-pro-1") : null,
+      accounts: subscriptionAuthed ? subscriptionAccounts : [],
+      models: subscriptionAuthed
+        ? [
+            { id: "gpt-5.4", name: "GPT-5.4 (Subscription)" },
+            { id: "gpt-5.4-mini", name: "GPT-5.4 Mini (Subscription)" },
+            { id: "o4-mini", name: "o4-mini (Subscription)" },
+          ]
+        : [],
+      login: subscriptionPendingLogin
+        ? {
+            loginId: "login-chatgpt-42",
+            authUrl: "https://auth.openai.com/oauth/authorize?state=fixture",
+          }
+        : null,
+    };
+  };
 
   const host: WorkbenchHost & { calls: typeof calls } = {
     calls,
@@ -836,14 +963,26 @@ export function createSettingsWorkbenchFixture(
       }
       if (method === "subscription.command") {
         const reqId = String(params.requestId ?? "req-s");
-        const action = (params.action ?? {}) as { kind?: string };
+        const action = (params.action ?? {}) as { kind?: string; accountId?: string; target?: { kind?: string } };
         maybeArmUnknown("subscription.command", reqId);
         if (action.kind === "begin") {
           subscriptionOwner = "nativeV1";
           subscriptionPendingLogin = true;
-          subscriptionAuthed = false;
+          if (action.target?.kind !== "newAccount") {
+            subscriptionAuthed = false;
+          }
         } else if (action.kind === "cancel") {
           subscriptionPendingLogin = false;
+        } else if (action.kind === "select" && action.accountId) {
+          activeSubAccountId = action.accountId;
+          accountEpoch += 1;
+        } else if (action.kind === "probe") {
+          return {
+            method: "subscription.command",
+            requestId: reqId,
+            state: "completed",
+            result: { state: "connected" },
+          } as T;
         } else if (action.kind === "logout") {
           subscriptionAuthed = false;
           subscriptionPendingLogin = false;
@@ -1059,21 +1198,76 @@ export function createSettingsWorkbenchFixture(
             method,
             admissionState: "accepted",
             submissionUnknown: false,
-            receipt: ({ state: "connected", networkRoute: "direct" } as unknown) as T,
+            receipt: ({ state: "connected", networkRoute: "direct", latencyMs: 42 } as unknown) as T,
           };
         }
         if (op === "discover") {
+          const targetId = String(params.id ?? "");
+          if (
+            options.failDiscoverForProvider &&
+            (targetId === options.failDiscoverForProvider ||
+              providers.find((p) => p.id === targetId)?.name === options.failDiscoverForProvider)
+          ) {
+            throw Object.assign(new Error("PROVIDER_CONNECTION_FAILED"), {
+              commandId: opts.commandId,
+              submissionUnknown: false,
+            });
+          }
           return {
             commandId: opts.commandId,
             method,
             admissionState: "accepted",
             submissionUnknown: false,
             receipt: ({
-              models: ["gpt-5.4-pro", "gpt-5.4-nano"],
+              models: options.discoveredModels ?? ["gpt-5.4-pro", "gpt-5.4-nano"],
               modelParameters: {
                 "gpt-5.4-pro": { contextWindowTokens: 1000000, maxOutputTokens: 32768 },
               },
             } as unknown) as T,
+          };
+        }
+        if (op === "importLocalSource") {
+          if (params.expectedRevision !== makeProviderStatus().revision) throw Error("TARGET_CHANGED");
+          const src = String(params.localSource ?? "");
+          const map: Record<string, { id: string; name: string; baseUrl: string; protocol: string }> = {
+            "codex-cli": { id: "openai-api", name: "OpenAI", baseUrl: "https://api.openai.com/v1", protocol: "responses" },
+            OPENAI_API_KEY: { id: "openai-api", name: "OpenAI", baseUrl: "https://api.openai.com/v1", protocol: "responses" },
+            DEEPSEEK_API_KEY: { id: "deepseek", name: "DeepSeek", baseUrl: "https://api.deepseek.com", protocol: "chatCompletions" },
+            OPENROUTER_API_KEY: { id: "openrouter", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", protocol: "chatCompletions" },
+          };
+          const preset = map[src];
+          if (!preset) throw Error("INVALID_PARAMS");
+          const id = `app_${src.toLowerCase().replace(/[^a-z0-9]+/g, "_")}_${providerRevNum + 1}`;
+          providerRevNum += 1;
+          providers = [
+            ...providers,
+            {
+              id,
+              name: preset.name,
+              endpoint: preset.baseUrl,
+              baseUrl: preset.baseUrl,
+              protocol: preset.protocol,
+              enabled: true,
+              parameters: {},
+              models: [],
+              connection: {
+                definitionId: preset.id,
+                connectionId: `conn-${id}`,
+                billing: "api",
+                authentication: "apiKey",
+                credentialSource: "stored",
+                region: null,
+                discovery: { strategy: "models", path: "/models", shape: "data" },
+                capabilityDefaults: { stream: true, tools: true, usage: true },
+              },
+            },
+          ];
+          return {
+            commandId: opts.commandId,
+            method,
+            admissionState: "accepted",
+            submissionUnknown: false,
+            receipt: (makeProviderStatus() as unknown) as T,
           };
         }
         if (op === "resetStorage") {
@@ -1097,6 +1291,8 @@ export function createSettingsWorkbenchFixture(
           if (params.expectedRevision !== makeProviderStatus().revision) throw Error("TARGET_CHANGED");
           const draft = params.provider as Record<string, unknown>;
           const id = String(draft.id ?? String(draft.name ?? "custom").toLowerCase().replace(/[^a-z0-9]+/g, "-"));
+          const existing = providers.find((p) => p.id === id);
+          const existingDefId = (existing?.connection as { definitionId?: string } | undefined)?.definitionId;
           const next = {
             ...draft,
             id,
@@ -1104,7 +1300,7 @@ export function createSettingsWorkbenchFixture(
             parameters: (draft.parameters as Record<string, unknown> | undefined) ?? {},
             enabled: draft.enabled !== false,
             connection: {
-              definitionId: id,
+              definitionId: existingDefId ?? id,
               connectionId: `conn-${id}`,
               billing: "api",
               authentication: params.authentication === "none" ? "none" : "apiKey",

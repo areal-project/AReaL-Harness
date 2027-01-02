@@ -766,6 +766,66 @@ export function checkAutomationsChromeBudget({
   return violations;
 }
 
+export function checkProvidersChromeBudget({
+  copySource,
+  workbenchSource,
+  settingsWindowSource,
+  chatgptSource,
+  iconsSource,
+}) {
+  const violations = [];
+  const cleanCopy = stripComments(copySource);
+  const enNavMatch = /const\s+EN_COPY[\s\S]*?\bnav\s*:\s*\{[\s\S]*?\bmodels\s*:\s*"([^"]+)"/.exec(
+    cleanCopy,
+  );
+  const zhNavMatch = /const\s+ZH_COPY[\s\S]*?\bnav\s*:\s*\{[\s\S]*?\bmodels\s*:\s*"([^"]+)"/.exec(
+    cleanCopy,
+  );
+  if (!enNavMatch || enNavMatch[1] !== "Providers") {
+    violations.push({
+      page: "Providers",
+      ruleId: "h1-matches-nav-label",
+      file: "features/settings/copy.ts",
+      message: `EN_COPY.nav.models must be "Providers" (H1 === sidebar nav label); found ${JSON.stringify(enNavMatch?.[1] ?? null)}.`,
+    });
+  }
+  if (!zhNavMatch || zhNavMatch[1] !== "供应商") {
+    violations.push({
+      page: "Providers",
+      ruleId: "h1-matches-nav-label",
+      file: "features/settings/copy.ts",
+      message: `ZH_COPY.nav.models must be "供应商" (H1 === sidebar nav label); found ${JSON.stringify(zhNavMatch?.[1] ?? null)}.`,
+    });
+  }
+  for (const [file, src] of [
+    ["features/settings/pages/ModelsWorkbench.tsx", workbenchSource],
+    ["features/settings/NativeSettingsWindow.tsx", settingsWindowSource],
+  ]) {
+    if (/More in plugins/i.test(stripComments(src))) {
+      violations.push({
+        page: "Providers",
+        ruleId: "no-fake-plugins-footer",
+        file,
+        message: `Fake "More in plugins" footer is forbidden in ${file}.`,
+      });
+    }
+  }
+  for (const [file, src] of [
+    ["features/settings/pages/ChatGPTSubscriptionSection.tsx", chatgptSource],
+    ["features/settings/pages/providerIcons.ts", iconsSource],
+  ]) {
+    if (stripComments(src).includes("data:image/png")) {
+      violations.push({
+        page: "Providers",
+        ruleId: "monochrome-svg-icons-only",
+        file,
+        message: `Base64 PNG provider icons are forbidden in ${file}; use monochrome currentColor SVGs.`,
+      });
+    }
+  }
+  return violations;
+}
+
 /**
  * Extensible registry of NSH management/list pages checked by the Chrome Budget gate.
  * Future pages (Plugins, Settings list views) register here to inherit CI enforcement.
@@ -787,6 +847,38 @@ export const CHROME_BUDGET_PAGES = Object.freeze([
         "utf8",
       );
       return checkAutomationsChromeBudget({ listPaneSource, copySource, sidebarSource });
+    },
+  },
+  {
+    name: "Providers",
+    check(nshRoot) {
+      const copySource = readFileSync(
+        join(nshRoot, "features/settings/copy.ts"),
+        "utf8",
+      );
+      const workbenchSource = readFileSync(
+        join(nshRoot, "features/settings/pages/ModelsWorkbench.tsx"),
+        "utf8",
+      );
+      const settingsWindowSource = readFileSync(
+        join(nshRoot, "features/settings/NativeSettingsWindow.tsx"),
+        "utf8",
+      );
+      const chatgptSource = readFileSync(
+        join(nshRoot, "features/settings/pages/ChatGPTSubscriptionSection.tsx"),
+        "utf8",
+      );
+      const iconsSource = readFileSync(
+        join(nshRoot, "features/settings/pages/providerIcons.ts"),
+        "utf8",
+      );
+      return checkProvidersChromeBudget({
+        copySource,
+        workbenchSource,
+        settingsWindowSource,
+        chatgptSource,
+        iconsSource,
+      });
     },
   },
 ]);

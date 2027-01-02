@@ -181,42 +181,34 @@ test("Fast belongs to the effort picker and preserves the selected effort across
   expect(app.accessibility("id:composer.effortMenu")?.name.includes("Fast")).toBe(false);
 });
 
-test("Models settings separates utility, primary, and isolated Danger Zone actions with consistent Disabled state", async () => {
+test("Providers settings keeps header controls, Connection card, and isolated Advanced danger zone with consistent Disabled state", async () => {
   const app = await open("./visual/ProdSettingsModelsApp.tsx", desktop);
   await app.waitFor("id:settings.models.provider.openai");
   await app.press("id:settings.models.provider.openai");
-  await app.waitFor("id:settings.models.connectionSummary");
-  await app.press("id:settings.models.configure");
-  await app.waitFor("id:settings.models.editorActions");
+  await app.waitFor("id:settings.models.detailHeader");
+  await app.waitFor("id:settings.models.connectionCard");
   await app.press("id:settings.models.advancedToggle");
   await app.waitFor("id:settings.models.dangerZone");
   await app.waitFor("id:settings.models.deleteProvider");
 
-  const probe = app.layout("id:settings.models.probe")!;
-  const discover = app.layout("id:settings.models.discover")!;
-  const save = app.layout("id:settings.models.saveProvider")!;
-  const actions = app.layout("id:settings.models.editorActions")!;
+  const header = app.layout("id:settings.models.detailHeader")!;
+  const connCard = app.layout("id:settings.models.connectionCard")!;
   const dangerZone = app.layout("id:settings.models.dangerZone")!;
-  const delBtn = app.layout("id:settings.models.deleteProvider")!;
+  expect(header.y).toBeLessThan(connCard.y);
+  expect(connCard.y).toBeLessThan(dangerZone.y);
 
-  // 工具按钮在左、保存按钮在右；破坏性删除隔离至 Advanced 危险区（与常规操作分离）
-  expect(probe.x).toBeLessThan(save.x);
-  expect(discover.x).toBeLessThan(save.x);
-  expect(dangerZone.y + dangerZone.height).toBeLessThan(actions.y);
-  expect(delBtn.y + delBtn.height).toBeLessThan(actions.y);
-
-  // 切换到 Off 供应商：自动展开连接编辑器与 Advanced，表单输入、连接测试、发现模型与未修改的 Save 均保持一致禁用态，
-  // 启用开关与独立删除按钮仍可操作，且状态仅显示一次 Off（无 4x Disabled 噪声）
+  // Switch to disabled provider: form fields, test, and fetch models stay disabled while header Enable toggle and Delete stay interactive
   await app.press("id:settings.models.provider.local-ollama");
   await app.waitFor("id:settings.models.editor.enabled");
   expect(app.texts("id:settings.models.status.local-ollama")).toEqual(["Off"]);
   expect(app.texts().filter((t) => t === "Disabled").length).toBe(0);
 
+  await app.press("id:settings.models.advancedToggle");
+  await app.waitFor("id:settings.models.editor.name");
   expect(app.accessibility("id:settings.models.editor.name")?.disabled).toBe(true);
   expect(app.accessibility("id:settings.models.editor.baseUrl")?.disabled).toBe(true);
   expect(app.accessibility("id:settings.models.probe")?.disabled).toBe(true);
   expect(app.accessibility("id:settings.models.discover")?.disabled).toBe(true);
-  expect(app.accessibility("id:settings.models.saveProvider")?.disabled).toBe(true);
   expect(app.accessibility("id:settings.models.editor.enabled")?.disabled).toBe(false);
   expect(app.accessibility("id:settings.models.deleteProvider")?.disabled).toBe(false);
 });

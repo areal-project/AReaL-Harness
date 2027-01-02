@@ -37,8 +37,6 @@ for (const target of targets) {
       const key = "id:settings.models.editor.apiKey";
       await app.waitFor("id:settings.models.provider." + target.providerId);
       await app.press("id:settings.models.provider." + target.providerId);
-      await app.waitFor("id:settings.models.configure");
-      await app.press("id:settings.models.configure");
       await app.waitFor("id:settings.models.editor.revealKey");
       await app.press("id:probe.enableNativeDesktop");
       await app.press("id:settings.models.editor.revealKey");
@@ -50,7 +48,7 @@ for (const target of targets) {
       await app.press("id:probe.fireWindowBlur");
       expect(app.value(key)).toBe("");
       expect(app.count("id:settings.models.dirtyBadge")).toBe(0);
-      expect(app.accessibility("id:settings.models.saveProvider")?.disabled).toBe(true);
+      expect(app.count("id:settings.models.saveProvider")).toBe(0);
       return;
     }
     const app = await open("./LazySettingsProbe.tsx", { platform: "macos", width: 1120, height: 920 });

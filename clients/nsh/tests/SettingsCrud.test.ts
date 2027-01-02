@@ -9,6 +9,8 @@ import {
   SubscriptionController,
   ProviderEditor,
   providerDraft,
+  duplicateProviderDraft,
+  isKeylessDefinition,
   providerGroups,
   providerApplyNotice,
   credentialProblems,
@@ -1236,4 +1238,106 @@ test("provider application requires a matching target and saved revision", () =>
     const projects = [{ ...project, applied: false, application: { kind, revision: "r" } }];
     expect(providerApplyNotice({ ...status, projects }, "other").tone).toBe("warning");
   }
+});
+
+test("provider CRUD supports detectLocal, importLocalSource, Azure fields, keyless detection, and duplicate instances", async () => {
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const ctrl = new ModelsController(
+    host({
+      workbenchRead: async (method: string, params: Record<string, unknown>) => {
+        calls.push({ method, params });
+        return {
+          revision: "prov-rev-1",
+          data: [],
+          definitions: [],
+          localSources: [
+            { providerId: "ollama", source: "server" },
+            { providerId: "deepseek", envVar: "DEEPSEEK_API_KEY" },
+          ],
+        };
+      },
+      workbenchWrite: async (method: string, params: Record<string, unknown>, { commandId }: { commandId: string }) => {
+        calls.push({ method, params });
+        return {
+          method,
+          commandId,
+          admissionState: "accepted",
+          submissionUnknown: false,
+          receipt: { revision: "prov-rev-2", data: [], definitions: [] },
+        };
+      },
+    }),
+    target,
+  );
+  const detected = await ctrl.detectLocal();
+  expect(detected.localSources?.length).toBe(2);
+  expect(calls[0]).toEqual({
+    method: "providers.read",
+    params: { operation: "detectLocal", sourceId: target.sourceId },
+  });
+
+  await ctrl.command({
+    operation: "importLocalSource",
+    expectedRevision: "prov-rev-1",
+    localSource: "DEEPSEEK_API_KEY",
+  });
+  expect(calls[1].params).toEqual({
+    operation: "importLocalSource",
+    expectedRevision: "prov-rev-1",
+    localSource: "DEEPSEEK_API_KEY",
+    sourceId: target.sourceId,
+  });
+
+  const azureDraft = providerDraft({
+    id: "azure-openai",
+    name: "Azure OpenAI",
+    kind: "api",
+    baseUrl: "https://demo.openai.azure.com/openai/deployments/gpt4",
+    protocol: "chatCompletions",
+    billing: "api",
+    icon: null,
+    protocols: ["chatCompletions", "responses"],
+    authMethods: ["apiKey"],
+    models: [{ id: "gpt-4o-mini", enabled: true }],
+    configurationSchema: {},
+    discovery: { strategy: "models", path: "/models", shape: "data" },
+    capabilityDefaults: { stream: true, tools: true, usage: true },
+    regions: [],
+    apiKeyHeader: "api-key",
+    apiVersion: "2024-08-01-preview",
+  });
+  expect(azureDraft.apiKeyHeader).toBe("api-key");
+  expect(azureDraft.apiVersion).toBe("2024-08-01-preview");
+
+  expect(isKeylessDefinition({ keyless: true, authMethods: ["none"] })).toBe(true);
+  expect(isKeylessDefinition({ authMethods: ["none"] })).toBe(true);
+  expect(isKeylessDefinition({ authMethods: ["apiKey"] })).toBe(false);
+
+  const cloned = duplicateProviderDraft(
+    {
+      id: "openai-api",
+      name: "OpenAI",
+      endpoint: "https://api.openai.com/v1",
+      baseUrl: "https://api.openai.com/v1",
+      protocol: "responses",
+      enabled: true,
+      parameters: { maxOutputTokens: 4096 },
+      models: [{ id: "gpt-5.4", enabled: true, parameters: {} }],
+      connection: {
+        definitionId: "openai-api",
+        connectionId: "conn-1",
+        billing: "api",
+        authentication: "apiKey",
+        credentialSource: "stored",
+        region: null,
+        discovery: { strategy: "models", path: "/models", shape: "data" },
+        capabilityDefaults: { stream: true, tools: true, usage: true },
+      },
+    },
+    ["OpenAI", "OpenAI (2)"],
+  );
+  expect(cloned.id).toBe(undefined);
+  expect(cloned.name).toBe("OpenAI (3)");
+  expect(cloned.parameters?.maxOutputTokens).toBe(4096);
+  expect(cloned.models.length).toBe(1);
 });

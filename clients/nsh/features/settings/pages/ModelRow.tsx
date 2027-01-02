@@ -1,7 +1,8 @@
 import { Text, View, colorScheme, signal } from "nsh";
 import { Icon } from "nsh-icon";
-import { ChevronDown, ChevronUp, Pencil, Trash2 } from "nsh-icon-lucide";
+import { ChevronDown, ChevronUp, Pencil, Trash2, Zap } from "nsh-icon-lucide";
 import {
+  Badge,
   Button,
   Checkbox,
   Dialog,
@@ -14,11 +15,11 @@ import {
   ScrollArea,
   Select,
   Separator,
+  Spinner,
 } from "nsh-longbridge";
 import { SettingsNotice, SettingsSwitch } from "../../../components/settings-kit";
 import { statusText, tr } from "../../../shared/i18n";
 import { iconClassFor } from "../../../ui-kit/design";
-import { hairlineTokens, surfacePalette, tokens } from "../../../ui-kit/desktopTokens";
 import { effortLabel } from "../../chat/composer/uiHelpers";
 import { editModel, reasoningLevels, type EditableModel } from "../settingsController";
 
@@ -39,8 +40,9 @@ export function formatModelMeta(model: EditableModel): string {
   const title = model.displayName?.trim();
   const parts: string[] = [];
   if (title && title !== model.id) parts.push(model.id);
-  if (model.parameters?.contextWindowTokens) {
-    parts.push(`${Math.round(model.parameters.contextWindowTokens / 1000)}k`);
+  const ctx = model.parameters?.contextWindowTokens ?? model.reportedContextWindowTokens;
+  if (ctx) {
+    parts.push(`${Math.round(ctx / 1000)}k`);
   }
   if (model.capabilities?.reasoning) parts.push(tr("Reasoning"));
   if (model.capabilities?.vision) parts.push(tr("Vision"));
@@ -52,69 +54,100 @@ export function ModelRow(props: {
   model: EditableModel;
   divider?: boolean;
   disabled?: boolean;
+  isManual?: boolean;
+  testing?: boolean;
+  testResult?: { ok: boolean; text: string } | null;
+  canTest?: boolean;
+  onTest?: () => void;
   onToggle: () => void;
   onEdit: () => void;
 }) {
   const scheme = () => colorScheme();
-  const palette = () => surfacePalette(scheme());
   const title = () => props.model.displayName?.trim() || props.model.id;
-  const meta = () => formatModelMeta(props.model);
+  const showRawId = () => Boolean(props.model.displayName?.trim() && props.model.displayName.trim() !== props.model.id);
+  const ctxTokens = () =>
+    props.model.parameters?.contextWindowTokens ?? props.model.reportedContextWindowTokens;
+  const capabilityPills = () => {
+    const pills: string[] = [];
+    const ctx = ctxTokens();
+    if (ctx) pills.push(`${Math.round(ctx / 1000)}k`);
+    if (props.model.capabilities?.reasoning) pills.push(tr("Reasoning"));
+    if (props.model.capabilities?.vision) pills.push(tr("Vision"));
+    if (props.model.capabilities?.tools) pills.push(tr("Tools"));
+    return pills;
+  };
 
   return (
     <View testID={`settings.models.modelRow.${props.model.id}`}>
-      {() =>
-        props.divider ? (
-          <Separator
-            style={{
-              height: hairlineTokens(scheme()).width,
-              backgroundColor: hairlineTokens(scheme()).resting,
-            }}
-          />
-        ) : null
-      }
+      {() => (props.divider ? <Separator /> : null)}
       <View
         class={
           props.disabled
-            ? "flex-row items-center justify-between gap-3 py-2.5 opacity-55"
-            : "flex-row items-center justify-between gap-3 py-2.5"
+            ? "flex-row items-center justify-between gap-2.5 py-2.5 opacity-55"
+            : "flex-row items-center justify-between gap-2.5 py-2.5"
         }
       >
         <View class="flex-1 min-w-0 gap-0.5">
-          <Text
-            style={{
-              fontSize: tokens.typography.meta,
-              fontWeight: "500",
-              color: props.model.enabled === false ? palette().muted : palette().text,
-              numberOfLines: 1,
-              textOverflow: "ellipsis",
-            }}
-          >
-            {title()}
-          </Text>
-          {() =>
-            meta() ? (
-              <Text
-                style={{
-                  fontSize: tokens.typography.micro,
-                  color: palette().muted,
-                  numberOfLines: 1,
-                  textOverflow: "ellipsis",
-                }}
+          <View class="flex-row items-center gap-1.5 min-w-0">
+            <Text
+              class={
+                props.model.enabled === false
+                  ? "text-xs font-medium text-muted-foreground truncate"
+                  : "text-xs font-medium text-foreground truncate"
+              }
+            >
+              {title()}
+            </Text>
+            {props.isManual ? (
+              <Badge
+                testID={`settings.models.modelManual.${props.model.id}`}
+                variant="outline"
               >
-                {meta()}
+                {tr("Manual")}
+              </Badge>
+            ) : null}
+          </View>
+          <View class="flex-row flex-wrap items-center gap-1.5">
+            {showRawId() ? (
+              <Text class="text-[11px] text-muted-foreground truncate">{props.model.id}</Text>
+            ) : null}
+            {capabilityPills().length > 0 ? (
+              <Text class="text-[11px] text-muted-foreground">
+                {capabilityPills().join(" · ")}
               </Text>
-            ) : null
-          }
+            ) : null}
+            {props.testResult ? (
+              <Text
+                testID={`settings.models.modelTestResult.${props.model.id}`}
+                class={
+                  props.testResult.ok
+                    ? "text-[11px] font-medium text-success"
+                    : "text-[11px] font-medium text-destructive"
+                }
+              >
+                {props.testResult.text}
+              </Text>
+            ) : null}
+          </View>
         </View>
-        <View class="flex-row items-center gap-2 shrink-0">
-          <SettingsSwitch
-            testID={`settings.models.modelToggle.${props.model.id}`}
-            size="sm"
-            checked={props.model.enabled !== false}
-            disabled={props.disabled}
-            accessibilityLabel={title()}
-            onChange={() => props.onToggle()}
-          />
+        <View class="flex-row items-center gap-1 shrink-0">
+          {props.onTest ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              testID={`settings.models.modelTest.${props.model.id}`}
+              accessibilityLabel={tr("Test model {0}", title())}
+              disabled={props.disabled || !props.canTest || props.testing || props.model.enabled === false}
+              onPress={() => props.onTest?.()}
+            >
+              {props.testing ? (
+                <Spinner size="xs" />
+              ) : (
+                <Icon icon={Zap} size={13} class={iconClassFor(scheme(), "muted")} />
+              )}
+            </Button>
+          ) : null}
           <Button
             variant="ghost"
             size="sm"
@@ -126,6 +159,14 @@ export function ModelRow(props: {
           >
             <Icon icon={Pencil} size={13} class={iconClassFor(scheme(), "muted")} />
           </Button>
+          <SettingsSwitch
+            testID={`settings.models.modelToggle.${props.model.id}`}
+            size="sm"
+            checked={props.model.enabled !== false}
+            disabled={props.disabled}
+            accessibilityLabel={title()}
+            onChange={() => props.onToggle()}
+          />
         </View>
       </View>
     </View>
@@ -243,7 +284,6 @@ export function ModelEditorDialog(props: {
         }
         syncFromInitial();
         const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
         const entry = props.initial();
         const isNew = !entry?.previousId;
         const targetId = entry?.previousId;
