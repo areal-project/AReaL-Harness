@@ -98,6 +98,13 @@ export function updateDeferred<T extends DeferredIdentity>(rows: readonly Deferr
   return [...rows.filter(item => item !== previous), row].sort(deferredOrder);
 }
 
+/** The Host owns order once it confirms storage. Before that, a lost ack
+ * must hold later writes even when an original-ID lookup returns notFound. */
+export function nextDeferredWrite(rows: readonly DeferredRow[]) {
+  const first = rows.find(row => !row.outcome && row.original.storedAtMs === undefined);
+  return first?.phase === "local" ? first.original.commandId : undefined;
+}
+
 export function deferredCapture(input: {
   blocked: boolean; local: boolean; live: boolean; configureLocked: boolean;
   hasFiles: boolean; hasQuotes: boolean; steer: boolean; delta: boolean;

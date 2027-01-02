@@ -15,6 +15,17 @@ function ownProp<T = unknown>(obj: Record<string, unknown>, key: string): T | un
   return Object.hasOwn(obj, key) ? (obj[key] as T) : undefined;
 }
 
+/** Log only fixed categories. Neither RPC payloads nor exception strings are safe. */
+export function submissionFailureCode(error: unknown, received: boolean) {
+  if (received) return "UNCONFIRMED_RECEIPT";
+  if (error && typeof error === "object") {
+    if ("clientCode" in error && (error.clientCode === "TIMEOUT" || error.clientCode === "DISCONNECTED"))
+      return error.clientCode;
+    if ("rpcError" in error && error.rpcError === true) return "HOST_ERROR";
+  }
+  return "WRITE_FAILED";
+}
+
 export function isConfirmedDefiniteRejection(error: unknown, commandId: string): boolean {
   if (!error || typeof error !== "object") return false;
   const obj = error as Record<PropertyKey, unknown>;

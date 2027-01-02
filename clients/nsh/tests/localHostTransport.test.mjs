@@ -96,6 +96,7 @@ async function transport(t, ticket = {}, options, handshake = hello, replyError,
         const frame = JSON.parse(raw);
         if (frame.method === "session.create" && options?.failCreate) throw Error("socket closed");
         if (frame.method === "session.sendDeferred" && options?.failWrite) throw Error("closed");
+        if (options?.socketWrite) return options.socketWrite(frame, () => this.respond(frame));
         return this.respond(frame);
       },
       async respond(frame) {
@@ -1631,4 +1632,79 @@ test("standalone model, effort reset and tier changes serialize as revision-boun
     method: "session.control",
     params: { operation: "configure", threadId: "thread", expectedRevision: 3 + i, values: { model, ...(parameters && { parameters }) } },
   })));
+});
+
+async function openingComposer(t, socketWrite, onRead) {
+  const { host, frames } = await transport(t, { principal: crypto.randomUUID() }, { socketWrite }, deferredHello, undefined, undefined, frame => {
+    if (frame.method === "shell.subscribe") return { ...connection, subscriptionId: "shell", snapshot: { projects: [context] } };
+    if (frame.method === "command.read") return onRead?.(frame.params.commandId);
+    if (frame.method === "session.send") return acceptedSend(frame.commandId);
+  });
+  const { identity } = await host.openThread(context.projectId, "thread");
+  const composer = new Composer(host, identity);
+  const send = text => composer.send(1, { text, attachments: [], draftRevision: 0 },
+    { turnId: "first", mode: "queue" }, "local-" + text);
+  return { host, frames, composer, send };
+}
+
+function acceptedSend(commandId) {
+  return { method: "session.send", commandId, target: { threadId: "thread", expectedConfigRevision: 1 },
+    admissionState: "accepted", submissionUnknown: false, receipt: { queueItemId: "queued" } };
+}
+
+test("opening reads cannot exhaust the native WebSocket queue before a follow-up write", async t => {
+  let waiting = 0;
+  const { host, frames, send } = await openingComposer(t, (frame, respond) => {
+    // NSH has eight command slots, including the outstanding receive.
+    if (waiting === 7) return Promise.reject(Object.assign(Error(
+      "WebSocket command queue is full; wait for an outstanding operation"), { code: "ERR_NSH_QUOTA_EXCEEDED" }));
+    waiting++;
+    return new Promise(resolve => setImmediate(() => { waiting--; resolve(respond()); }));
+  }, commandId => ({ commandId, admissionState: "notFound", submissionUnknown: true }));
+  const reads = Array.from({ length: 7 }, () => host.readFrozenReceipt(context.projectId, crypto.randomUUID()));
+  await Promise.all([...reads, send("2")]);
+  assert.deepEqual(frames.map(frame => frame.params.text), ["2"]);
+});
+
+test("a synchronous native refusal before writing leaves no phantom submission lock", async t => {
+  const { frames, composer, send } = await openingComposer(t, (frame, respond) => {
+    if (frame.method === "session.send") throw Error("socket closed");
+    return respond();
+  });
+  await assert.rejects(send("2"), { notDispatched: true });
+  assert.equal(frames.length, 0);
+  assert.equal(composer.submissions.sendPending, undefined);
+});
+
+test("native command channel refusal is definite even when delivered as a rejected Promise", async t => {
+  const { frames, composer, send } = await openingComposer(t, async (frame, respond) => {
+    if (frame.method === "session.send") throw Object.assign(
+      Error("WebSocket command queue is full; wait for an outstanding operation"), { code: "ERR_NSH_QUOTA_EXCEEDED" });
+    return respond();
+  });
+  await assert.rejects(send("2"), { notDispatched: true });
+  assert.equal(frames.length, 0);
+  assert.equal(composer.submissions.sendPending, undefined);
+});
+
+test("a lost write acknowledgement holds the original ID through notFound without replay or overtaking", async t => {
+  const writes = [], reads = [];
+  const trace = t.mock.method(console, "warn", () => {});
+  const { composer, send } = await openingComposer(t, (frame, respond) => {
+    if (frame.method !== "session.send") return respond();
+    writes.push(frame.commandId);
+    return Promise.reject(Error("lost acknowledgement"));
+  }, commandId => {
+    reads.push(commandId);
+    return reads.length === 1 ? { commandId, admissionState: "notFound", submissionUnknown: true } : acceptedSend(commandId);
+  });
+  await assert.rejects(send("2"));
+  const original = composer.submissions.sendPending.commandId;
+  assert.equal(await composer.check(), undefined);
+  await assert.rejects(send("3"), /Submission pending/);
+  assert.equal((await composer.check()).commandId, original);
+  assert.equal(composer.submissions.sendPending, undefined);
+  assert.deepEqual(writes, [original]);
+  assert.deepEqual(reads, [original, original]);
+  assert.deepEqual(trace.mock.calls.map(call => call.arguments), [["composer.submission", "session.send", "WRITE_FAILED"]]);
 });

@@ -2,7 +2,7 @@ import { allocate } from "../../worktree/model";
 import { recordUnknownReviewSubmission, reconcileReviewSubmission, reviewContextParts,
   type ReviewBatch } from "../../diff/reviewComments";
 import {
-  ReceiptReconciler, SubmissionLocks, messageReceipt, modelChange, composerReceipt, continuedTurnId, creationMissing, isConfirmedDefiniteRejection, recoverableSendId, recoveredOutcome,
+  ReceiptReconciler, SubmissionLocks, messageReceipt, modelChange, composerReceipt, continuedTurnId, creationMissing, isConfirmedDefiniteRejection, submissionFailureCode, recoverableSendId, recoveredOutcome,
 } from "../../../../client-ts/src/composer-session/index.ts";
 import type { ThreadOutbox } from "./outgoing";
 import { Storage } from "nsh";
@@ -200,8 +200,10 @@ export class Submissions {
     locks.acquire(this.key, p);
     if (p.review) recordUnknownReviewSubmission(p.review.key, p.commandId, p.review.comments);
     notifyKey(this.key);
+    let received = false;
     try {
       const r = await send(p.commandId);
+      received = true;
       const confirmed = settle(this.key, p, r);
       if (!confirmed) throw Error("UNKNOWN");
       return confirmed;
@@ -211,6 +213,8 @@ export class Submissions {
            error.commandId === p.commandId && "submissionUnknown" in error && error.submissionUnknown === false))) {
         if (p.review) reconcileReviewSubmission(p.review.key, p.commandId, false);
         locks.release(this.key, p);
+      } else if (locks.current(this.key, p)) {
+        console.warn("composer.submission", p.method, submissionFailureCode(error, received));
       }
       throw error;
     } finally {

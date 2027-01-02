@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 const probe = (mode: string) => open("./FirstMessageProbe.tsx", {
-  platform: "macos", width: 1120, height: 860, host: { params: { mode } },
+  ...(mode === "burst" && { clock: {} }), platform: "macos", width: 1120, height: 860, host: { params: { mode } },
 });
 type App = Awaited<ReturnType<typeof probe>>;
 const counts = (app: App) => JSON.parse(app.texts().find(t => t.startsWith('{"creates"'))!);
@@ -425,4 +425,44 @@ test("Stop stays available while the accepted draft is being handed off", async 
   await app.waitUntil(() => app.count("id:draft.preview") === 0);
   expect(app.count("id:composer.local.failed")).toBe(1);
   expect([counts(app).stops, counts(app).sends]).toEqual([1, 0]);
+});
+
+test("new conversation hands creation and opening text to the persistent FIFO during the first turn", async () => {
+  const app = await probe("burst");
+  const confirmed = () => {
+    expect(app.count("id:composer.submissionLock")).toBe(0);
+    expect(app.texts().includes("Checking whether your previous message was delivered.")).toBe(false);
+    expect(app.count("id:composer.local.unknown")).toBe(0);
+    expect(app.count("id:composer.local.failed")).toBe(0);
+  };
+  await startOne(app);
+  await queueTwo(app);
+  confirmed();
+  await app.press("id:release");
+  await app.waitFor("id:composer.input");
+  await app.type("id:composer.input", "3");
+  await app.keyboard.press("enter");
+  expect(app.count("id:composer.local.waiting")).toBe(2);
+  expect(counts(app).sends).toBe(0);
+  confirmed();
+  await app.press("id:release");
+  await app.waitUntil(() => !app.count("id:chat.opening"));
+  for (const text of ["4", "5", "6"]) {
+    await app.type("id:composer.input", text);
+    await app.keyboard.press("enter");
+    expect(app.value("id:composer.input") ?? "").toBe("");
+    confirmed();
+  }
+  await app.type("id:composer.input", "keep");
+  await app.clock!.runFor(5000);
+  confirmed();
+  expect(app.count("id:composer.interrupt")).toBe(1);
+  expect(app.value("id:composer.input")).toBe("keep");
+  const { creates, firstMessages, sends, checks } = counts(app);
+  expect([creates, firstMessages, sends, checks]).toEqual([1, 1, 5, 0]);
+  const rows = JSON.parse(app.texts().find(t => t.startsWith("sent="))!.slice(5)) as { id: string }[];
+  expect(new Set(rows.map(row => row.id)).size).toBe(5);
+  expect(rows.map(({ id, ...rest }) => rest)).toEqual(["2", "3", "4", "5", "6"].map(text => ({
+    text, thread: "thread-draft-new-1", revision: 1, deferred: true,
+  })));
 });

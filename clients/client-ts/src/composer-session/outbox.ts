@@ -99,6 +99,23 @@ export function nextDraft<T extends OutgoingDraft>(items: readonly T[]) {
   return items.find((item) => item.status === "waiting");
 }
 
+/** Only the confirmed creation's uninterrupted text prefix may switch to Host FIFO.
+ * Already captured rows own no revision of the new thread editor. */
+export function creationPrefix<T extends OutgoingDraft<unknown, { revision: number }>>(
+  items: readonly T[], revision: number,
+) {
+  const first = nextDraft(items);
+  if (!first?.creationCommandId) return [];
+  const rows: T[] = [];
+  for (const row of items) {
+    if (row.status !== "waiting") continue;
+    if (row.creationCommandId !== first.creationCommandId || row.context.revision !== revision ||
+        row.steer || row.files.length || row.requestId) break;
+    rows.push(row);
+  }
+  return rows;
+}
+
 export function retryFailedDraft<T extends OutgoingDraft>(items: readonly T[], id: string, isTurnActive = false) {
   const item = items.find((row) => row.id === id && row.status === "failed");
   if (!item) return;

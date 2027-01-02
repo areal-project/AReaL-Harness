@@ -17,7 +17,7 @@ const store = createThreadPersistenceStore("first-message", {
   async setItem(key, value) { disk.set(key, value); },
 });
 const visible = signal(true);
-const deliveries = signal<{ text: string; id: string; thread: string; turn?: string; revision: number; queued?: boolean }[]>([]);
+const deliveries = signal<{ text: string; id: string; thread: string; turn?: string; revision: number; deferred?: boolean; queued?: boolean }[]>([]);
 const authority = adapter.authority!;
 adapter.authority = () => {
   const auth = authority()!;
@@ -36,7 +36,8 @@ const collision = mode === "collision" || mode === "lost-bridge";
 let queuedRevision: () => number | undefined;
 let creationRevision: number | undefined;
 const cold = mode === "cold";
-const success = mode === "success" || mode === "handoff" || alternate || collision || cold;
+const burst = mode === "burst";
+const success = burst || mode === "success" || mode === "handoff" || alternate || collision || cold;
 if (collision) {
   let pending = "";
   adapter.sendTurn = async ({ requestId, text, projectId, threadId }) => {
@@ -53,11 +54,19 @@ if (collision) {
     return { outcome: "accepted", turnId: "second-turn" };
   };
 }
-if (cold) adapter.deferred = () => ({
+if (cold || burst) adapter.deferred = () => ({
   connectionId: "conn-draft-1",
   watch: () => () => {},
   async send(_project, commandId, params) {
     count("sends");
+    if (burst) {
+      const saved = [...disk.values()].some(value => JSON.parse(value).deferredSends?.some(
+        (row: { commandId: string }) => row.commandId === commandId));
+      deliveries.update(rows => [...rows, { text: params.text, id: commandId, thread: params.threadId,
+        revision: params.expectedConfigRevision!, deferred: saved }]);
+      return { commandId, threadId: params.threadId, executionProjectId: params.executionProjectId,
+        storedAtMs: counters().sends, receiptSequence: 1, preparationPhase: "accepted", queueItemId: "queue-" + commandId };
+    }
     selection.set([params.text, params.model?.modelId, params.options?.permissionPreset, params.expectedConfigRevision].join("/"));
     return { commandId, threadId: params.threadId, executionProjectId: params.executionProjectId,
       storedAtMs: 1, receiptSequence: 1, preparationPhase: "stored" };
@@ -159,7 +168,7 @@ mount(() => (
             canLoadHistory: true, canCheckReceipt: true }} />
       ) : null : child() ? (
         <ChatFeature store={store} adapter={adapter} host={adapter} projectId={project.projectId} projectAlias={project.alias}
-          coldProject={cold ? { logicalProjectId: project.projectId } : undefined}
+          coldProject={cold || burst ? { logicalProjectId: project.projectId } : undefined}
           onOpenForkThread={async handoff => {
             if (handoff.threadId !== "confirmed-child") throw Error("Wrong child");
             count("opens");

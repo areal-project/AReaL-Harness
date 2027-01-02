@@ -61,9 +61,11 @@ export function applyThreadDraftMutation(
   const pending = { ...metadata, ...(base?.files?.length && { files: base.files }) };
   switch (mutation.kind) {
     case "defer":
-      if (prevRevision !== mutation.pending.draftRevision || base?.files?.length ||
-          sends.some(row => row.commandId === mutation.pending.commandId))
-        throw Error("Draft changed");
+      if (sends.some(row => row.commandId === mutation.pending.commandId)) throw Error("Draft changed");
+      // Thread revisions start at one. Creation already consumed these edits.
+      if (mutation.pending.draftRevision === 0 && mutation.pending.presentation === "queue")
+        return { ...(base ?? { text: "", revision: prevRevision }), deferredSends: [...sends, mutation.pending] };
+      if (prevRevision !== mutation.pending.draftRevision || base?.files?.length) throw Error("Draft changed");
       return { ...metadata, text: "", revision: nextRevision, deferredSends: [...sends, mutation.pending] };
     case "progress":
       if (!base || !sends.some(row => row.commandId === mutation.pending.commandId))
@@ -79,7 +81,7 @@ export function applyThreadDraftMutation(
       if (mutation.accepted) return current;
       // 后续编辑有自己的修订。先保留原消息供用户取回，不能直接替换新稿。
       if (
-        (deferred.presentation && (mutation.edited || prevRevision !== deferred.draftRevision + 1)) ||
+        (deferred.presentation && (mutation.edited || !deferred.draftRevision || prevRevision !== deferred.draftRevision + 1)) ||
         current.text ||
         current.files?.length ||
         current.attachments?.length ||

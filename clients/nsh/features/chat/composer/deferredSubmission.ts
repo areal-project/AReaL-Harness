@@ -61,6 +61,7 @@ export function trackDeferred<T extends DeferredIdentity>(
     } else if (warning === undefined && !row.slow) {
       warning = setTimeout(() => apply({ kind: "slow" }), 1001);
       if (previous.phase !== "unknown") {
+        console.warn("composer.deferred", row.uncertain, event.kind);
         clearTimeout(timer);
         timer = undefined;
         delay = 0;
