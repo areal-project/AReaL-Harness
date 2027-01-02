@@ -160,7 +160,7 @@ test("Composer active controls: model/effort/fast, empty-models jump, permission
   await app.waitUntil(() => app.texts().some((t) => t.includes("opened:models-settings")));
 });
 
-test("Composer busy queue, draft-dependent Stop and Send, @ trigger, pasted-text expand, and cross-remount UNKNOWN lock", async () => {
+test("Composer busy queue, draft-dependent Stop and Send, @ trigger, pasted-text expand, and cross-remount receipt recovery", async () => {
   const app = await open("./ComposerUIProbe.tsx", {
     platform: "macos",
     width: 1120,
@@ -231,21 +231,34 @@ test("Composer busy queue, draft-dependent Stop and Send, @ trigger, pasted-text
   await app.press("id:composer.candidate.file.clients/nsh/features/chat/ChatFeature.tsx");
   await app.waitFor("id:composer.refChip.file.clients/nsh/features/chat/ChatFeature.tsx");
 
-  // 发送触发 UNKNOWN 锁 -> 重挂载 ChatFeature 仍保留锁定并禁止发送 -> 点 Check status 查原 commandId 解锁
+  // An uncertain row pauses dispatch, including across remounts, while Enter and Send still capture.
   await app.press("id:composer.send");
+  await app.waitFor("id:composer.local.unknown");
+  expect(app.count("id:composer.submissionLock")).toBe(0);
   await app.waitFor("id:composer.submissionLock");
   expect(app.count("id:composer.send")).toBe(0);
-  await app.type("id:composer.input", "next");
-  expect(app.accessibility("id:composer.send")?.disabled).toBe(true);
-  await app.clear("id:composer.input");
-  await app.press("id:probe.remount");
-  await app.waitFor("id:composer.submissionLock");
-  expect(app.count("id:composer.send")).toBe(0);
-  await app.type("id:composer.input", "next");
-  expect(app.accessibility("id:composer.send")?.disabled).toBe(true);
-  await app.clear("id:composer.input");
+  for (const text of ["3", "4", "5"]) {
+    if (text === "4") {
+      await app.press("id:probe.remount");
+      await app.waitFor("id:composer.submissionLock");
+    }
+    await app.type("id:composer.input", text);
+    expect(app.enabled("id:composer.send")).toBe(true);
+    if (text === "4") await app.keyboard.press("enter");
+    else await app.press("id:composer.send");
+    expect(app.value("id:composer.input") ?? "").toBe("");
+    expect(app.count("id:composer.local.waiting")).toBe(Number(text) - 2);
+  }
+  await app.press("id:probe.dumpCalls");
+  expect(app.texts("id:probe.log").join("")).toContain("queued-1");
+  expect(app.texts("id:probe.log").join("")).toContain("command.read");
+  await app.type("id:composer.input", "keep this edit");
+  await app.press("id:probe.receipt");
   await app.press("id:composer.submissionCheck");
   await app.waitUntil(() => app.count("id:composer.submissionLock") === 0);
+  await app.waitUntil(() => app.texts("id:probe.log").join("").includes("follow-ups:3,4,5"));
+  expect(app.count("id:composer.local.waiting")).toBe(0);
+  expect(app.value("id:composer.input")).toBe("keep this edit");
 
   // 重挂载只显示原提交行，不能把已消费的正文还给编辑器。
   await app.press("id:probe.mode.lateClear");
@@ -263,6 +276,64 @@ test("Composer busy queue, draft-dependent Stop and Send, @ trigger, pasted-text
   await app.waitUntil(() => app.count("id:composer.local.active") === 0);
   await app.waitUntil(() => (app.value("id:composer.input") ?? "") === "");
 });
+
+test("unconfirmed Plan Mode keeps the draft and rejection never sends it with write access", async () => {
+  const app = await open("./ComposerUIProbe.tsx", {
+    platform: "macos", width: 1120, height: 860, host: { params: { rejectConfigureOnRead: true } },
+  });
+  await app.waitFor("id:composer.modeMenu");
+  await app.press("id:composer.modeMenu");
+  await app.press("id:composer.mode.planToggle");
+  await app.waitUntil(() => app.enabled("id:composer.submissionCheck"));
+  await app.type("id:composer.input", "Plan the migration");
+  const sendEnabled = app.enabled("id:composer.send");
+  await app.keyboard.press("enter");
+  const waiting = app.count("id:composer.local.waiting");
+  await app.press("id:composer.submissionCheck");
+  await app.waitUntil(() => app.count("id:composer.submissionLock") === 0);
+  expect(app.texts()).toContain("Rejected");
+  await app.press("id:probe.dumpCalls");
+  const calls = app.texts("id:probe.log").join("");
+  expect(calls).toContain("session.control:configure");
+  expect(calls).toContain("command.read");
+  expect(calls.includes("sendTurn")).toBe(false);
+  expect(calls.includes("session.send")).toBe(false);
+  expect(sendEnabled).toBe(false);
+  expect(waiting).toBe(0);
+  expect(app.value("id:composer.input")).toBe("Plan the migration");
+  expect(app.enabled("id:composer.send")).toBe(true);
+});
+
+for (const receipt of ["accepted", "rejected"]) {
+  test("busy send automatically drains after original receipt is " + receipt, async () => {
+    const app = await open("./ComposerUIProbe.tsx", {
+      platform: "macos", width: 1120, height: 860, host: { params: { receipt } },
+    });
+    await app.press("id:probe.mode.busy");
+    await app.waitFor("id:composer.interrupt");
+    for (const text of ["2", "3", "4", "5"]) {
+      await app.type("id:composer.input", text);
+      await app.keyboard.press("enter");
+      expect(app.value("id:composer.input") ?? "").toBe("");
+    }
+    expect(app.count("id:composer.local.unknown")).toBe(1);
+    expect(app.count("id:composer.local.waiting")).toBe(3);
+    await app.type("id:composer.input", "draft 6");
+    await app.press("id:probe.receipt");
+    await app.waitUntil(() => app.texts("id:probe.log").join("").includes("follow-ups:3,4,5"));
+    expect(app.count("id:composer.local.unknown")).toBe(0);
+    expect(app.count("id:composer.local.waiting")).toBe(0);
+    expect(app.count("id:composer.local.queued")).toBe(receipt === "accepted" ? 4 : 3);
+    expect(app.count("id:composer.local.failed")).toBe(receipt === "accepted" ? 0 : 1);
+    expect(app.value("id:composer.input")).toBe("draft 6");
+    await app.press("id:probe.dumpCalls");
+    expect(app.texts("id:probe.log").join("")).toContain("queued-4");
+    if (receipt === "rejected") {
+      await app.press("text:Remove");
+      expect(app.count("id:composer.local.failed")).toBe(0);
+    }
+  });
+}
 
 test("DraftComposer + WorktreeStarter: branch/env choose, UNKNOWN check -> created jump, and worktree cancel/fallback", async () => {
   const app = await open("./ComposerUIProbe.tsx", {

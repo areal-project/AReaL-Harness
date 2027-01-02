@@ -156,7 +156,7 @@ const fixture: Partial<ShellHostAdapter> = {
     record("session.send:[" + params.text + "]");
     for (const file of params.attachments ?? []) record("attachment:" + file.name);
     sent = true;
-    return { method: "session.send", commandId, admissionState: "accepted", submissionUnknown: false,
+    return { method: "session.send", commandId, admissionState: "accepted", submissionUnknown: false, turnId: "sent-turn",
       target: { projectId, threadId: identity.threadId, expectedConfigRevision: params.expectedConfigRevision } } as RemoteCommandResult;
   },
 };

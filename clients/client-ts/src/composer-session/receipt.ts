@@ -29,6 +29,19 @@ export function isConfirmedDefiniteRejection(error: unknown, commandId: string):
   );
 }
 
+export function messageReceipt(result: Record<string, unknown>) {
+  const receipt = ownProp(result, "receipt");
+  const nested = isPlainObject(receipt) ? ownProp(receipt, "result") : undefined;
+  const id = (name: string) => {
+    for (const source of [result, nested, receipt]) {
+      if (!isPlainObject(source)) continue;
+      const value = ownProp(source, name);
+      if (typeof value === "string" && value.trim()) return value;
+    }
+  };
+  return { turnId: id("turnId"), queueItemId: id("queueItemId"), messageId: id("messageId") };
+}
+
 // 回执只结算原提交。投影、通知和解除当前锁由调用方处理。
 export function composerReceipt(p: Submission, r: unknown) {
   if (
@@ -74,6 +87,10 @@ export function composerReceipt(p: Submission, r: unknown) {
     (p.method === "session.create" && (typeof createdThreadId !== "string" || !createdThreadId))
   )
     return;
+  if (p.method === "session.send") {
+    const { turnId, queueItemId } = messageReceipt(r);
+    if (!turnId && !queueItemId) return;
+  }
   return "accepted";
 }
 

@@ -128,6 +128,7 @@ export function createActiveComposerFixture(options?: {
   usageMode?: "ready" | "unavailable" | "unlimited";
   withQueue?: boolean;
   triggerUnknownSend?: boolean;
+  rejectConfigureOnRead?: boolean;
   failNextReceipt?: boolean;
 }) {
   const threadId = options?.threadId ?? "thread-composer-1";
@@ -322,6 +323,7 @@ export function createActiveComposerFixture(options?: {
       lastOperation = params.operation;
       lastRevision = params.expectedRevision;
       if (params.operation === "configure") {
+        if (options?.rejectConfigureOnRead) throw Error("Transport closed");
         config = {
           ...config,
           revision: config.revision + 1,
@@ -390,6 +392,7 @@ export function createActiveComposerFixture(options?: {
       return {
         commandId,
         method: "session.send",
+        receipt: { queueItemId: "queued-" + commandId },
         admissionState: "accepted",
         submissionUnknown: false,
         target: {
@@ -404,7 +407,8 @@ export function createActiveComposerFixture(options?: {
       return {
         commandId,
         method: lastMethod,
-        admissionState: "accepted",
+        ...(lastMethod === "session.send" && { receipt: { queueItemId: "queued-" + commandId } }),
+        admissionState: options?.rejectConfigureOnRead && lastOperation === "configure" ? "rejected" : "accepted",
         submissionUnknown: false,
         target: {
           projectId: COMPOSER_PROJECT.projectId,
@@ -706,6 +710,7 @@ export function createDraftWorktreeFixture(options?: {
       return {
         commandId,
         method: "session.send",
+        receipt: { queueItemId: "queued-" + commandId },
         admissionState: "accepted",
         submissionUnknown: false,
         target: {

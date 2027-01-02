@@ -55,6 +55,7 @@ function buildCssVars(surfacePalette, tokens) {
   return {
     theme: {
       "dialog-animate": "0",
+      "shimmer-duration": "1600",
       radius: radius.sm + "px",
       "radius-sm": radius.sm + "px",
       "radius-md": radius.md + "px",

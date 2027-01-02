@@ -290,5 +290,9 @@ test("Stop before deferred acceptance follows the receipt through live hydration
     await app.press("id:accepted");
     await app.press("id:warm");
     await app.waitUntil(() => app.texts().join(" ").includes("stopped/turn"));
+    expect(app.count(send)).toBe(0);
+    await app.type(input, "wait for Stop");
     expect(app.enabled(send)).toBe(false);
+    await app.keyboard.press("enter");
+    expect(app.value(input)).toBe("wait for Stop");
 });

@@ -32,7 +32,7 @@ let requestId = "";
 let firstText = "";
 let holdDraft = mode === "handoff";
 const alternate = mode === "other-project" || mode === "other-thread";
-const collision = mode === "collision";
+const collision = mode === "collision" || mode === "lost-bridge";
 let queuedRevision: () => number | undefined;
 let creationRevision: number | undefined;
 const cold = mode === "cold";
@@ -44,6 +44,7 @@ if (collision) {
     const draft = await store.loadDraft(projectId, threadId);
     selection.set(`sent ${text}@${creationRevision} with draft ${draft?.text}@${draft?.revision}`);
     count("sends");
+    if (mode === "lost-bridge") throw Error("Transport lost");
     return { outcome: "stillUnknown" };
   };
   adapter.checkCommandReceipt = async id => {

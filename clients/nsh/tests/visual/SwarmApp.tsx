@@ -586,7 +586,7 @@ host.composerSend = async (identity, commandId, params) => {
         throw Error("Unexpected coordinator send");
     push({ event: "swarm.updated", subscriptionId: "test", hostGeneration: "gen-prod-1", swarmId: "audit",
         eventSeq: ++eventSeq, status: "open", metaRevision: 3, plan: ++sent === 1 ? "Coordinator received the brief" : "Coordinator received a second brief" });
-    return { commandId, method: "session.send", admissionState: "accepted", submissionUnknown: false,
+    return { commandId, method: "session.send", admissionState: "accepted", submissionUnknown: false, turnId: "sent-turn",
         target: { threadId: identity.threadId, projectId: identity.projectId,
             expectedConfigRevision: params.expectedConfigRevision } } as RemoteCommandResult;
 };

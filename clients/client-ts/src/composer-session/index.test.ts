@@ -85,7 +85,7 @@ test("Continue accepts only an admitted turn bound to the original request", () 
 
 test("only a matching terminal receipt can settle a send", () => {
   const p = { commandId: "A", method: "session.send", projectId: "p", threadId: "t", revision: 2 };
-  const receipt = { ...p, target: { threadId: "t", expectedConfigRevision: 2 },
+  const receipt = { ...p, turnId: "turn", target: { threadId: "t", expectedConfigRevision: 2 },
     submissionUnknown: false, admissionState: "accepted" };
   equal(composerReceipt(p, receipt), "accepted");
   equal(composerReceipt({ ...p, revision: 3 }, receipt), undefined);
