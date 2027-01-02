@@ -1400,8 +1400,14 @@ async fn cold_project_create_reports_no_admission_for_new_command() {
                 let mut session = f.session("a");
                 let error = session.request(&request).await.unwrap_err();
                 let reply = session.format_error_response(&request, &error);
-                assert_eq!(reply["error"]["code"], expected, "{reply}");
-                assert_eq!(reply["error"]["submissionUnknown"], true, "{reply}");
+                assert_eq!(reply["error"]["code"], "CORE_UNAVAILABLE", "{reply}");
+                assert!(!submission_unknown("CORE_UNAVAILABLE", &error));
+                let old = f.host.read_operation(&prior);
+                if expected == "readError" {
+                    assert!(old.is_err());
+                } else {
+                    assert_eq!(old.unwrap().unwrap().receipt["state"], expected);
+                }
             }
         })
         .await;
@@ -2588,14 +2594,29 @@ async fn local_desktop_principal_sends_through_the_shared_journal_without_device
             let (_, foreign) = Fixture::dispatch(remote, read.clone()).await.unwrap();
             assert!(foreign.is_err() || foreign.unwrap()["admissionState"] == "notFound");
             let prior=insert_cold_dispatch(&f.host,"project");
-            f.host.rebuild_recovery().unwrap();
             let (session, recovered) = Fixture::dispatch(session, read).await.unwrap();
             assert_eq!(recovered.unwrap()["turnId"], "desktop-turn");
             let (session, replay)=Fixture::dispatch(session,send.clone()).await.unwrap();
             assert_eq!(replay.unwrap()["turnId"],"desktop-turn");
             send["commandId"]=json!(uuid::Uuid::new_v4().to_string());
-            let (_,fresh)=Fixture::dispatch(session,send).await.unwrap();
-            assert!(fresh.unwrap_err().to_string().contains(&prior));
+            let bad=uuid::Uuid::new_v4().to_string();
+            let path=crate::wire::operation_path(&f.host.home,&bad);
+            crate::records::fixture::seed(&path,b"{broken",0);
+            let miss=f.request("command.read",json!({"commandId":send["commandId"]}),None);
+            let (session,missing)=Fixture::dispatch(session,miss).await.unwrap();
+            assert_eq!(missing.unwrap()["admissionState"],"notFound");
+            let fresh=Fixture::dispatch(session,send);
+            let mut caps = Fixture::capabilities();
+            caps["features"]["ordinaryTurnSubmit"] = json!(true);
+            caps["methods"].as_array_mut().unwrap().push(json!("areal/turn/submit"));
+            f.call("areal/capabilities").await.reply(caps);
+            f.call("areal/thread/observe").await.reply(Fixture::idle_thread(1));
+            f.workspace_admission().await;
+            f.call("areal/turn/submit").await.reply(json!({"turn":{"id":"independent-turn"}}));
+            assert_eq!(fresh.await.unwrap().1.unwrap()["turnId"],"independent-turn");
+            assert_eq!(f.host.read_operation(&prior).unwrap().unwrap().receipt["state"],"admissionUnknown");
+            assert!(f.host.read_operation(&bad).is_err());
+            assert_eq!(crate::records::fixture::read(&path),b"{broken");
             assert!(f.calls.try_recv().is_err());
         })
         .await;

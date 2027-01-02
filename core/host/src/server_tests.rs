@@ -1370,7 +1370,8 @@ async fn host_stop_waits_for_live_activation_before_classifying_pending_admissio
         let stopping=host.stop_host(Stop {suppress_scheduling:true,request_id:request.clone(),expected_generation:host.identity.generation.clone(),strategy:StopStrategy::IfIdle,project_id:None,service_generation:None});
         tokio::pin!(stopping);
         assert!(futures_util::poll!(&mut stopping).is_pending(), "live activation must settle before stop admission is classified");
-        assert!(host.receipt(&request).unwrap().is_none());
+        assert_eq!(host.receipt(&request).unwrap().unwrap().receipt["preparationPending"], true);
+        assert!(host.execution().is_err());
         record.receipt["state"]=json!("blocked");
         crate::records::write(&wire::operation_path(&home,&activation),&record).unwrap();
         drop(held);
@@ -1608,11 +1609,10 @@ async fn interrupted_host_stop_preparation_recovers_without_replaying_stop() {
     )
     .unwrap();
     storage::write(&home.join("host/stop.json"), &snapshot).unwrap();
-    *host.stop.borrow_mut() = Some(snapshot);
     let result = host.reconcile(&request).await.unwrap().unwrap();
     assert_eq!(result["strategy"], "cancel");
     assert_eq!(result["projects"], json!([]));
-    assert_eq!(result["state"], "blocked");
+    assert_eq!(result["state"], "acceptedPending");
     assert!(host.stop.borrow().is_none());
 }
 
@@ -1673,7 +1673,7 @@ async fn status_probe_timeout_does_not_revoke_live_execution_identity() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn reconcile_pending_blockers_settles_confirmed_stop_and_keeps_unconfirmed_blocker() {
+async fn exact_stop_lookup_settles_only_the_confirmed_original() {
     let root = tempfile::tempdir().unwrap();
     let host = schedules::tests::fixture(root.path());
     let registration = host.slots.borrow()["project"].registration.clone();
@@ -1731,23 +1731,15 @@ async fn reconcile_pending_blockers_settles_confirmed_stop_and_keeps_unconfirmed
     )
     .unwrap();
 
-    let gate = host.gate("project").unwrap();
-    let _guard = gate.write().await;
-    host.reconcile_pending_blockers_locked("project", "next-host-stop")
-        .await
-        .unwrap();
-    host.check_pending(
-        "project",
-        "next-host-stop",
-        PendingIntent::Stop(StopStrategy::IfIdle),
-    )
-    .await
-    .expect("settled single-project stop must no longer block host.stop");
+    assert_eq!(
+        host.reconcile(&settled_req).await.unwrap().unwrap()["state"],
+        "blocked"
+    );
     let updated: Operation =
         crate::records::read(&wire::operation_path(&host.home, &settled_req)).unwrap();
     assert_eq!(updated.receipt["state"], "blocked");
 
-    // 2. 若仍存在另一条无服务回执的 admissionUnknown，绝不能漏放。
+    // A different ID cannot borrow that service receipt.
     let unknown_req = uuid::Uuid::new_v4().to_string();
     crate::records::write(
         &wire::operation_path(&host.home, &unknown_req),
@@ -1766,21 +1758,11 @@ async fn reconcile_pending_blockers_settles_confirmed_stop_and_keeps_unconfirmed
         },
     )
     .unwrap();
-    host.reconcile_pending_blockers_locked("project", "next-host-stop")
-        .await
-        .unwrap();
-    let err = host
-        .check_pending(
-            "project",
-            "next-host-stop",
-            PendingIntent::Stop(StopStrategy::IfIdle),
-        )
-        .await
-        .unwrap_err();
-    assert!(format!("{err:#}").contains(&unknown_req));
-    host.check_pending("project", "next-activation", PendingIntent::Activate)
-        .await
-        .unwrap();
+    assert_eq!(
+        host.reconcile(&unknown_req).await.unwrap().unwrap()["state"],
+        "admissionUnknown"
+    );
+    assert_eq!(stop_if_idle(&host).await["state"], "completed");
     assert_eq!(
         host.receipt(&unknown_req).unwrap().unwrap().receipt["state"],
         "admissionUnknown"
@@ -3287,7 +3269,7 @@ async fn desktop_owned_host_clears_stale_discovery_and_exits_past_prior_generati
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn find_pending_blocker_preserves_same_generation_host_stop_block() {
+async fn only_active_host_stop_closes_the_same_generation_gate() {
     let root = tempfile::tempdir().unwrap();
     let host = schedules::tests::fixture(root.path());
     let registration = host.slots.borrow()["project"].registration.clone();
@@ -3307,7 +3289,6 @@ async fn find_pending_blocker_preserves_same_generation_host_stop_block() {
     .unwrap();
     storage::write(&directory.join("service.json"), &service).unwrap();
 
-    // 同代 Host 停止未结算目标：禁止新停止（activating=false），但允许已停止服务启动后继（activating=true）。
     let same_gen_req = uuid::Uuid::new_v4().to_string();
     crate::records::write(
         &wire::operation_path(&host.home, &same_gen_req),
@@ -3333,18 +3314,23 @@ async fn find_pending_blocker_preserves_same_generation_host_stop_block() {
         },
     )
     .unwrap();
-    let err = host
-        .check_pending(
-            "project",
-            "next-stop",
-            PendingIntent::Stop(StopStrategy::IfIdle),
-        )
-        .await
-        .unwrap_err();
-    assert!(format!("{err:#}").contains(&same_gen_req));
-    host.check_pending("project", "next-activate", PendingIntent::Activate)
-        .await
-        .expect("stopped target from earlier host stop must allow successor activation");
+    let original = host.receipt(&same_gen_req).unwrap().unwrap().receipt;
+    host.execution().unwrap();
+    {
+        let _active = host.stop_admission.begin();
+        tokio::task::yield_now().await;
+        assert!(
+            host.execution()
+                .unwrap_err()
+                .to_string()
+                .contains("stopInProgress")
+        );
+    }
+    host.execution().unwrap();
+    assert_eq!(
+        host.receipt(&same_gen_req).unwrap().unwrap().receipt,
+        original
+    );
 }
 
 #[path = "activation_recovery_tests.rs"]
