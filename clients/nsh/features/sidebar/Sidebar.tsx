@@ -83,6 +83,7 @@ export function Sidebar(props: {
   managementUnavailable?: boolean;
   tasksUnavailable?: boolean;
   unreadSchedules?: () => number;
+  nativeRowMenu?: boolean;
 }) {
   const archived = signal(false);
   const sort = signal<Sort | null>(null);
@@ -131,6 +132,13 @@ export function Sidebar(props: {
       </View>
     );
   }
+  function liveRowById(rowId: string): { group: Group; row: Row } | undefined {
+    for (const group of props.groups) {
+      const found = group.rows.find((candidate) => candidate.id === rowId);
+      if (found) return { group, row: found };
+    }
+    return undefined;
+  }
   function menu(row: Row, rows: Row[], limit: number, manual: boolean, canRename: boolean): Parameters<typeof RowMenu>[0]["items"] {
     const item = (direction: "up" | "down") => {
       const adjacent = rows[rows.indexOf(row) + (direction === "up" ? -1 : 1)];
@@ -158,8 +166,11 @@ export function Sidebar(props: {
         symbol: "pencil",
         disabled: !canRename,
         onSelect: () => {
-          draft.set(row.title);
-          editing.set(row.id);
+          if (props.busy || !props.manage) return;
+          const live = liveRowById(row.id);
+          if (!live || !live.group.project.alias) return;
+          draft.set(live.row.title);
+          editing.set(live.row.id);
         },
       },
       {
@@ -393,7 +404,7 @@ export function Sidebar(props: {
             );
             if (!props.manage || props.busy) return trigger;
             const actions = menu(row, rows, limit, mode === "manual", !!g.project.alias);
-            const context = <RowMenu trigger={trigger} items={actions} />;
+            const context = <RowMenu nativePopup={props.nativeRowMenu} trigger={trigger} items={actions} />;
             if (!selected) return context;
             return (
               <View class="relative justify-center">

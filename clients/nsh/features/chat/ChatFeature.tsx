@@ -3135,17 +3135,13 @@ export function ChatFeature(props: ChatFeatureProps) {
               <FirstMessageBubble preview={preview()!} />
             </View>
           ) : null}
-          {() => !preview() && !props.demo && !composerReady() && !error() && !snapshot().turns.length ? (
-            <Text testID="chat.opening" style={{ alignSelf: "center", padding: tokens.spacing.md,
-              color: surfacePalette(colorScheme()).muted, fontSize: tokens.typography.meta }}>
-              {tr("Opening conversation…")}
-            </Text>
-          ) : null}
           <Transcript
             chat={props}
             scheduledTasks={scheduledTasks}
             workflow={workflow}
             snapshot={transcript}
+            coldLoading={() => !preview() && !props.demo && !composerReady() && !error() && !snapshot().turns.length}
+            coldLoadingTestID="chat.opening"
             imageSizes={imageSizes}
             optimisticId={() => frame().optimistic && "local-" + frame().optimistic!.id}
             pendingImage={uri => {

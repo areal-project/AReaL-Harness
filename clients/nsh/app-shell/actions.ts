@@ -129,12 +129,20 @@ export function registerDockMenu(
   };
 }
 
+export type InstallActionsRuntime = DockMenuRuntime & {
+  setApplicationMenu?: (items: readonly (MenuItem | null | undefined | false)[] | null) => void;
+};
+
 /**
  * 安装应用菜单、macOS Dock 菜单与全局快捷键（V1 彻底移除系统托盘）。
  * 动作触发均受 `WindowFocusGuard`（key window / first responder / IME / 窗口代次）约束；
  * Edit 与 Window 标准角色同时作用于当前激活的管理窗与主窗口。
  */
-export function installActions(actions: Actions, surfaceActions?: SurfaceMenuAction[]) {
+export function installActions(
+  actions: Actions,
+  surfaceActions?: SurfaceMenuAction[],
+  runtime?: InstallActionsRuntime,
+) {
   const bindings = actions.map((a) => keymap.bind(a.shortcut, a.onSelect, { when: "always" }));
   const settingsAction = surfaceActions?.find((a) => a.id === "settings");
   const otherSurfaces = surfaceActions?.filter((a) => a.id !== "settings") ?? [];
@@ -142,8 +150,12 @@ export function installActions(actions: Actions, surfaceActions?: SurfaceMenuAct
     bindings.push(keymap.bind(settingsAction.shortcut, settingsAction.onSelect, { when: "always" }));
   }
   cleanup(() => bindings.forEach((stop) => stop()));
-  if (!Window.get("main")) return;
-  effect(() => Menu.setApplicationMenu([
+  const hasMainWindow = runtime?.hasMainWindow ?? (() => Boolean(Window.get("main")));
+  if (!hasMainWindow()) return;
+  const setApplicationMenu =
+    runtime?.setApplicationMenu ??
+    ((items: readonly (MenuItem | null | undefined | false)[] | null) => Menu.setApplicationMenu(items));
+  effect(() => setApplicationMenu([
     {
       label: "AReaL",
       submenu: [
@@ -184,16 +196,23 @@ export function installActions(actions: Actions, surfaceActions?: SurfaceMenuAct
     },
     { get label() { return tr("Window"); }, submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close" }] },
   ]));
-  if (platform.os === "macos" && desktopAvailable && typeof Menu?.setDockMenu === "function") {
+  const os = runtime?.os ?? platform.os;
+  const available = runtime?.available ?? desktopAvailable;
+  const setDockMenu =
+    runtime?.setDockMenu ??
+    (typeof Menu?.setDockMenu === "function"
+      ? (items: readonly (MenuItem | null | undefined | false)[] | null) => Menu.setDockMenu(items)
+      : undefined);
+  if (os === "macos" && available && setDockMenu) {
     effect(() => {
       const items = buildDockMenuItems(actions, surfaceActions);
-      Menu.setDockMenu(items.length > 0 ? items : null);
+      setDockMenu(items.length > 0 ? items : null);
     });
     cleanup(() => {
-      Menu.setDockMenu(null);
+      setDockMenu(null);
     });
   }
   cleanup(() => {
-    Menu.setApplicationMenu(null);
+    setApplicationMenu(null);
   });
 }

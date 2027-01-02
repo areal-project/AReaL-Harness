@@ -62,6 +62,11 @@ import {
   navSelectedFill,
 } from "../../ui-kit/design";
 import { floatingMaterialStyle } from "../../ui-kit/material";
+import {
+  focusIfWindowActive,
+  usePopoverOptionList,
+  type PopoverOptionItem,
+} from "../../ui-kit/popoverOptionList";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import type { Model, Permission } from "./types";
 import {
@@ -243,6 +248,39 @@ export function ComposerEffortPopoverPanel(props: {
     const row = findActiveModelOption(props.catalog(), props.selection().model);
     if (!row?.available && !props.onColdEffort?.()) props.onClose();
   });
+  const chooseEffort = (value: Effort | "default") => {
+    const sel = props.selection();
+    if (sel.pending) return;
+    const edit = props.onColdEffort?.();
+    const activeOption = findActiveModelOption(props.catalog(), sel.model);
+    const fast = (sel.tier ?? "default") === "fast" && activeOption?.fast;
+    if (edit) edit(value);
+    else if (activeOption) props.onSelect(activeOption, value, fast ? "fast" : undefined);
+    props.onClose();
+  };
+  const nav = usePopoverOptionList({
+    open: props.open,
+    selectedId: () => props.selection().effort ?? "default",
+    items: () => {
+      const sel = props.selection();
+      const activeOption = findActiveModelOption(props.catalog(), sel.model);
+      const isPending = Boolean(sel.pending);
+      const efforts = activeOption?.efforts ?? fallbackEfforts;
+      const rows: PopoverOptionItem[] = [
+        ...efforts.map((value) => ({
+          id: value,
+          disabled: isPending,
+          onSelect: () => chooseEffort(value),
+        })),
+        {
+          id: "default",
+          disabled: isPending,
+          onSelect: () => chooseEffort("default"),
+        },
+      ];
+      return rows;
+    },
+  });
   return (
     <View style={props.anchor ? { position: "absolute" } : {}}>
       {() => {
@@ -263,63 +301,66 @@ export function ComposerEffortPopoverPanel(props: {
         const identity = activeOption
           ? `${activeOption.label} · ${providerDisplayName(activeOption.providerId, [activeOption])}`
           : sel.model?.modelId;
-        const choose = (value: Effort | "default") => {
-          if (isPending) return;
-          if (edit) edit(value);
-          else if (activeOption) props.onSelect(activeOption, value, fast ? "fast" : undefined);
-          props.onClose();
-        };
 
         const renderOption = (
           value: Effort | "default",
           title: string,
           desc: string,
           isSelected: boolean,
-        ) => (
-          <Button
-            variant="ghost"
-            size="sm"
-            testID={`composer.effortOption.${value}`}
-            accessibilityLabel={title}
-            accessibilityState={{ selected: isSelected }}
-            disabled={isPending}
-            onPress={() => choose(value)}
-            class={`group w-full h-auto justify-start rounded-(--radius-nav) px-2 py-1.5 hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
-          >
-            <View class="flex-1 min-w-0 flex-row items-start gap-2">
-              <View
-                class={
-                  isSelected
-                    ? "w-4 h-4 mt-0.5 rounded-[4px] border border-primary bg-primary items-center justify-center"
-                    : "w-4 h-4 mt-0.5 rounded-[4px] border border-input items-center justify-center"
-                }
-              >
-                {isSelected ? <Icon icon={Check} size={11} class="text-primary-foreground" /> : null}
-              </View>
-              <View class="flex-1 min-w-0 gap-0.5">
-                <View class="flex-row items-center gap-1.5">
-                  <Icon
-                    icon={value === "none" ? CircleOff : Lightbulb}
-                    size={13}
-                    class={isSelected ? "text-foreground" : "text-muted-foreground group-hover:text-foreground"}
-                  />
-                  <Text class={isSelected ? "text-[12.5px] font-semibold text-foreground" : "text-[12.5px] font-medium text-foreground"}>
-                    {title}
+        ) => {
+          const highlighted = () => nav.isHighlighted(value);
+          return (
+            <Button
+              ref={(node) => nav.registerItemRef(value, node)}
+              variant="ghost"
+              size="sm"
+              testID={`composer.effortOption.${value}`}
+              accessibilityLabel={title}
+              accessibilityState={{ selected: isSelected }}
+              disabled={isPending}
+              onMouseEnter={() => nav.onHover(value)}
+              onMouseLeave={() => nav.onLeave(value)}
+              onPress={() => chooseEffort(value)}
+              class={`group w-full h-auto justify-start rounded-(--radius-nav) px-2 py-1.5 active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
+              classList={{ "bg-nav-selected": highlighted() }}
+            >
+              <View class="flex-1 min-w-0 flex-row items-start gap-2">
+                <View
+                  class={
+                    isSelected
+                      ? "w-4 h-4 mt-0.5 rounded-[4px] border border-primary bg-primary items-center justify-center"
+                      : "w-4 h-4 mt-0.5 rounded-[4px] border border-input items-center justify-center"
+                  }
+                >
+                  {isSelected ? <Icon icon={Check} size={11} class="text-primary-foreground" /> : null}
+                </View>
+                <View class="flex-1 min-w-0 gap-0.5">
+                  <View class="flex-row items-center gap-1.5">
+                    <Icon
+                      icon={value === "none" ? CircleOff : Lightbulb}
+                      size={13}
+                      class={isSelected || highlighted() ? "text-foreground" : "text-muted-foreground"}
+                    />
+                    <Text class={isSelected ? "text-[12.5px] font-semibold text-foreground" : "text-[12.5px] font-medium text-foreground"}>
+                      {title}
+                    </Text>
+                  </View>
+                  <Text class="text-[11px] text-muted-foreground">
+                    {desc}
                   </Text>
                 </View>
-                <Text class="text-[11px] text-muted-foreground">
-                  {desc}
-                </Text>
               </View>
-            </View>
-          </Button>
-        );
+            </Button>
+          );
+        };
 
         const panel = (
           <View
             testID="composer.effortPopover"
             role="group"
             accessibilityLabel={tr("Reasoning effort")}
+            onMouseLeave={() => nav.onLeave()}
+            onKeyDown={(e) => { nav.handleKeyDown(e); }}
             style={{
               width: 252,
               ...floatingMaterialStyle(scheme),
@@ -442,6 +483,67 @@ export function ComposerModelPopoverPanel(props: {
     props.open();
     return "";
   });
+  const composing = linkedSignal<boolean>(() => {
+    props.open();
+    return false;
+  });
+  let searchInputRef: Pick<ViewRef, "focus"> | undefined;
+
+  const modelOptionId = (providerId: string, modelId: string) => `${providerId}:${modelId}`;
+  const selectModel = (opt: ModelOption) => {
+    const sel = props.selection();
+    if (!opt.available || sel.pending) return;
+    const currentEffort = sel.effort ?? "default";
+    const currentTier = sel.tier ?? "default";
+    const nextEffort =
+      currentEffort !== "default" && opt.efforts.includes(currentEffort as Effort)
+        ? currentEffort
+        : undefined;
+    const nextTier = currentTier === "fast" && opt.fast ? "fast" : undefined;
+    if (props.cold?.()) props.onSelect(opt);
+    else props.onSelect(opt, nextEffort, nextTier);
+  };
+
+  const nav = usePopoverOptionList({
+    open: props.open,
+    isComposing: () => composing(),
+    fallbackFirstOnEnter: () => query().trim().length > 0,
+    selectedId: () => {
+      const m = props.selection().model;
+      return m ? modelOptionId(m.providerId, m.modelId) : null;
+    },
+    items: () => {
+      const state = props.catalogState();
+      if (state.kind !== "ready") return [];
+      const isPending = Boolean(props.selection().pending);
+      const groups = modelGroups(state.catalog, query());
+      const list: PopoverOptionItem[] = [];
+      for (const [, options] of groups.entries()) {
+        for (const opt of options) {
+          list.push({
+            id: modelOptionId(opt.providerId, opt.modelId),
+            disabled: !opt.available || isPending,
+            onSelect: () => selectModel(opt),
+          });
+        }
+      }
+      return list;
+    },
+  });
+
+  effect(() => {
+    if (!props.open()) return;
+    const sel = props.selection().model;
+    const state = props.catalogState();
+    const selectedKey = sel ? modelOptionId(sel.providerId, sel.modelId) : null;
+    queueMicrotask(() => {
+      if (!props.open()) return;
+      focusIfWindowActive(searchInputRef);
+      if (state.kind === "ready" && selectedKey) {
+        nav.revealItem(selectedKey);
+      }
+    });
+  });
 
   return (
     <View style={props.anchor ? { position: "absolute" } : {}}>
@@ -453,9 +555,6 @@ export function ComposerModelPopoverPanel(props: {
         const catalog = state.kind === "ready" ? state.catalog : null;
         const sel = props.selection();
         const selected = sel.model;
-        const activeOption = findActiveModelOption(catalog, selected);
-        const currentEffort = sel.effort ?? "default";
-        const currentTier = sel.tier ?? "default";
         const isPending = Boolean(sel.pending);
         const groups = catalog ? modelGroups(catalog, query()) : new Map<string, ModelOption[]>();
         const groupEntries = Array.from(groups.entries());
@@ -468,6 +567,8 @@ export function ComposerModelPopoverPanel(props: {
             testID="composer.modelPopover"
             role="group"
             accessibilityLabel={tr("Select model")}
+            onMouseLeave={() => nav.onLeave()}
+            onKeyDown={(e) => { nav.handleKeyDown(e); }}
             style={{
               width: 352,
               ...floatingMaterialStyle(scheme),
@@ -480,6 +581,14 @@ export function ComposerModelPopoverPanel(props: {
                   <View class="flex-row items-center gap-1.5 h-7 px-2">
                     <Icon icon={Search} size={13} class="text-muted-foreground" />
                     <Input
+                      ref={(node) => {
+                        searchInputRef = node;
+                        if (node && props.open()) {
+                          queueMicrotask(() => {
+                            if (props.open()) focusIfWindowActive(node);
+                          });
+                        }
+                      }}
                       testID="composer.modelSearch"
                       variant="unstyled"
                       size="sm"
@@ -490,7 +599,11 @@ export function ComposerModelPopoverPanel(props: {
                       accessibilityLabel={tr("Filter models or providers…")}
                       placeholder={tr("Search models…")}
                       value={query()}
+                      onCompositionChange={(event) => composing.set(event.composing)}
                       onChange={(e) => query.set(e.value)}
+                      onSubmit={() => {
+                        if (!composing()) nav.selectActive();
+                      }}
                     />
                   </View>
                   <Separator />
@@ -587,32 +700,36 @@ export function ComposerModelPopoverPanel(props: {
                           </View>
                           <View class="flex-1 min-w-0">
                             {options.map((opt) => {
+                              const optKey = modelOptionId(opt.providerId, opt.modelId);
                               const isSelected =
                                 selected?.providerId === opt.providerId &&
                                 selected?.modelId === opt.modelId;
+                              const highlighted = () => nav.isHighlighted(optKey);
                               return (
                                 <Button
+                                  ref={(node) => {
+                                    nav.registerItemRef(optKey, node);
+                                    if (node && isSelected && props.open()) {
+                                      queueMicrotask(() => {
+                                        if (props.open()) nav.revealItem(optKey);
+                                      });
+                                    }
+                                  }}
                                   variant="ghost"
                                   accessibilityState={{ selected: isSelected }}
                                   size="sm"
                                   testID={`composer.modelOption.${opt.providerId}.${opt.modelId}`}
                                   disabled={!opt.available || isPending}
-                                  onPress={() => {
-                                    const nextEffort =
-                                      currentEffort !== "default" &&
-                                      opt.efforts.includes(currentEffort as Effort)
-                                        ? currentEffort
-                                        : undefined;
-                                    const nextTier =
-                                      currentTier === "fast" && opt.fast ? "fast" : undefined;
-                                    if (props.cold?.()) props.onSelect(opt);
-                                    else props.onSelect(opt, nextEffort, nextTier);
+                                  onMouseEnter={() => {
+                                    if (opt.available && !isPending) nav.onHover(optKey);
                                   }}
-                                  class={`w-full justify-between rounded-(--radius-nav) px-2 hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
+                                  onMouseLeave={() => nav.onLeave(optKey)}
+                                  onPress={() => selectModel(opt)}
+                                  class={`w-full justify-between rounded-(--radius-nav) px-2 active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
                                   classList={{
                                     "h-7": opt.available,
                                     "h-[42px]": !opt.available,
-                                    "bg-nav-selected hover:bg-nav-selected-hover": isSelected,
+                                    "bg-nav-selected": highlighted(),
                                   }}
                                 >
                                   <View class="flex-1 min-w-0 gap-0.5">
@@ -798,6 +915,20 @@ export function ComposerPermissionPanel(props: {
   onSelect: (preset: Permission) => void;
   onClose: () => void;
 }) {
+  const nav = usePopoverOptionList({
+    open: props.open,
+    selectedId: () => props.value() ?? null,
+    items: () => {
+      const m = props.menu();
+      const capPending = Boolean(props.capabilitiesPending?.());
+      const isPending = Boolean(props.pending?.());
+      return m.choices.map((choice) => ({
+        id: choice.id,
+        disabled: choice.disabled || isPending || (capPending && choice.id === "fullAccess"),
+        onSelect: () => props.onSelect(choice.id),
+      }));
+    },
+  });
   return (
     <View style={props.anchor ? { position: "absolute" } : {}}>
       {() => {
@@ -823,6 +954,8 @@ export function ComposerPermissionPanel(props: {
             testID="composer.permissionPopover"
             role="group"
             accessibilityLabel={tr("Permissions")}
+            onMouseLeave={() => nav.onLeave()}
+            onKeyDown={(e) => { nav.handleKeyDown(e); }}
             style={{
               width: 256,
               ...floatingMaterialStyle(scheme),
@@ -841,6 +974,7 @@ export function ComposerPermissionPanel(props: {
                   choice.disabled ||
                   isPending ||
                   (capPending && choice.id === "fullAccess");
+                const highlighted = () => nav.isHighlighted(choice.id);
                 const title = permissionLabelText(choice.labelId, choice.id);
                 const desc = permissionDescriptionText(choice.descriptionId, {
                   preset: choice.id,
@@ -849,13 +983,19 @@ export function ComposerPermissionPanel(props: {
                 });
                 return (
                   <Button
+                    ref={(node) => nav.registerItemRef(choice.id, node)}
                     variant="ghost"
                     accessibilityState={{ selected }}
                     size="sm"
                     testID={`composer.permission.${choice.id}`}
                     disabled={disabled}
+                    onMouseEnter={() => {
+                      if (!disabled) nav.onHover(choice.id);
+                    }}
+                    onMouseLeave={() => nav.onLeave(choice.id)}
                     onPress={() => props.onSelect(choice.id)}
-                    class={`group w-full h-auto min-h-[42px] justify-start rounded-(--radius-nav) px-2 py-1.5 hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
+                    class={`group w-full h-auto min-h-[42px] justify-start rounded-(--radius-nav) px-2 py-1.5 active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
+                    classList={{ "bg-nav-selected": highlighted() }}
                   >
                     <View class="flex-1 min-w-0 flex-row items-center gap-2.5">
                       <Icon
@@ -1045,19 +1185,129 @@ export function ComposerModeMenuPanel(props: {
     props.open();
     return "";
   });
+  const composing = linkedSignal<boolean>(() => {
+    props.open();
+    return false;
+  });
   const matches = (text: string) => text.toLowerCase().includes(query().trim().toLowerCase());
+
+  type ModeRowEntry = {
+    id: string;
+    section: "commands" | "features" | "skills" | "recent";
+    icon: typeof MessageSquare;
+    title: string;
+    detail: string;
+    disabled: boolean;
+    selected: boolean;
+    select: () => void;
+  };
+
+  const buildRows = (): ModeRowEntry[] => {
+    const planOn = props.planActive();
+    const goalOn = props.goalActive();
+    const rest = props.restrictions();
+    const isPending = Boolean(props.pending?.());
+    const planDisabled = isPending || (!planOn && Boolean(rest.planDisabledReason));
+    const goalDisabled = isPending || (!goalOn && Boolean(rest.goalDisabledReason));
+    const entries = props.entries?.() ?? [];
+    const list: ModeRowEntry[] = [];
+    const pushCmd = (
+      id: string,
+      section: "commands" | "features",
+      icon: typeof MessageSquare,
+      title: string,
+      detail: string,
+    ) => {
+      if (!matches(title + " " + id + " " + detail)) return;
+      list.push({
+        id,
+        section,
+        icon,
+        title,
+        detail,
+        disabled: isPending,
+        selected: false,
+        select: () => props.choose?.({ kind: "command", label: title, id }),
+      });
+    };
+    if (!props.draft) {
+      pushCmd("side", "commands", MessageSquare, tr("/side"), tr("New chat on the right"));
+    }
+    if (entries.some((item) => item.kind === "command" && item.id === "swarm")) {
+      pushCmd("swarm", "commands", Users, tr("/swarm <task>"), tr("Coordinate parallel workers on this task"));
+    }
+    pushCmd("upload", "features", Paperclip, tr("Upload file"), tr("Add images, documents or other files"));
+    pushCmd("files", "features", FolderOpen, tr("Workspace files and folders"), tr("Choose a file or folder to reference"));
+    if (matches(tr("Plan mode") + " plan")) {
+      list.push({
+        id: "planToggle",
+        section: "features",
+        icon: ListChecks,
+        title: tr("Plan mode"),
+        detail: rest.planDisabledReason ?? (planOn ? tr("Exit Plan mode") : tr("Plan first, then execute")),
+        disabled: planDisabled,
+        selected: planOn,
+        select: () => props.onTogglePlan(!planOn),
+      });
+    }
+    if (matches(tr("Set goal") + " goal")) {
+      list.push({
+        id: "goalToggle",
+        section: "features",
+        icon: Target,
+        title: tr("Set goal"),
+        detail: rest.goalDisabledReason ?? (goalOn ? tr("Exit Goal mode") : tr("Continue until the goal is met")),
+        disabled: goalDisabled,
+        selected: goalOn,
+        select: () => props.onToggleGoal(!goalOn),
+      });
+    }
+    if (!props.draft && entries.some((item) => item.kind === "command" && item.id === "compact")) {
+      pushCmd("compact", "features", Sparkles, tr("Compact"), tr("Compact the current context"));
+    }
+    for (const kind of ["skill", "conversation"] as const) {
+      for (const item of entries) {
+        if (item.kind !== kind || !matches(item.label + " " + (item.description ?? ""))) continue;
+        list.push({
+          id: `${kind}.${item.id}`,
+          section: kind === "skill" ? "skills" : "recent",
+          icon: kind === "conversation" ? History : Sparkles,
+          title: item.label.replace(/\s+/g, " "),
+          detail:
+            kind === "conversation"
+              ? tr("Read this conversation on demand")
+              : (item.description ?? "").replace(/\s+/g, " "),
+          disabled: isPending,
+          selected: false,
+          select: () => props.choose?.(item),
+        });
+      }
+    }
+    return list;
+  };
+
+  const nav = usePopoverOptionList({
+    open: props.open,
+    isComposing: () => composing(),
+    fallbackFirstOnEnter: () => query().trim().length > 0,
+    selectedId: () => (props.planActive() ? "planToggle" : props.goalActive() ? "goalToggle" : null),
+    items: () =>
+      buildRows().map((entry) => ({
+        id: entry.id,
+        disabled: entry.disabled,
+        onSelect: () => {
+          props.onClose();
+          entry.select();
+        },
+      })),
+  });
+
   return (
     <View style={props.anchor ? { position: "absolute" } : {}}>
       {() => {
         if (!props.open()) return null;
         const scheme = colorScheme();
         const palette = surfacePalette(scheme);
-        const planOn = props.planActive();
-        const goalOn = props.goalActive();
-        const rest = props.restrictions();
-        const isPending = Boolean(props.pending?.());
-        const planDisabled = isPending || (!planOn && Boolean(rest.planDisabledReason));
-        const goalDisabled = isPending || (!goalOn && Boolean(rest.goalDisabledReason));
         const cardW = props.width?.() || 296;
         const panelWidth = Math.max(260, Math.min(cardW, 300));
 
@@ -1066,6 +1316,8 @@ export function ComposerModeMenuPanel(props: {
             testID="composer.modePopover"
             role="group"
             accessibilityLabel={tr("Add features and Skills")}
+            onMouseLeave={() => nav.onLeave()}
+            onKeyDown={(e) => { nav.handleKeyDown(e); }}
             style={{
               width: panelWidth,
               ...floatingMaterialStyle(scheme),
@@ -1087,7 +1339,11 @@ export function ComposerModeMenuPanel(props: {
                 accessibilityLabel={tr("Search features and Skills")}
                 placeholder={tr("Search features and Skills")}
                 value={query()}
+                onCompositionChange={(event) => composing.set(event.composing)}
                 onChange={e => query.set(e.value)}
+                onSubmit={() => {
+                  if (!composing()) nav.selectActive();
+                }}
               />
             </View>
 
@@ -1100,72 +1356,57 @@ export function ComposerModeMenuPanel(props: {
                     {label}
                   </Text>
                 );
-                const row = (
-                  id: string, icon: typeof MessageSquare, title: string, detail: string,
-                  select: () => void, disabled = isPending, selected = false,
-                ) => (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    testID={"composer.mode." + id}
-                    accessibilityLabel={title}
-                    accessibilityState={{ selected }}
-                    disabled={disabled}
-                    onPress={() => { props.onClose(); select(); }}
-                    class={`group w-full h-[30px] overflow-hidden justify-start rounded-(--radius-nav) px-2 hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
-                  >
-                    <View class="flex-1 min-w-0 items-center flex-row gap-2">
-                      <Icon
-                        icon={icon}
-                        size={14}
-                        class={selected ? "text-foreground" : "text-muted-foreground group-hover:text-foreground"}
-                      />
-                      <Text class="max-w-[54%] text-[12px] text-foreground truncate">{title}</Text>
-                      <Text class="flex-1 min-w-0 text-[11.5px] text-muted-foreground truncate">{detail}</Text>
-                      {selected ? <Icon icon={Check} size={13} class="text-foreground" /> : null}
-                    </View>
-                  </Button>
-                );
-                const command = (id: string, icon: typeof MessageSquare, title: string, detail: string) =>
-                  matches(title + " " + id + " " + detail) ? row(id, icon, title, detail,
-                    () => props.choose?.({ kind: "command", label: title, id })) : null;
-                const entries = props.entries?.() ?? [];
-                const side = !props.draft && command("side", MessageSquare, tr("/side"), tr("New chat on the right"));
-                const swarm = entries.some(item => item.kind === "command" && item.id === "swarm") &&
-                  command("swarm", Users, tr("/swarm <task>"), tr("Coordinate parallel workers on this task"));
-                const actions = [
-                  command("upload", Paperclip, tr("Upload file"), tr("Add images, documents or other files")),
-                  command("files", FolderOpen, tr("Workspace files and folders"), tr("Choose a file or folder to reference")),
-                  matches(tr("Plan mode") + " plan") ? row("planToggle", ListChecks, tr("Plan mode"),
-                    rest.planDisabledReason ?? (planOn ? tr("Exit Plan mode") : tr("Plan first, then execute")),
-                    () => props.onTogglePlan(!planOn), planDisabled, planOn) : null,
-                  matches(tr("Set goal") + " goal") ? row("goalToggle", Target, tr("Set goal"),
-                    rest.goalDisabledReason ?? (goalOn ? tr("Exit Goal mode") : tr("Continue until the goal is met")),
-                    () => props.onToggleGoal(!goalOn), goalDisabled, goalOn) : null,
-                  !props.draft && entries.some(item => item.kind === "command" && item.id === "compact")
-                    ? command("compact", Sparkles, tr("Compact"), tr("Compact the current context")) : null,
-                ].filter(Boolean);
-                const choices = (kind: "conversation" | "skill") => entries
-                  .filter(item => item.kind === kind && matches(item.label + " " + (item.description ?? "")))
-                  .map(item => row(kind + "." + item.id, kind === "conversation" ? History : Sparkles,
-                    item.label.replace(/\s+/g, " "),
-                    kind === "conversation" ? tr("Read this conversation on demand") : (item.description ?? "").replace(/\s+/g, " "),
-                    () => props.choose?.(item)));
-                const skills = choices("skill");
-                const recent = choices("conversation");
+                const renderRow = (entry: ModeRowEntry) => {
+                  const highlighted = () => nav.isHighlighted(entry.id);
+                  return (
+                    <Button
+                      ref={(node) => nav.registerItemRef(entry.id, node)}
+                      variant="ghost"
+                      size="sm"
+                      testID={"composer.mode." + entry.id}
+                      accessibilityLabel={entry.title}
+                      accessibilityState={{ selected: entry.selected }}
+                      disabled={entry.disabled}
+                      onMouseEnter={() => {
+                        if (!entry.disabled) nav.onHover(entry.id);
+                      }}
+                      onMouseLeave={() => nav.onLeave(entry.id)}
+                      onPress={() => {
+                        props.onClose();
+                        entry.select();
+                      }}
+                      class={`group w-full h-[30px] overflow-hidden justify-start rounded-(--radius-nav) px-2 active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
+                      classList={{ "bg-nav-selected": highlighted() }}
+                    >
+                      <View class="flex-1 min-w-0 items-center flex-row gap-2">
+                        <Icon
+                          icon={entry.icon}
+                          size={14}
+                          class={entry.selected || highlighted() ? "text-foreground" : "text-muted-foreground"}
+                        />
+                        <Text class="max-w-[54%] text-[12px] text-foreground truncate">{entry.title}</Text>
+                        <Text class="flex-1 min-w-0 text-[11.5px] text-muted-foreground truncate">{entry.detail}</Text>
+                        {entry.selected ? <Icon icon={Check} size={13} class="text-foreground" /> : null}
+                      </View>
+                    </Button>
+                  );
+                };
+                const rows = buildRows();
+                const commands = rows.filter((entry) => entry.section === "commands");
+                const actions = rows.filter((entry) => entry.section === "features");
+                const skills = rows.filter((entry) => entry.section === "skills");
+                const recent = rows.filter((entry) => entry.section === "recent");
                 return (
                   <View class="gap-0.5">
-                    {side || swarm ? group(tr("Commands")) : null}
-                    {side || null}
-                    {swarm || null}
+                    {commands.length ? group(tr("Commands")) : null}
+                    {commands.map(renderRow)}
                     {actions.length ? group(tr("Features")) : null}
-                    {actions}
+                    {actions.map(renderRow)}
                     {skills.length ? group(tr("Skills")) : null}
-                    {skills}
+                    {skills.map(renderRow)}
                     {recent.length ? group(tr("Recent conversations")) : null}
-                    {recent}
-                    {!side && !swarm && !actions.length && !skills.length && !recent.length
-                      ? group(tr("No matches for \"{0}{1}\"", "", query())) : null}
+                    {recent.map(renderRow)}
+                    {!rows.length ? group(tr("No matches for \"{0}{1}\"", "", query())) : null}
                   </View>
                 );
               }}

@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
   FileDiff,
   Globe,
@@ -31,6 +32,7 @@ import {
   CardHeader,
   Separator,
   Spinner,
+  Tooltip,
 } from "nsh-longbridge";
 import { calmNoticeColors, iconClassFor, l2CardStyle } from "../../ui-kit/design";
 import { hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
@@ -102,6 +104,8 @@ export function DecisionCards(props: DecisionCardsProps) {
   let lastQueueSig = "";
   let autoRequestedKey = "";
   let unknownCheckedKey = "";
+  const dockCollapsed = signal(false);
+  let knownPendingKeys = new Set<string>();
 
   const sync = () => {
     snap.set(decisions.snapshot());
@@ -157,8 +161,19 @@ export function DecisionCards(props: DecisionCardsProps) {
     const queueSig = JSON.stringify([s.generation, s.freshness, pending]);
     untracked(() => {
       const changed = queueSig !== lastQueueSig;
+      let hasNewPending = false;
       if (changed) {
         lastQueueSig = queueSig;
+        const nextPendingKeys = new Set(
+          pending.map((item) => `${s.generation ?? 0}:${item.turnId}:${item.requestId}`),
+        );
+        for (const pendingKey of nextPendingKeys) {
+          if (!knownPendingKeys.has(pendingKey)) {
+            hasNewPending = true;
+            break;
+          }
+        }
+        knownPendingKeys = nextPendingKeys;
         decisions.update(pending, s.generation ?? 0);
       }
       const cur = decisions.snapshot();
@@ -193,6 +208,10 @@ export function DecisionCards(props: DecisionCardsProps) {
       if (changed || shouldAutoLoad || shouldCheckUnknownOnMount || cur.count === 0) {
         queueMicrotask(() => {
           if (changed) sync();
+          if (hasNewPending || cur.count === 0) {
+            dockCollapsed.set(false);
+            if (hasNewPending) deferredQuestion.set(undefined);
+          }
           if (cur.count === 0) submitError.set("");
           if (shouldAutoLoad || shouldCheckUnknownOnMount) void runRefresh();
         });
@@ -225,6 +244,37 @@ export function DecisionCards(props: DecisionCardsProps) {
     );
   };
   const isSubmitting = () => snap().submission?.kind === "submitting";
+  const canFoldDock = () => {
+    const sub = snap().submission;
+    return sub?.kind !== "unknown" && sub?.kind !== "accepted";
+  };
+  const isDockChipCollapsed = () => dockCollapsed() && canFoldDock();
+
+  const dockChipSummary = () => {
+    const cur = snap();
+    const detail = cur.detail;
+    if (detail?.kind === "ready") {
+      if (detail.value.kind === "approval") {
+        const meta = approvalHeaderMeta(detail.value);
+        const tool = detail.value.review.body.tool;
+        return {
+          icon: meta.icon,
+          label: tool ? `${meta.title} · ${tool}` : meta.title,
+        };
+      }
+      const qTitle = detail.value.questions[cur.step]?.title ?? detail.value.questions[0]?.title;
+      return {
+        icon: MessageCircleQuestion,
+        label: qTitle ? qTitle : tr("Question"),
+      };
+    }
+    const item = cur.queue[cur.selected];
+    const fallbackKind = item?.kind === "question" ? tr("Question") : tr("Tool approval");
+    return {
+      icon: item?.kind === "question" ? MessageCircleQuestion : Shield,
+      label: item?.tool ? `${fallbackKind} · ${item.tool}` : fallbackKind,
+    };
+  };
 
   return (
     <>
@@ -238,10 +288,47 @@ export function DecisionCards(props: DecisionCardsProps) {
         return (
           <Card
             testID="decision.card"
-            style={l2CardStyle(scheme, { expanded: true })}
+            style={l2CardStyle(scheme, { expanded: !isDockChipCollapsed() })}
           >
+            {() => {
+              if (!isDockChipCollapsed()) return null;
+              const cur = snap();
+              const s = colorScheme();
+              const summary = dockChipSummary();
+              return (
+                <View
+                  testID="decision.dock.chip"
+                  class="flex-row items-center justify-between gap-2 px-3 py-1.5"
+                >
+                  <View class="flex-1 min-w-0 flex-row items-center gap-2">
+                    <Badge variant="warning" testID="decision.dock.count">
+                      {`${cur.selected + 1} / ${cur.count}`}
+                    </Badge>
+                    <Icon icon={summary.icon} size={14} class={iconClassFor(s, "default")} />
+                    <Text
+                      testID="decision.dock.label"
+                      class="flex-1 text-xs font-medium text-foreground truncate"
+                    >
+                      {summary.label}
+                    </Text>
+                  </View>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    testID="decision.dock.expand"
+                    accessibilityLabel={tr("Expand")}
+                    onPress={() => dockCollapsed.set(false)}
+                  >
+                    <Icon icon={ChevronUp} size={13} class={iconClassFor(s, "muted")} />
+                    {tr("Expand")}
+                  </Button>
+                </View>
+              );
+            }}
+
             {/* 多待办队列 1/N 切换栏 */}
             {() => {
+              if (isDockChipCollapsed()) return null;
               const cur = snap();
               if (cur.count <= 1 || (cur.detail?.kind === "ready" && cur.detail.value === deferredQuestion())) return null;
               const s = colorScheme();
@@ -299,6 +386,20 @@ export function DecisionCards(props: DecisionCardsProps) {
                     >
                       <Icon icon={ChevronRight} size={14} class={iconClassFor(s, "default")} />
                     </Button>
+                    {canFoldDock() ? (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        iconOnly
+                        testID="decision.dock.collapse"
+                        accessibilityLabel={tr("Collapse")}
+                        tooltip={<Tooltip>{tr("Collapse")}</Tooltip>}
+                        disabled={busy}
+                        onPress={() => dockCollapsed.set(true)}
+                      >
+                        <Icon icon={ChevronDown} size={14} class={iconClassFor(s, "muted")} />
+                      </Button>
+                    ) : null}
                   </View>
                 </View>
               );
@@ -306,6 +407,7 @@ export function DecisionCards(props: DecisionCardsProps) {
 
             {/* 细粒度正文槽位：提问输入和切题时保持卡片与输入框挂载不丢焦 */}
             {() => {
+              if (isDockChipCollapsed()) return null;
               const mode = bodyKey();
               const cur = untracked(() => snap());
               const s = colorScheme();
@@ -452,6 +554,11 @@ export function DecisionCards(props: DecisionCardsProps) {
                     errorMessage={() => submitError()}
                     contextOpen={() => contextOpen()}
                     onToggleContext={() => contextOpen.set(!contextOpen())}
+                    onCollapseDock={
+                      snap().count <= 1 && canFoldDock()
+                        ? () => dockCollapsed.set(true)
+                        : undefined
+                    }
                     onDecide={(decision) => void runSubmit(decisions.submit(approvalCard, decision))}
                   />
                 );
@@ -464,6 +571,11 @@ export function DecisionCards(props: DecisionCardsProps) {
                     pendingCount={() => snap().count}
                     collapsed={() => deferredQuestion() === questionCard}
                     onCollapse={value => deferredQuestion.set(value ? questionCard : undefined)}
+                    onCollapseDock={
+                      snap().count <= 1 && canFoldDock()
+                        ? () => dockCollapsed.set(true)
+                        : undefined
+                    }
                     card={questionCard}
                     stepIndex={() => snap().step}
                     answers={() => snap().answers}
@@ -493,7 +605,7 @@ export function DecisionCards(props: DecisionCardsProps) {
               return null;
             }}
 
-            {caps.canApprove === false ? (
+            {caps.canApprove === false && !isDockChipCollapsed() ? (
               <View
                 style={{
                   paddingLeft: tokens.spacing.md,
@@ -530,6 +642,7 @@ function ApprovalCardView(props: {
   errorMessage: () => string;
   contextOpen: () => boolean;
   onToggleContext: () => void;
+  onCollapseDock?: () => void;
   onDecide: (decision: Decision) => void;
 }) {
   const { card } = props;
@@ -595,17 +708,33 @@ function ApprovalCardView(props: {
                     {fallback.badge}
                   </Badge>
                 ) : null}
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  expandable
-                  expanded={!collapsed()}
-                  testID="decision.approval.toggle"
-                  onPress={() => collapsed.set(!collapsed())}
-                >
-                  <Icon icon={collapsed() ? ChevronRight : ChevronDown} size={12} class={iconClassFor(scheme, "muted")} />
-                  {collapsed() ? tr("Show details") : tr("Hide details")}
-                </Button>
+                <View class="flex-row items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    expandable
+                    expanded={!collapsed()}
+                    testID="decision.approval.toggle"
+                    onPress={() => collapsed.set(!collapsed())}
+                  >
+                    <Icon icon={collapsed() ? ChevronRight : ChevronDown} size={12} class={iconClassFor(scheme, "muted")} />
+                    {collapsed() ? tr("Show details") : tr("Hide details")}
+                  </Button>
+                  {props.onCollapseDock ? (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      iconOnly
+                      testID="decision.dock.collapse"
+                      accessibilityLabel={tr("Collapse")}
+                      tooltip={<Tooltip>{tr("Collapse")}</Tooltip>}
+                      disabled={isSubmitting}
+                      onPress={props.onCollapseDock}
+                    >
+                      <Icon icon={ChevronDown} size={13} class={iconClassFor(scheme, "muted")} />
+                    </Button>
+                  ) : null}
+                </View>
               </View>
             </CardHeader>
           );
@@ -963,6 +1092,7 @@ function QuestionCardView(props: {
   pendingCount: () => number;
   collapsed: () => boolean;
   onCollapse: (value: boolean) => void;
+  onCollapseDock?: () => void;
   card: QuestionCard;
   stepIndex: () => number;
   answers: () => Record<string, string>;
@@ -1078,6 +1208,20 @@ function QuestionCardView(props: {
             <Button size="xs" variant="ghost" testID="decision.question.later" disabled={props.locked()} onPress={later}>
               {tr("Answer later")}
             </Button>
+            {props.onCollapseDock ? (
+              <Button
+                variant="ghost"
+                size="xs"
+                iconOnly
+                testID="decision.dock.collapse"
+                accessibilityLabel={tr("Collapse")}
+                tooltip={<Tooltip>{tr("Collapse")}</Tooltip>}
+                disabled={props.submitting()}
+                onPress={props.onCollapseDock}
+              >
+                <Icon icon={ChevronDown} size={13} class="text-muted-foreground" />
+              </Button>
+            ) : null}
           </View>
           {() => {
             const q = currentQuestion();

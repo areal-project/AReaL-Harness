@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import type { MenuItem } from "nsh/desktop";
 import { buildDockMenuItems, registerDockMenu, shellActions } from "../app-shell/actions";
-import { PANEL_LAYOUT_SPRING, animatePanelLayout } from "../ui-kit/design";
+import { PANEL_LAYOUT_SPRING, animatePanelLayout, setAnimatedToggle } from "../ui-kit/design";
 import {
   FLOATING_BACKDROP_FILTER,
   FLOATING_GLASS_EFFECT,
@@ -144,6 +144,56 @@ test("registerDockMenu registers macOS Dock menu with shared command handlers an
     setDockMenu: (items) => skipped.push(items),
   });
   expect(skipped).toEqual([]);
+});
+
+test("production installActions registers macOS Dock menu with shared handlers and clears on unmount", async () => {
+  const app = await open("./NativeMenuProbe.tsx", {
+    platform: "macos",
+    width: 640,
+    height: 420,
+    host: { params: { scene: "dock" } },
+  });
+  await app.waitFor("id:dock.active");
+  await app.waitUntil(() =>
+    app.texts("id:dock.log").join("").includes("dock:set:New conversation,Settings…"),
+  );
+  await app.press("id:dock.invoke");
+  await app.waitUntil(() =>
+    app.texts("id:dock.log").join("").includes("create|settings"),
+  );
+  await app.press("id:dock.dispose");
+  await app.waitFor("id:dock.unmounted");
+  await app.waitUntil(() => {
+    const joined = app.texts("id:dock.log").join("");
+    return joined.includes("dock:cleared") && joined.includes("app:cleared");
+  });
+});
+
+test("setAnimatedToggle triggers one spring per actual visibility change and zero on no-op or reduced motion", () => {
+  const springs: unknown[] = [];
+  const fakeRef = {
+    animateLayout(transition?: unknown) {
+      springs.push(transition);
+    },
+  };
+  let openState = false;
+  expect(setAnimatedToggle(openState, true, (v) => { openState = v; }, fakeRef, false)).toBe(true);
+  expect(openState).toBe(true);
+  expect(springs.length).toBe(1);
+
+  // Repeating true -> true must NOT fire another spring.
+  expect(setAnimatedToggle(openState, true, (v) => { openState = v; }, fakeRef, false)).toBe(false);
+  expect(springs.length).toBe(1);
+
+  // Explicit close true -> false fires exactly one spring.
+  expect(setAnimatedToggle(openState, false, (v) => { openState = v; }, fakeRef, false)).toBe(true);
+  expect(openState).toBe(false);
+  expect(springs.length).toBe(2);
+
+  // Under reduced motion, state still toggles cleanly with zero springs.
+  expect(setAnimatedToggle(openState, true, (v) => { openState = v; }, fakeRef, true)).toBe(false);
+  expect(openState).toBe(true);
+  expect(springs.length).toBe(2);
 });
 
 test("animatePanelLayout applies spring(360, 32) only when reduceMotion is false and animateLayout exists", () => {

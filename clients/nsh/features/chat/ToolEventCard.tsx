@@ -81,6 +81,118 @@ export type ToolEventCardProps = {
   externalFileOps?: ExternalFileOps;
 };
 
+const HTTP_STATUS_KEY_RE = /^(?:http_?status(?:_?code)?|httpStatus(?:Code)?)$/;
+const GENERIC_STATUS_KEY_RE = /^(?:status|status_?code|statusCode)$/;
+const WEB_HTTP_TOOL_RE = /(?:web|http|fetch|url|curl|request|browser|scrape|crawl|mcp)/i;
+const EXPLICIT_HTTP_STATUS_TEXT_RE = /\bHTTP(?:\/\d(?:\.\d)?)?\s+([45]\d\d)\b/i;
+const LABELED_HTTP_STATUS_TEXT_RE = /\b(?:http\s+status|status(?:\s+code)?)\s*[:=]\s*([45]\d\d)\b/i;
+
+function validHttpErrorCode(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 400 && value <= 599) {
+    return value;
+  }
+  return undefined;
+}
+
+function isWebOrHttpTool(tool: ToolEvent): boolean {
+  if (tool.category === "browser" || tool.category === "search") return true;
+  if (WEB_HTTP_TOOL_RE.test(tool.toolName)) return true;
+  const args = tool.arguments;
+  return (
+    typeof args.url === "string" ||
+    typeof args.uri === "string" ||
+    typeof args.endpoint === "string"
+  );
+}
+
+function findHttpStatusInValue(value: unknown, allowGenericStatusKey: boolean, depth = 0): number | undefined {
+  if (depth > 3 || value == null) return undefined;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        const fromJson = findHttpStatusInValue(parsed, allowGenericStatusKey, depth + 1);
+        if (fromJson !== undefined) return fromJson;
+      } catch {
+        // 非 JSON 文本继续尝试显式 HTTP 状态码匹配。
+      }
+    }
+    const explicit = EXPLICIT_HTTP_STATUS_TEXT_RE.exec(trimmed);
+    if (explicit) return validHttpErrorCode(Number(explicit[1]));
+    if (allowGenericStatusKey) {
+      const labeled = LABELED_HTTP_STATUS_TEXT_RE.exec(trimmed);
+      if (labeled) return validHttpErrorCode(Number(labeled[1]));
+    }
+    return undefined;
+  }
+  if (typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  for (const [key, entry] of Object.entries(record)) {
+    if (HTTP_STATUS_KEY_RE.test(key)) {
+      const code = validHttpErrorCode(entry);
+      if (code !== undefined) return code;
+    }
+  }
+  if (allowGenericStatusKey) {
+    for (const [key, entry] of Object.entries(record)) {
+      if (GENERIC_STATUS_KEY_RE.test(key)) {
+        const code = validHttpErrorCode(entry);
+        if (code !== undefined) return code;
+      }
+    }
+  }
+  for (const nestedKey of ["error", "response", "http", "meta", "metadata", "result", "details"]) {
+    if (Object.hasOwn(record, nestedKey)) {
+      const nested = findHttpStatusInValue(record[nestedKey], allowGenericStatusKey, depth + 1);
+      if (nested !== undefined) return nested;
+    }
+  }
+  return undefined;
+}
+
+/** 从失败的 Web/HTTP/fetch 工具元数据、错误对象或结果内容中提取结构化整数 HTTP 状态码（400–599）。 */
+export function extractFailedHttpStatusCode(tool: ToolEvent): number | undefined {
+  if (tool.category === "command") return undefined;
+  const allowGeneric = isWebOrHttpTool(tool);
+  const fromExecution = findHttpStatusInValue(tool.execution, allowGeneric);
+  if (fromExecution !== undefined) return fromExecution;
+  const sourceRecord = tool.source as Record<string, unknown>;
+  for (const key of ["message", "text", "preview"] as const) {
+    const candidate = sourceRecord[key];
+    if (candidate !== undefined) {
+      const fromSource = findHttpStatusInValue(candidate, allowGeneric);
+      if (fromSource !== undefined) return fromSource;
+    }
+  }
+  for (const part of tool.contentItems) {
+    if (part.type === "text" && typeof part.text === "string") {
+      const fromPart = findHttpStatusInValue(part.text, allowGeneric);
+      if (fromPart !== undefined) return fromPart;
+    }
+  }
+  return undefined;
+}
+
+/** 生成折叠工具行失败状态徽章文案：命令优先 `exit <code>`，Web/HTTP 失败显示 `HTTP <code>`。 */
+export function failedToolBadgeLabel(
+  tool: ToolEvent,
+  fallbackLabel: string,
+  destructiveFailure = true,
+): string {
+  if (tool.command?.exitCode !== undefined && tool.command.exitCode !== 0) {
+    return tr("exit {0}", tool.command.exitCode);
+  }
+  if (destructiveFailure) {
+    const httpCode = extractFailedHttpStatusCode(tool);
+    if (httpCode !== undefined) {
+      return `HTTP ${httpCode}`;
+    }
+  }
+  return fallbackLabel;
+}
+
 /** 从文件读写类工具参数提取可安全打开的工作区文件路径与可选行号。 */
 function resolveToolFileTarget(
   tool: ToolEvent,
@@ -447,9 +559,7 @@ export function ToolEventCard(props: ToolEventCardProps) {
           </View>
         ) : status.failed ? (
           <Badge variant={status.variant}>
-            {resolvedTool.command?.exitCode !== undefined && resolvedTool.command.exitCode !== 0
-              ? tr("exit {0}", resolvedTool.command.exitCode)
-              : status.label}
+            {failedToolBadgeLabel(resolvedTool, status.label, status.variant === "destructive")}
           </Badge>
         ) : isExceptionState ? (
           <Badge variant={status.variant}>{status.label}</Badge>

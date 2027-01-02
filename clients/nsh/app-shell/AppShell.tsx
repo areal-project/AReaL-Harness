@@ -182,7 +182,7 @@ import type { BenchmarkMetrics } from "../features/chat/benchmarkFixtures";
 import type { SessionCapabilities, ShellHostAdapter, ThreadPersistenceStore } from "../features/chat/types";
 import { SurfaceButton } from "../ui-kit/SurfacePrimitives";
 import { shouldAutoCollapseRightWorkbench, type RightWorkbenchMode } from "./RightWorkbenchTabBar";
-import { BREAKPOINTS, animatePanelLayout, workspaceHeaderPaddingLeft } from "../ui-kit/design";
+import { BREAKPOINTS, setAnimatedToggle, workspaceHeaderPaddingLeft } from "../ui-kit/design";
 import { surfacePalette, tokens } from "../ui-kit/desktopTokens";
 import { transparentNavigation } from "../ui-kit/material";
 
@@ -493,17 +493,19 @@ export function AppShell(props: AppShellProps) {
     props.demo ? BREAKPOINTS.defaultSidebarWidth : BREAKPOINTS.prodSidebarWidth,
   );
   const sidebarCollapsed = signal(false);
+  const inspectorOpen = signal(false);
   const inspectorMode = signal<RightWorkbenchMode>("files");
   const inspectorExpanded = signal(false);
   let sidebarPanelRef: ViewRef | null = null;
   let inspectorPanelRef: ViewRef | null = null;
   const setSidebarCollapsedAnimated = (next: boolean) => {
-    if (next !== sidebarCollapsed()) animatePanelLayout(sidebarPanelRef);
-    sidebarCollapsed.set(next);
+    setAnimatedToggle(untracked(sidebarCollapsed), next, (v) => sidebarCollapsed.set(v), sidebarPanelRef);
+  };
+  const setInspectorOpenAnimated = (next: boolean) => {
+    setAnimatedToggle(untracked(inspectorOpen), next, (v) => inspectorOpen.set(v), inspectorPanelRef);
   };
   const setInspectorExpandedAnimated = (next: boolean) => {
-    if (next !== inspectorExpanded()) animatePanelLayout(inspectorPanelRef);
-    inspectorExpanded.set(next);
+    setAnimatedToggle(untracked(inspectorExpanded), next, (v) => inspectorExpanded.set(v), inspectorPanelRef);
   };
   const rightPanePinned = signal(false);
   const sideMountNonce = signal(0);
@@ -648,7 +650,6 @@ export function AppShell(props: AppShellProps) {
     isComposing: (owner?: Parameters<WindowFocusGuard["isComposing"]>[0]) =>
       focusGuard.isComposing(owner),
   });
-  const inspectorOpen = signal(false);
   const fpsOverlay = signal(false);
   const active = signal<{ projectId: string; threadId: string } | null>(null);
   const projects = signal<ShellProjectRow[]>([]);
@@ -720,7 +721,7 @@ export function AppShell(props: AppShellProps) {
   function showBrowser() {
     overviewOpen.set(false);
     inspectorMode.set("browser");
-    inspectorOpen.set(true);
+    setInspectorOpenAnimated(true);
   }
   // 仅绑定于当前仍存活且已通过 ChatFeature.onSessionOpened 安装成功的实例；卸载或进入主槽时立即失效。
   let openedThreadIdentity: {
@@ -786,7 +787,7 @@ export function AppShell(props: AppShellProps) {
     overviewOpen.set(false);
     markSwarmHandled();
     inspectorMode.set("swarm");
-    inspectorOpen.set(true);
+    setInspectorOpenAnimated(true);
   };
   const revealNewSwarm = (snap = swarm.current()) => {
     if (!snap || snap.status !== "open") return false;
@@ -1964,8 +1965,7 @@ export function AppShell(props: AppShellProps) {
   const closeWorkbench = () => {
     overviewOpen.set(false);
     markSwarmHandled();
-    if (inspectorOpen()) animatePanelLayout(inspectorPanelRef);
-    inspectorOpen.set(false);
+    setInspectorOpenAnimated(false);
     inspectorExpanded.set(false);
     rightPanePinned.set(false);
   };
@@ -1981,18 +1981,15 @@ export function AppShell(props: AppShellProps) {
   const selectWorkbenchMode = (mode: RightWorkbenchMode) => {
     overviewOpen.set(false);
     if (mode === "browser") {
-      if (!inspectorOpen()) animatePanelLayout(inspectorPanelRef);
       showBrowser();
       return;
     }
     if (mode === "terminal") {
-      if (!inspectorOpen()) animatePanelLayout(inspectorPanelRef);
       openTerminal();
       return;
     }
-    if (!inspectorOpen()) animatePanelLayout(inspectorPanelRef);
     inspectorMode.set(mode);
-    inspectorOpen.set(true);
+    setInspectorOpenAnimated(true);
   };
 
   const toggleWorkbench = () => {
@@ -2332,7 +2329,7 @@ export function AppShell(props: AppShellProps) {
   props.slotObserver?.onSlotControlsReady?.({
     openRightPaneTab: (slotKey) => {
       inspectorMode.set(slotKey);
-      inspectorOpen.set(true);
+      setInspectorOpenAnimated(true);
     },
     closeWorkbench: () => closeWorkbenchWithFocusReturn(),
     openSettingsSection: (slotKey) => openNativeSettingsWindow(slotKey),
@@ -2419,7 +2416,7 @@ export function AppShell(props: AppShellProps) {
     batch(() => {
       terminalMounted.set(true);
       inspectorMode.set("terminal");
-      inspectorOpen.set(true);
+      setInspectorOpenAnimated(true);
       terminalFocusRequest.set(untracked(terminalFocusRequest) + 1);
     });
   };
@@ -2430,7 +2427,7 @@ export function AppShell(props: AppShellProps) {
       terminalSummary.set({ tabCount: 0, runningCount: 0 });
       if (wasOnTerminal) {
         markSwarmHandled();
-        inspectorOpen.set(false);
+        setInspectorOpenAnimated(false);
         inspectorExpanded.set(false);
         rightPanePinned.set(false);
       }
@@ -3040,7 +3037,7 @@ export function AppShell(props: AppShellProps) {
             sideMountNonce.update((n) => n + 1);
           }
           inspectorMode.set("side");
-          inspectorOpen.set(true);
+          setInspectorOpenAnimated(true);
         }}
         workspaceRoot={activeGroup()?.project.workspace}
         hostMediaLoader={props.hostMediaLoader}
@@ -3048,13 +3045,13 @@ export function AppShell(props: AppShellProps) {
         onOpenFile={(filePath, line) => {
           filesTarget.set({ path: filePath, line, requestId: ++fileSelection.id });
           inspectorMode.set("files");
-          inspectorOpen.set(true);
+          setInspectorOpenAnimated(true);
         }}
         onOpenReview={(turnId, filePath) => {
           fileSelection.id++;
           reviewTarget.set({ turnId, path: filePath, requestId: ++targetRequestSeq });
           inspectorMode.set("changes");
-          inspectorOpen.set(true);
+          setInspectorOpenAnimated(true);
         }}
         findOpen={findOpen()}
         findStepSignal={step()}
@@ -3307,8 +3304,7 @@ export function AppShell(props: AppShellProps) {
                   onExpandSidebar: () => {
                     setSidebarCollapsedAnimated(false);
                     if (inspectorVisible() && !sidebarFitsWithInspector()) {
-                      animatePanelLayout(inspectorPanelRef);
-                      inspectorOpen.set(false);
+                      setInspectorOpenAnimated(false);
                     }
                   },
                   onBackToChat: () => leaveWorkspaceSlot(),
@@ -3339,8 +3335,7 @@ export function AppShell(props: AppShellProps) {
                     overviewOpen.set(false);
                     setSidebarCollapsedAnimated(false);
                     if (inspectorVisible() && !sidebarFitsWithInspector()) {
-                      animatePanelLayout(inspectorPanelRef);
-                      inspectorOpen.set(false);
+                      setInspectorOpenAnimated(false);
                     }
                   }}
                   overviewAvailable={overviewAvailable}
@@ -3443,8 +3438,7 @@ export function AppShell(props: AppShellProps) {
       <RightWorkbenchShell
         panelRef={(node) => { inspectorPanelRef = node; }}
         demo={props.demo} metrics={metrics} onCloseDemo={() => {
-          if (inspectorOpen()) animatePanelLayout(inspectorPanelRef);
-          inspectorOpen.set(false);
+          setInspectorOpenAnimated(false);
         }}
         customDiff={props.slots?.diff ? () => props.slots!.diff!(slotProps()) : undefined}
         inspectorDefaultWidth={inspectorDefaultWidth} inspectorMaxWidth={inspectorMaxWidth}
