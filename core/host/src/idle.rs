@@ -54,9 +54,17 @@ impl Host {
     }
     pub(super) fn release_when_unused(&self, input: Release) -> Result<Value> {
         self.generation(&input.expected_generation)?;
-        self.admission()?;
+        let _execution = self.execution()?;
         self.inventory()?;
-        let (digest, _) = self.accepted(&input.request_id, "host.release", &input, "")?;
+        let (digest, previous) = self.accepted(&input.request_id, "host.release", &input, "")?;
+        if let Some(receipt) = previous {
+            if receipt["state"] == "completed" {
+                return Ok(
+                    json!({"requestId":input.request_id,"generation":self.identity.generation,"state":"armed"}),
+                );
+            }
+            return Ok(receipt);
+        }
         if self.stop_admission.release.borrow().is_none() {
             self.stop_admission
                 .release
@@ -218,7 +226,8 @@ fn remote_enabled(config: &Value) -> Result<bool> {
 }
 
 fn background_demand(host: &Host) -> Result<Option<&'static str>> {
-    if super::worktree_catalog::domain::setup_demand(host, None)?
+    if host.stop_admission.busy()
+        || super::worktree_catalog::domain::setup_demand(host, None)?
         || host.swarm_demand(None)?
         || host.journal.deferred_demand(None)
         || host.stop_admission.managed

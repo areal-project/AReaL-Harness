@@ -37,6 +37,12 @@ impl Session {
         let method = text(request, "method")?;
         let params = &request["params"];
         let write = matches!(method, "session.create" | "session.send");
+        let _execution = matches!(
+            method,
+            "session.create" | "session.send" | "interaction.respond" | "turn.stop"
+        )
+        .then(|| self.host.execution())
+        .transpose()?;
         if write && let Some(revision) = params.get("capabilitiesRevision") {
             ensure!(revision.is_string(), "INVALID_PARAMS");
         }
@@ -152,25 +158,18 @@ impl Session {
             _ if write && existing.is_some() => {
                 text(&request["context"], "serviceGeneration")?.into()
             }
-            _ => {
-                if write && command.is_some() {
-                    self.host
-                        .check_send_recovery(&self.project_id(project)?)
-                        .await?;
+            _ => match self.project(project) {
+                Ok((_, generation)) => generation,
+                Err(error)
+                    if write
+                        && error.to_string() == "CORE_UNAVAILABLE"
+                        && let Some(command) = command
+                        && matches!(self.command_record(project, command).await, Ok(None)) =>
+                {
+                    return Err(ProjectUnavailableBeforeAdmission.into());
                 }
-                match self.project(project) {
-                    Ok((_, generation)) => generation,
-                    Err(error)
-                        if write
-                            && error.to_string() == "CORE_UNAVAILABLE"
-                            && let Some(command) = command
-                            && matches!(self.command_record(project, command).await, Ok(None)) =>
-                    {
-                        return Err(ProjectUnavailableBeforeAdmission.into());
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
+                Err(error) => return Err(error),
+            },
         };
         if write && existing.is_none() {
             NativeSession(self, params["capabilitiesRevision"].as_str()).revalidate(project)?;
@@ -253,9 +252,6 @@ impl Session {
             return self.bound_retry(project, request, &row).await;
         }
         if !matches!(method, "session.open" | "subscription.close") {
-            let id = self.project_id(project)?;
-            self.host.check_send_recovery(&id).await?;
-            self.authorize(Some(project), capability)?;
             if let Some(row) = self
                 .command_record(project, text(request, "commandId")?)
                 .await?

@@ -128,6 +128,7 @@ impl Host {
         {
             return Err(error("invalidRequest", "invalid maintenance parameters"));
         }
+        let _execution = self.execution()?;
         let deadline = Instant::now() + Duration::from_millis(input.timeout_ms);
         let gate = self.gate(id)?;
         let guard = timeout_at(deadline, gate.write())
@@ -140,10 +141,6 @@ impl Host {
             self.generation(generation)?;
         }
         self.admission()?;
-        self.reconcile_pending_blockers_locked(id, &input.request_id)
-            .await?;
-        self.check_pending(id, &input.request_id, PendingIntent::RuntimeDrain)
-            .await?;
         let instance = Self::service_id(&self.slots.borrow()[id].registration);
         let command = RuntimeDrain {
             request_id: input.request_id.clone(),
@@ -362,12 +359,7 @@ mod tests {
                 "serviceId":service,"serviceGeneration":old,"previousRuntimeEpoch":"old",
                 "strategy":"ifIdle","state":"settlementIncomplete","cleanupConfirmed":false});
             host.save(&original, "digest", &pending).unwrap();
-            // 缺少停止或替代证据时，空闲轮换仍不可重放。
-            assert!(
-                host.check_pending("project", "next", PendingIntent::RuntimeDrain)
-                    .await
-                    .is_err()
-            );
+            assert_eq!(host.receipt(&original).unwrap().unwrap().receipt, pending);
             if scenario != "cancel" {
                 storage::write(
                     &directory.join("service.json"),
@@ -381,9 +373,6 @@ mod tests {
                     }),
                 )
                 .unwrap();
-                host.check_pending("project", "next", PendingIntent::RuntimeDrain)
-                    .await
-                    .unwrap();
             }
             let stop = || Stop {
                 request_id: uuid::Uuid::new_v4().to_string(),
