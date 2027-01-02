@@ -198,6 +198,26 @@ impl Host {
             Ok(None)
         }
     }
+    // 与后台保活不同，Host 停机可以跨代恢复持久化的等待和关闭意图。
+    pub(super) fn swarm_blocks_host_stop(&self) -> Result<bool> {
+        let Some(b) = self.enabled_swarm()? else {
+            return Ok(false);
+        };
+        if !b.active.borrow().is_empty()
+            || !b.pending.borrow().is_empty()
+            || !b.closing.borrow().is_empty()
+        {
+            return Ok(true);
+        }
+        // swarm_bus 在换代时清空绑定。尚未重新绑定的回合仍由项目服务原子复核 ifIdle。
+        Ok(b.store.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM swarm_members
+             WHERE service_generation IS NOT NULL AND state!='retired'
+             AND (state='working' OR active_turn_id IS NOT NULL OR blocked_reason='permission_pending'))",
+            [],
+            |r| r.get(0),
+        )?)
+    }
     pub(super) fn swarm_demand(&self, project: Option<&str>) -> Result<bool> {
         let Some(b) = self.enabled_swarm()? else {
             return Ok(false);

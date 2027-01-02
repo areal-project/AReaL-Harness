@@ -83,6 +83,54 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn if_idle_refuses_swarm_delivery_then_running_member_turn() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let (id, peer) = f.open_swarm(false).await;
+            let feed = f.swarm_feed(&id).await;
+            let host = f.host.clone();
+            let send = tokio::task::spawn_local(async move {
+                host.swarm_request(
+                    &swarm::Feed::default(),
+                    "swarm.member.send",
+                    &json!({"swarmId":id,"memberId":"coordinator","text":"work"}),
+                )
+                .await
+                .unwrap()
+            });
+            f.call("areal/thread/inspect")
+                .await
+                .reply(inspection(None, false));
+            let submit = f.call("areal/turn/submit").await;
+            let assert_blocked = async |host: &Host| {
+                let receipt = crate::server::tests::stop_if_idle(host).await;
+                assert_eq!(receipt["state"], "blocked");
+                assert_eq!(receipt["message"], "Host has active Swarm work");
+                assert_eq!(receipt["projects"], json!([]));
+                host.admission().unwrap();
+            };
+            assert_blocked(&f.host).await;
+            submit.reply(json!({"turn":{"id":"active"}}));
+            f.swarm_refresh(Some("active"), false).await;
+            assert_eq!(send.await.unwrap()["turnId"], "active");
+            assert_eq!(next(&feed).await["state"], "working");
+            assert_blocked(&f.host).await;
+
+            notify(&peer, "areal/interaction/requested");
+            f.call("areal/thread/inspect")
+                .await
+                .reply(inspection(None, false));
+            f.call("areal/interaction/list")
+                .await
+                .reply(json!({"data":[{"status":"pending","requestId":"approval"}]}));
+            assert_eq!(next(&feed).await["blockedReason"], "permission_pending");
+            assert_blocked(&f.host).await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn swarm_reconnect_observes_active_turn_then_reattaches_after_completion() {
     tokio::task::LocalSet::new()
         .run_until(async {

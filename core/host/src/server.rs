@@ -5178,7 +5178,7 @@ impl Host {
         }
         // 查询失败必须留在准入之前，否则未结算的停机回执会阻断后续请求。
         let swarm_busy =
-            matches!(input.strategy, StopStrategy::IfIdle) && self.swarm_demand(None)?;
+            matches!(input.strategy, StopStrategy::IfIdle) && self.swarm_blocks_host_stop()?;
         let schedule_busy =
             matches!(input.strategy, StopStrategy::IfIdle) && self.global_schedule_busy()?;
         let (digest, _) = self.accepted(&input.request_id, "host.stop", &input, "")?;

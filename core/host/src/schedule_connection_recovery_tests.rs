@@ -26,11 +26,12 @@ impl Drop for Boundary {
 }
 
 pub(super) async fn boundary(first_status_delay: Duration) -> Boundary {
-    boundary_with_launch(first_status_delay, |_| None).await
+    boundary_with_launch(first_status_delay, None, |_| None).await
 }
 
 async fn boundary_with_launch(
     first_status_delay: Duration,
+    active_turn: Option<&'static str>,
     prepare: impl FnOnce(&Host) -> Option<areal_local_service::LaunchSpec>,
 ) -> Boundary {
     let root = tempfile::tempdir_in("/tmp").unwrap();
@@ -125,6 +126,11 @@ async fn boundary_with_launch(
                     if value["method"]=="initialized" {continue;}
                     let result=match value["method"].as_str().unwrap() {
                         "initialize"=>{initialized.set(initialized.get()+1);json!({"capabilities":{}})},
+                        "areal/server/status" if active_turn.is_some()=>json!({
+                            "activeTurns":[{"threadId":"chat","turnId":active_turn}],
+                            "activeTasks":0,"activeGoals":[],"pendingQueueItems":0,
+                            "lifecycle":active_turn_lifecycle()
+                        }),
                         "areal/server/status" if model.is_some()=>json!({"configuration":{"modelRevision":model}}),
                         "areal/server/status" | "areal/server/drain" => json!({"restartSafe":true}),
                         "areal/capabilities" | "areal/task/host/ready"=>json!({}),
@@ -175,6 +181,26 @@ async fn boundary_with_launch(
                             stop_operations: 1,
                         },
                     },
+                    Request::StopOperation {
+                        version: 1,
+                        generation,
+                        cancel: false,
+                        request_id,
+                    } if active_turn.is_some() && generation == service.identity.generation => {
+                        observed.borrow_mut().push(request_id.clone());
+                        Response::Operation {
+                            operation: Box::new(StopOperation {
+                                version: 1,
+                                request_id,
+                                generation,
+                                service_id: service.identity.service_id,
+                                cancel: false,
+                                state: StopOperationState::Blocked,
+                                message: None,
+                                lifecycle: Some(active_turn_lifecycle()),
+                            }),
+                        }
+                    }
                     // 已收到原代的停止请求，但在返回受理回执前断开。
                     Request::StopOperation {
                         version: 1,
@@ -202,6 +228,36 @@ async fn boundary_with_launch(
         _locks: locks,
         _root: root,
     }
+}
+
+fn active_turn_lifecycle() -> Value {
+    json!({"version":1,"ifIdle":{"allowed":false,"reasons":[{"code":"activeTurn","count":1}]}})
+}
+
+#[tokio::test]
+async fn if_idle_host_stop_respects_regular_turn_refusal() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = boundary_with_launch(Duration::ZERO, Some("running"), |_| None).await;
+            let host = &fixture.host;
+            assert!(matches!(
+                host.activity().await.projects.as_slice(),
+                [ProjectActivity::Observed {
+                    active_turns: 1,
+                    idle_allowed: false,
+                    ..
+                }]
+            ));
+            let stop = crate::server::tests::stop_if_idle(host).await;
+            assert_eq!(stop["state"], "blocked");
+            let project = &stop["projects"][0]["receipt"];
+            assert_eq!(project["requestId"], fixture.stops.borrow()[0]);
+            assert_eq!(project["strategy"], "ifIdle");
+            assert_eq!(project["lifecycle"], active_turn_lifecycle());
+            host.admission().unwrap();
+            assert_eq!(host.slots.borrow()["project"].state, "ready");
+        })
+        .await;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -393,7 +449,7 @@ async fn controlled_status_recovery_respects_lifecycle_authority() {
 #[tokio::test]
 async fn ready_cli_launch_reuses_fingerprint_after_gui_attaches() {
     tokio::task::LocalSet::new().run_until(async {
-        let fixture = boundary_with_launch(Duration::ZERO, |host| {
+        let fixture = boundary_with_launch(Duration::ZERO, None, |host| {
             let profile = host.home.join("profile");
             let home = host.home.join("gui");
             for directory in [&profile, &home, &host.bin] {

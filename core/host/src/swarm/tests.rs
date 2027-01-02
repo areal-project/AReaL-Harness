@@ -14,6 +14,52 @@ fn fixture() -> Result<(tempfile::TempDir, Rc<Host>, String)> {
     )?;
     Ok((root, host, id))
 }
+
+#[tokio::test]
+async fn if_idle_preserves_dirty_profile_swarms_across_restart() -> Result<()> {
+    let (root, host, open) = fixture()?;
+    let b = host.swarm_bus()?;
+    let closing = b.store.create(
+        &json!({"logicalProjectId":"project","parentThreadId":"other"}),
+        &binding_key(&host, "project")?,
+        &b.generation,
+        false,
+    )?;
+    b.post(&open, &json!({"text":"saved message"}), None)?;
+    b.store
+        .0
+        .execute("UPDATE swarm_members SET state='waiting'", [])?;
+    b.store.0.execute(
+        "UPDATE swarms SET status='closing' WHERE swarm_id=?",
+        [&closing],
+    )?;
+    let before = [b.snapshot(&open, true)?, b.snapshot(&closing, true)?];
+    drop(host);
+
+    let host = super::super::schedules::tests::fixture(root.path());
+    host.gateway.enable_swarm.set(true);
+    assert!(host.swarm_demand(None)?);
+    assert!(crate::activity::idle_allowed(
+        &host.activity().await.projects[0]
+    ));
+    let receipt = crate::server::tests::stop_if_idle(&host).await;
+    assert!(crate::server::completed_stop(&receipt), "{receipt}");
+    drop(host);
+
+    let restarted = super::super::schedules::tests::fixture(root.path());
+    restarted.gateway.enable_swarm.set(true);
+    let b = restarted.swarm_bus()?;
+    assert_eq!(
+        [b.snapshot(&open, true)?, b.snapshot(&closing, true)?],
+        before
+    );
+    assert_eq!(
+        b.store.list(&open, &json!({}), None)?["messages"][0]["text"],
+        "saved message"
+    );
+    Ok(())
+}
+
 #[test]
 fn wal_recovers_posts_and_a_single_replaced_wait() -> Result<()> {
     let (root, host, id) = fixture()?;
@@ -142,6 +188,7 @@ async fn close_stops_pending_wakes_before_waiting_for_in_flight_admission() -> R
             assert_eq!(b.snapshot(&id, false)?["status"], "closing");
             assert!(host.swarm_demand(None)?);
             drop(guard);
+            assert!(host.swarm_blocks_host_stop()?);
             Ok(())
         })
         .await

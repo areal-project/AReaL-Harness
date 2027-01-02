@@ -3350,22 +3350,25 @@ async fn find_pending_blocker_preserves_same_generation_host_stop_block() {
 #[path = "activation_recovery_tests.rs"]
 pub(super) mod activation_recovery;
 
+pub(super) async fn stop_if_idle(host: &Host) -> Value {
+    host.stop_host(Stop {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        expected_generation: host.identity.generation.clone(),
+        strategy: StopStrategy::IfIdle,
+        suppress_scheduling: true,
+        project_id: None,
+        service_generation: None,
+    })
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn bot_command_alone_blocks_idle_host_stop() {
     let root = tempfile::tempdir().unwrap();
     let host = schedules::tests::fixture(root.path());
     let command = host.bots.hold_command();
-    let receipt = host
-        .stop_host(Stop {
-            request_id: uuid::Uuid::new_v4().to_string(),
-            expected_generation: host.identity.generation.clone(),
-            strategy: StopStrategy::IfIdle,
-            suppress_scheduling: true,
-            project_id: None,
-            service_generation: None,
-        })
-        .await
-        .unwrap();
+    let receipt = stop_if_idle(&host).await;
     assert_eq!(receipt["state"], "blocked");
     assert_eq!(receipt["hostBlocked"], true);
     assert_eq!(receipt["projects"], json!([]));
