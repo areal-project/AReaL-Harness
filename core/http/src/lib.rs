@@ -41,6 +41,22 @@ pub fn builder() -> Result<reqwest::ClientBuilder> {
     Ok(reqwest::Client::builder().tls_backend_preconfigured(tls_config(&[])?))
 }
 
+/// Apply credentials after routing headers. Mark raw keys sensitive just like Bearer tokens.
+pub fn provider_auth(
+    request: reqwest::RequestBuilder,
+    key: Option<&str>,
+    raw_api_key: bool,
+) -> Result<reqwest::RequestBuilder> {
+    let Some(key) = key else { return Ok(request) };
+    if !raw_api_key {
+        return Ok(request.bearer_auth(key));
+    }
+    let mut value = reqwest::header::HeaderValue::from_str(key)
+        .map_err(|_| anyhow::anyhow!("invalid model credential"))?;
+    value.set_sensitive(true);
+    Ok(request.header("api-key", value))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

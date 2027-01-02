@@ -728,6 +728,7 @@ pub struct HttpModel {
     endpoint: String,
     name: String,
     key: Option<String>,
+    raw_api_key: bool,
     protocol: ModelProtocol,
     options: ModelOptions,
     audit_directory: Option<std::path::PathBuf>,
@@ -921,6 +922,7 @@ impl HttpModelFactory {
             endpoint,
             name,
             key,
+            raw_api_key: false,
             protocol,
             options: ModelOptions::default(),
             audit_directory: None,
@@ -944,6 +946,24 @@ impl HttpModel {
         protocol: ModelProtocol,
     ) -> Result<Self> {
         HttpModelFactory::default().build(endpoint, name, key, protocol)
+    }
+
+    pub fn with_provider_api(
+        mut self,
+        header: Option<areal_config::models::ApiKeyHeader>,
+        version: Option<&str>,
+    ) -> Result<Self> {
+        self.raw_api_key = header.is_some();
+        if let Some(version) = version {
+            anyhow::ensure!(
+                areal_config::models::valid_api_version(version),
+                "invalid API version"
+            );
+            let mut url = reqwest::Url::parse(&self.endpoint)?;
+            url.query_pairs_mut().append_pair("api-version", version);
+            self.endpoint = url.into();
+        }
+        Ok(self)
     }
 
     pub fn with_presentation_provider(mut self, id: String) -> Self {
@@ -1626,9 +1646,7 @@ impl Model for HttpModel {
                 request = request.headers(custom_headers.clone());
             }
             request = request.header(reqwest::header::CONTENT_TYPE, "application/json");
-            if let Some(key) = &self.key {
-                request = request.bearer_auth(key);
-            }
+            request = areal_http::provider_auth(request, self.key.as_deref(), self.raw_api_key)?;
             RequestCapacity::check_dispatch(&mut audit, audit::DispatchStage::HttpRequest)?;
             audit.value["httpAttempts"] = json!(attempt + 1);
             let result = request.send().await;

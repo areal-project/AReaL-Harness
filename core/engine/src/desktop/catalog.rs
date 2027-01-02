@@ -78,6 +78,8 @@ pub struct ConfiguredModels {
     pub provider_names: BTreeMap<String, String>,
     pub parameters: BTreeMap<(String, String), ModelParameters>,
     pub display_names: BTreeMap<(String, String), String>,
+    pub provider_api:
+        BTreeMap<String, (Option<areal_config::models::ApiKeyHeader>, Option<String>)>,
     pub credential_environments: BTreeMap<(String, String), String>,
     pub default_model: Option<ModelRef>,
 }
@@ -723,6 +725,7 @@ impl Engine {
         let effective_capabilities =
             model::resolved_capabilities(&provider.endpoint, name, capabilities.as_ref());
         let (
+            provider_api,
             responses_websocket,
             responses_prompt_cache,
             chat_prompt_cache,
@@ -757,6 +760,11 @@ impl Engine {
                     .is_some_and(|default| default.provider_id == provider.id),
             };
             (
+                configured
+                    .provider_api
+                    .get(&provider.id)
+                    .cloned()
+                    .unwrap_or_default(),
                 protocol == model::ModelProtocol::Responses
                     && configured.responses_websocket
                     && selected_transport,
@@ -794,6 +802,7 @@ impl Engine {
             Some(crate::desktop::digest(&(
                 (&provider.id, &provider.endpoint, &provider.protocol, name),
                 &credential,
+                &provider_api,
                 (
                     responses_websocket,
                     responses_prompt_cache,
@@ -832,6 +841,8 @@ impl Engine {
         let model = Arc::new(
             factory
                 .build(provider.endpoint.clone(), name.into(), credential, protocol)
+                .map_err(invalid)?
+                .with_provider_api(provider_api.0, provider_api.1.as_deref())
                 .map_err(invalid)?
                 .with_presentation_provider(provider.id.clone())
                 .with_audit_directory(audit_directory)
