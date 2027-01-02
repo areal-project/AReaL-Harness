@@ -39,6 +39,7 @@ export type TurnFileSummaryRowView = {
 export type TurnActivityRowView = {
   kind: "turnActivity";
   activity: ReturnType<typeof turnActivity>;
+  hasAssistantText: boolean;
   text: string;
 };
 
@@ -184,6 +185,7 @@ export class Rows implements ReadonlyListSource<Row> {
     const prior = previous?.generation === this.generation && previous.threadId === this.threadId
       ? previous : undefined;
     const live = prior?.tail;
+    let items: TimelineItem[];
     let finalAssistant: TimelineItem | undefined;
     const schedules = new Map<string, string>();
     const append = (
@@ -210,7 +212,7 @@ export class Rows implements ReadonlyListSource<Row> {
         (message && source && turn === this.tail ? prior?.promoted(snapshot, turn, source, text) : undefined);
       const reply = turn === this.tail && type === "agentMessage" && snapshot.freshness === "fresh";
       if (reply && live && text && old?.text !== text) this.newReply = true;
-      const liveTail = reply && turn.status === "inProgress" && turn.items.at(-1) === source;
+      const liveTail = reply && turn.status === "inProgress" && items.at(-1) === source;
       const pace = smooth && liveTail;
       this.index.set(key, this.rows.length);
       const reusable =
@@ -256,6 +258,8 @@ export class Rows implements ReadonlyListSource<Row> {
     for (const turn of snapshot.turns) {
       let hasToolCalls = false;
       finalAssistant = undefined;
+      items = turn.items;
+      let lastReasoning = -1;
       // Only an answer after the last tool group can close the turn.
       for (let i = turn.items.length - 1; i >= 0; i--) {
         const item = turn.items[i];
@@ -264,8 +268,17 @@ export class Rows implements ReadonlyListSource<Row> {
           hasToolCalls = true;
           break;
         }
-        if (!finalAssistant && kind === "agentMessage" && (item.type === "historyDeferred" || item.text?.trim()))
+        if (kind === "reasoning" && lastReasoning < 0) lastReasoning = i;
+        if (!finalAssistant && kind === "agentMessage" && (item.type === "historyDeferred" || item.text?.trim())) {
           finalAssistant = item;
+          // A streamed answer can reserve its slot before the reasoning summary arrives.
+          // Use the same projected tail for live Markdown and the completed receipt.
+          if (lastReasoning > i) {
+            items = turn.items.slice();
+            items.splice(i, 1);
+            items.splice(lastReasoning, 0, item);
+          }
+        }
       }
 
       let hasEditedFiles = false;
@@ -273,7 +286,7 @@ export class Rows implements ReadonlyListSource<Row> {
 
       if (!hasToolCalls) {
         // 纯文本轮次零额外分配快路径，保障 1,500 轮 / 64 KiB 追加性能不退化。
-        for (const item of turn.items) {
+        for (const item of items) {
           if (item.type === "modelContext") continue;
           const key = JSON.stringify([snapshot.threadId, turn.id, item.id]);
           append(
@@ -286,7 +299,7 @@ export class Rows implements ReadonlyListSource<Row> {
           );
         }
       } else {
-        const groups = groupTurnExecutionItems(turn.items);
+        const groups = groupTurnExecutionItems(items);
         const groupByFirstId = new Map<string, ExecutionGroup>();
         const consumedIds = new Set<string>();
         for (const group of groups) {
@@ -317,7 +330,7 @@ export class Rows implements ReadonlyListSource<Row> {
           }
         }
 
-        for (const item of turn.items) {
+        for (const item of items) {
           const itemKind = item.originalType ?? item.type;
           if (itemKind === "reasoning") {
             const key = JSON.stringify([snapshot.threadId, turn.id, item.id]);
@@ -401,6 +414,7 @@ export class Rows implements ReadonlyListSource<Row> {
           {
             kind: "turnActivity",
             activity,
+            hasAssistantText: !!finalAssistant && finalAssistant.type !== "historyDeferred",
             text: turnActivitySearchText(activity),
           },
           key,

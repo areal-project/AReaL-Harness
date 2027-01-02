@@ -103,6 +103,7 @@ export function TurnUsagePopover(props: TurnUsagePopoverProps) {
               variant={isOpen ? "secondary" : "ghost"}
               size="xs"
               testID={`chat.usage.trigger.${props.turnId}`}
+              labelClass="text-[11px] font-normal text-muted-foreground hover:text-foreground"
               accessible={true}
               role="button"
               accessibilityLabel={tr("Inspect turn usage")}

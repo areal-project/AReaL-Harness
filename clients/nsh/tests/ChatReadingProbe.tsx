@@ -20,7 +20,25 @@ mount(() => {
     const turns = s.turns.slice();
     const turn = turns.at(-1)!;
     const suffix = action === "burst" ? "\n\nStreaming a long line of Markdown".repeat(15) + "\n\nBurst complete" : " hello";
-    if (action === "attachment") {
+    if (action === "thinking") {
+      turns[turns.length - 1] = { ...turn, items: [
+        { id: "question", type: "userMessage", text: "Check the guide" },
+        { id: "local", type: "agentMessage", text: "Checking the guide." },
+        { id: "thought", type: "reasoning", text: "", summary: ["Reviewing files", "Reading the guide"] },
+        { id: "read", type: "dynamicToolCall", tool: "fs_read", text: "", status: "inProgress" },
+      ] };
+    } else if (action === "append" && turn.items.at(-1)?.id === "read") {
+      turns[turns.length - 1] = { ...turn, items: [
+        ...turn.items.slice(0, -1), { ...turn.items.at(-1)!, status: "completed", success: true },
+        { id: "host", type: "agentMessage", text: "   " },
+      ] };
+    } else if (action === "append" && turn.items.at(-2)?.id === "read") {
+      turns[turns.length - 1] = { ...turn, items: [
+        ...turn.items.slice(0, -1), { id: "host", type: "agentMessage", text: "Found it." },
+      ] };
+    } else if (action === "retry") {
+      turns[turns.length - 1] = { ...turn, modelRetry: { retry: 2, delayMs: 500 } };
+    } else if (action === "attachment") {
       turns.push({ id: "20", status: "completed", items: [{ id: "u", type: "userMessage", text: "",
         content: [{ type: "file", name: "outline.pdf" }] }] });
     } else if (action === "review") {
@@ -37,7 +55,7 @@ mount(() => {
     <Window id="main" title="Reading">
       <View style={{ flex: 1 }}>
         <View style={{ flexDirection: "row" }}>
-          {["append", "burst", "send", "switch", "review", "attachment"].map(action => <Button testID={action} onPress={() => update(action)}>{action}</Button>)}
+          {["append", "burst", "send", "switch", "review", "attachment", "thinking", "retry"].map(action => <Button testID={action} onPress={() => update(action)}>{action}</Button>)}
         </View>
         <Transcript snapshot={snapshot} publish={snapshot.set} fail={(s) => { throw Error(s); }}
           workflow={new ExistingThreadWorkflow(adapter, "p", "thread")}

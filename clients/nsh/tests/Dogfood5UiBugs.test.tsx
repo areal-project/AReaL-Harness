@@ -42,7 +42,33 @@ test("Marks #4 & #5: Composer queue dock omits 'Queued (N)' header and 'Pause' b
   expect(texts.some((t) => /^Queued\s*\(/.test(t))).toBe(false);
   expect(texts.some((t) => t === "Pause" || t === "Resume")).toBe(false);
 
+  const secondary = ["up", "down", "edit", "delete"];
+  for (const action of secondary) {
+    expect(app.viewStyle(`id:composer.queue.${action}.q-1`)?.effectiveOpacity).toBe(0);
+  }
+  const steer = "id:composer.queue.steer.q-1";
+  expect(app.viewStyle(steer)?.effectiveOpacity).toBe(1);
+  const resting = app.layout(steer);
+  const steerColor = () => app.spanStyle(steer + " >> text:Steer").color;
+  const foreground = app.spanStyle("text:First queued follow-up").color;
+  expect(steerColor()).toBe(app.spanStyle("text:1").color);
   if (OUT) await app.screenshot(`${OUT}/marks4-5-composer-queue-dark.png`);
+
+  await app.keyboard.press("tab");
+  expect(app.viewStyle("id:composer.queue.down.q-1")?.effectiveOpacity).toBe(1);
+  await app.keyboard.press("tab");
+  await app.keyboard.press("tab");
+  expect(steerColor()).toBe(foreground);
+  await app.keyboard.press("tab");
+  expect(app.viewStyle("id:composer.queue.delete.q-1")?.effectiveOpacity).toBe(1);
+  await app.hover("id:composer.queue.item.q-1");
+  for (const action of ["down", "edit", "delete"]) {
+    expect(app.viewStyle(`id:composer.queue.${action}.q-1`)?.effectiveOpacity).toBe(1);
+    expect(app.viewStyle(`id:composer.queue.${action}.q-2`)?.effectiveOpacity).toBe(0);
+  }
+  await app.hover(steer);
+  expect(steerColor()).toBe(foreground);
+  expect(app.layout(steer)).toEqual(resting);
 
   // Verify per-row reorder, inline edit, steer, and delete actions all still work cleanly
   await app.press("id:composer.queue.down.q-1");

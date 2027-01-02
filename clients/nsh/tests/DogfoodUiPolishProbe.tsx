@@ -59,6 +59,7 @@ function GhostBarsAndTableScene() {
           status: "completed", success: true, arguments: { path },
         })),
         ...fixtureTurn.items.filter((item) => item.id === "answer"),
+        { id: "thought", type: "reasoning", text: "", summary: ["Drafting the answer"] },
       ],
     }] : [
       {

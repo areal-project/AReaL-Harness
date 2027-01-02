@@ -19,6 +19,7 @@ import type { TimelineTurn } from "./types";
 export type TurnActivityLineProps = {
   rowKey: string;
   turn?: TimelineTurn;
+  hasAssistantText?: boolean;
   failureOverride?: ReturnType<typeof turnFailure>;
   expandedFailures: KeyedStore<boolean>;
   reducedMotion?: boolean;
@@ -42,7 +43,7 @@ export function TurnActivityLine(props: TurnActivityLineProps) {
         const failureExpanded = Boolean(props.expandedFailures.get(props.rowKey));
 
         const hasLiveRow = Boolean(
-          showsWorking(activity?.status) || activity?.liveCompaction || activity?.retry,
+          (showsWorking(activity?.status) && !props.hasAssistantText) || activity?.liveCompaction || activity?.retry,
         );
         const hasMetaBadges = Boolean(
           (activity?.compactions.length ?? 0) > 0 || activity?.interruption,

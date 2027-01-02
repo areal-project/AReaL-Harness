@@ -4,10 +4,13 @@ import { Image, Text, View, colorScheme } from "nsh";
 import { Button } from "nsh/base";
 import { computeImageDisplaySize, type LocalImage } from "../../../client-ts/src/composer-session/index.ts";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
+import { withHexAlpha } from "../../ui-kit/material";
 import { tr } from "../../shared/i18n";
 
 // Reserve identical padding and spacing while ownership moves from draft to live transcript.
-export function userBubbleStyle(backgroundColor: string, borderColor?: string) {
+export function userBubbleStyle(scheme: "light" | "dark", matched = false) {
+  const palette = surfacePalette(scheme);
+  const fill = scheme === "dark" ? withHexAlpha(palette.text, "24") : palette.userBubble;
   return {
     maxWidth: "76%",
     borderRadius: 18,
@@ -15,8 +18,9 @@ export function userBubbleStyle(backgroundColor: string, borderColor?: string) {
     paddingRight: 14,
     paddingTop: 10,
     paddingBottom: 10,
-    backgroundColor,
-    ...(borderColor ? { borderWidth: tokens.border.standard, borderColor } : {}),
+    backgroundColor: matched ? palette.accent : fill,
+    borderWidth: tokens.border.standard,
+    borderColor: matched ? palette.accent : palette.userBorder,
     gap: 8,
   } as const;
 }

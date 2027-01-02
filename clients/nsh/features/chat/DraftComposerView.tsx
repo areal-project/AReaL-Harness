@@ -117,10 +117,7 @@ export function FirstMessageBubble(props: { preview: FirstMessagePreview }) {
       <View class="flex-row justify-end">
         <View
           testID="draft.preview"
-          style={userBubbleStyle(
-            surfacePalette(colorScheme()).userBubble,
-            surfacePalette(colorScheme()).userBorder,
-          )}
+          style={userBubbleStyle(colorScheme())}
         >
           {brief ? <SwarmBadge /> : null}
           {props.preview.text ? <Text style={{ color: surfacePalette(colorScheme()).text, fontSize: tokens.typography.body, lineHeight: 21, numberOfLines: 6 }}>{brief || props.preview.text}</Text> : null}

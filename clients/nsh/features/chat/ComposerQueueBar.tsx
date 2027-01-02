@@ -72,9 +72,13 @@ export function ComposerQueueBar(props: {
     const currentEditing = editingId();
 
     const fused = Boolean(props.fused);
+    const secondaryActions = fused
+      ? `flex-row items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 ${SUBTLE_OPACITY_TRANSITION}`
+      : "flex-row items-center gap-0.5";
+    const steerTone = fused ? "text-muted-foreground group-hover:text-foreground group-focus:text-foreground" : undefined;
     const inner = (
       <View
-        class={fused ? "px-2.5 py-1.5 gap-0.5" : "p-1.5 gap-1"}
+        class={fused ? "px-2.5 py-2 gap-0.5" : "p-1.5 gap-1"}
       >
         {rows.length > 3 ? <Text class="text-xs text-muted-foreground">{tr("Queued ({0})", rows.length)}</Text> : null}
         <Scroll class="max-h-[180px]">
@@ -207,61 +211,61 @@ export function ComposerQueueBar(props: {
 
                   <View
                     testID={`composer.queue.actions.${item.id}`}
-                    class={
-                      fused
-                        ? `flex-row items-center gap-0.5 shrink-0 opacity-40 hover:opacity-100 group-hover:opacity-100 focus-within:opacity-100 ${SUBTLE_OPACITY_TRANSITION}`
-                        : "flex-row items-center gap-0.5 shrink-0"
-                    }
+                    class="flex-row items-center gap-0.5 shrink-0"
                   >
+                    <View class={secondaryActions}>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        iconOnly
+                        testID={`composer.queue.up.${item.id}`}
+                        accessibilityLabel={tr("Move up")}
+                        disabled={locked || reorderDisabled || idx === 0}
+                        onPress={() => swapWith(idx - 1)}
+                      >
+                        <Icon icon={ArrowUp} size={12} class={iconClassFor(scheme, "muted")} />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        iconOnly
+                        testID={`composer.queue.down.${item.id}`}
+                        accessibilityLabel={tr("Move down")}
+                        disabled={locked || reorderDisabled || idx === pending.length - 1}
+                        onPress={() => swapWith(idx + 1)}
+                      >
+                        <Icon
+                          icon={ArrowDown}
+                          size={12}
+                          class={iconClassFor(scheme, "muted")}
+                        />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        iconOnly
+                        testID={`composer.queue.edit.${item.id}`}
+                        accessibilityLabel={
+                          editable ? tr("Edit queued message") : tr("Cannot edit attachments or truncated item")
+                        }
+                        tooltip={
+                          <Tooltip>
+                            {editable
+                              ? tr("Edit queued message")
+                              : tr("Items with attachments or truncated text cannot be edited inline")}
+                          </Tooltip>
+                        }
+                        disabled={locked || !editable}
+                        onPress={() => startEdit(item.id, queueItemEditText(item), q!.revision)}
+                      >
+                        <Icon icon={Pencil} size={12} class={iconClassFor(scheme, "muted")} />
+                      </Button>
+                    </View>
                     <Button
                       variant="ghost"
                       size="xs"
-                      iconOnly
-                      testID={`composer.queue.up.${item.id}`}
-                      accessibilityLabel={tr("Move up")}
-                      disabled={locked || reorderDisabled || idx === 0}
-                      onPress={() => swapWith(idx - 1)}
-                    >
-                      <Icon icon={ArrowUp} size={12} class={iconClassFor(scheme, "muted")} />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      iconOnly
-                      testID={`composer.queue.down.${item.id}`}
-                      accessibilityLabel={tr("Move down")}
-                      disabled={locked || reorderDisabled || idx === pending.length - 1}
-                      onPress={() => swapWith(idx + 1)}
-                    >
-                      <Icon
-                        icon={ArrowDown}
-                        size={12}
-                        class={iconClassFor(scheme, "muted")}
-                      />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      iconOnly
-                      testID={`composer.queue.edit.${item.id}`}
-                      accessibilityLabel={
-                        editable ? tr("Edit queued message") : tr("Cannot edit attachments or truncated item")
-                      }
-                      tooltip={
-                        <Tooltip>
-                          {editable
-                            ? tr("Edit queued message")
-                            : tr("Items with attachments or truncated text cannot be edited inline")}
-                        </Tooltip>
-                      }
-                      disabled={locked || !editable}
-                      onPress={() => startEdit(item.id, queueItemEditText(item), q!.revision)}
-                    >
-                      <Icon icon={Pencil} size={12} class={iconClassFor(scheme, "muted")} />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="xs"
+                      class={fused ? "group" : undefined}
+                      labelClass={steerTone}
                       testID={`composer.queue.steer.${item.id}`}
                       disabled={locked}
                       tooltip={<Tooltip>{turnId ? tr("Steer current turn with this message now") : tr("Send now")}</Tooltip>}
@@ -272,21 +276,23 @@ export function ComposerQueueBar(props: {
                       <Icon
                         icon={CornerDownLeft}
                         size={12}
-                        class={iconClassFor(scheme, "default")}
+                        class={steerTone ?? iconClassFor(scheme, "default")}
                       />
                       {turnId ? tr("Steer") : tr("Send now")}
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      iconOnly
-                      testID={`composer.queue.delete.${item.id}`}
-                      accessibilityLabel={tr("Delete queued message")}
-                      disabled={locked}
-                      onPress={() => props.onEdit({ kind: "delete", id: item.id })}
-                    >
-                      <Icon icon={Trash2} size={12} class={iconClassFor(scheme, "muted")} />
-                    </Button>
+                    <View class={secondaryActions}>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        iconOnly
+                        testID={`composer.queue.delete.${item.id}`}
+                        accessibilityLabel={tr("Delete queued message")}
+                        disabled={locked}
+                        onPress={() => props.onEdit({ kind: "delete", id: item.id })}
+                      >
+                        <Icon icon={Trash2} size={12} class={iconClassFor(scheme, "muted")} />
+                      </Button>
+                    </View>
                   </View>
                 </View>
               );
@@ -304,7 +310,7 @@ export function ComposerQueueBar(props: {
                     ) : null}
                     <View
                       testID={`composer.queue.item.${item.id}`}
-                      class={`group rounded-md px-1.5 py-0.5 hover:bg-nav-hover ${SUBTLE_COLOR_TRANSITION}`}
+                      class={`group rounded-md px-1.5 py-1 hover:bg-nav-hover ${SUBTLE_COLOR_TRANSITION}`}
                     >
                       {rowBody}
                     </View>

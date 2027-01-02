@@ -31,6 +31,38 @@ test("message promotion keeps both list keys while actions follow persisted ids"
   expect(new Rows({ ...live("other", "Hi"), generation: 2 }, a).at(1).renderKey === a.at(1).renderKey).toBe(false);
 });
 
+test("late reasoning precedes the live and completed answer without mutating the source or row identity", () => {
+  const snapshot = live("answer", "Done");
+  const turn = snapshot.turns[0];
+  for (const id of ["first", "second"]) {
+    turn.items.push({ id, type: "reasoning", text: "", summary: [id] });
+  }
+  const active = new Rows(snapshot);
+  const done = new Rows({ ...snapshot, turns: [{ ...turn, status: "completed" }] }, active);
+  expect(turn.items.map(item => item.id)).toEqual(["answer-u", "answer", "first", "second"]);
+  expect(active.rows.map(row => row.itemId)).toEqual(["answer-u", "first", "second", "answer", "__activity"]);
+  expect(done.rows.map(row => row.itemId)).toEqual(["answer-u", "first", "second", "answer"]);
+  expect(done.at(3).isFinalAssistantInTurn).toBe(true);
+  expect(done.at(3).renderKey).toBe(active.at(3).renderKey);
+  for (const [index, row] of done.rows.entries()) expect(done.index.get(row.rowKey)).toBe(index);
+});
+
+test("streaming after a tool keeps both reasoning summaries above the live Markdown through completion", () => {
+  const snapshot = live("answer", "## Notes");
+  const turn = snapshot.turns[0];
+  turn.items.splice(1, 0,
+    { id: "plan", type: "reasoning", text: "", summary: ["Inspect files"] },
+    { id: "read", type: "dynamicToolCall", tool: "fs_read", text: "", status: "completed", success: true },
+  );
+  turn.items.push({ id: "result", type: "reasoning", text: "", summary: ["Summarize findings"] });
+  const active = new Rows(snapshot);
+  expect(active.rows.map(row => row.itemId)).toEqual(["answer-u", "plan", "read", "result", "answer", "__activity"]);
+  expect(active.at(4).live).toBe(true);
+  const done = new Rows({ ...snapshot, turns: [{ ...turn, status: "completed" }] }, active);
+  expect(done.rows.map(row => row.renderKey)).toEqual(active.rows.slice(0, -1).map(row => row.renderKey));
+  expect(done.at(4).live).toBe(false);
+});
+
 test("native list promotes user and assistant without remounting either cell", async () => {
   const app = await open("./ChatKeyProbe.tsx", { platform: "macos", width: 640, height: 420 });
   await app.waitFor("local-agentMessage");
@@ -43,6 +75,40 @@ test("native list promotes user and assistant without remounting either cell", a
 
 const openReading = () => open("./ChatReadingProbe.tsx", { platform: "macos", width: 840, height: 500, reducedMotion: false });
 const pill = "id:chat.newMessages", jump = "id:chat.jumpToBottom";
+
+test("reasoning disclosure keeps accessible actions and expands the full summary", async () => {
+  const app = await openReading();
+  await app.press("id:thinking");
+  const toggle = "id:reasoning.toggle.chat.turn/17/thought";
+  await app.waitFor(toggle);
+  for (const [step, expanded] of [false, true, false].entries()) {
+    if (step) await app.press(toggle);
+    const label = expanded ? "Hide" : "Show";
+    expect(app.accessibility(toggle)?.name).toBe(label);
+    expect(app.accessibility(toggle)?.expanded).toBe(expanded);
+    expect(app.texts().includes(label)).toBe(false);
+    expect(app.texts()).toContain("Reviewing files");
+    expect(app.texts().includes("Reading the guide")).toBe(expanded);
+  }
+});
+
+test("thinking survives pre-tool commentary, a tool and blank text, then yields to prose without hiding retries", async () => {
+  const app = await openReading();
+  await app.waitFor("id:chat.turn/17/local");
+  await app.press("id:thinking");
+  await app.waitFor("id:tool.toggle.read");
+  expect(app.texts()).toContain("Checking the guide.");
+  expect(app.texts()).toContain("Thinking…");
+  await app.press("id:append");
+  await app.waitUntil(() => !app.texts().includes("Running"));
+  expect(app.texts()).toContain("Thinking…");
+  await app.press("id:append");
+  await app.waitFor("id:chat.turn/17/host");
+  expect(app.texts()).toContain("Found it.");
+  expect(app.texts().includes("Thinking…")).toBe(false);
+  await app.press("id:retry");
+  await app.waitUntil(() => app.texts().some(t => t.includes("Retrying (attempt 2")));
+});
 
 for (const resume of [false, true]) test("stream follows " + (resume ? "after unread press" : "at bottom"), async () => {
   const app = await openReading();
