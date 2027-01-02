@@ -80,13 +80,13 @@ import {
 } from "./advancedController";
 import { FirstMessageBubble } from "./DraftComposerView";
 import { sentPreview } from "./composer/draft";
-import { ThreadOutbox, threadOutbox } from "./composer/outgoing";
+import { ThreadOutbox, threadOutbox, publishedMessages } from "./composer/outgoing";
 import {
   commitOptimisticSendTransaction,
   projectOptimisticTranscript,
 } from "./composer/optimisticSend";
 import { messageReceipt } from "./composer/controller";
-import { canCapture, canDispatch, composerActions, configurationRevision, ownsDraftRevision, pendingMessage, previewMatches } from "../../../client-ts/src/composer-session/index.ts";
+import { canCapture, canDispatch, deferredCapture, composerActions, configurationRevision, ownsDraftRevision, pendingMessage, previewMatches } from "../../../client-ts/src/composer-session/index.ts";
 import { promptText, type Selection, type TranscriptAnchor } from "./advancedProjection";
 import { ForkErrorNotice, ForkUnknownNotice } from "./ForkActionAndInheritedHeader";
 import { ModelTrajectoryInspector } from "./ModelTrajectoryInspector";
@@ -369,10 +369,20 @@ export function ChatFeature(props: ChatFeatureProps) {
   const threadScope = shellHost?.authority?.() && scopeKey(shellHost, props, props.threadId);
   const outgoing = threadScope ? threadOutbox(threadScope) : undefined;
   const turns = outgoing ?? new ThreadOutbox();
+  const outbox = props.store?.mutateDraft
+    ? deferredDraft(props.store, props.projectId, props.threadId)
+    : undefined;
+  const changes = signal(0);
   const localRows = signal(turns.rows);
   const frame = computed(() => {
     localRows();
-    return turns.frame(reading());
+    changes();
+    const local = turns.frame(reading());
+    const saved = outbox?.frame();
+    return {
+      optimistic: local.optimistic ?? saved?.optimistic,
+      queuedMessages: [...local.queuedMessages, ...(saved?.queuedMessages ?? [])],
+    };
   });
   // Only the transcript sees the local bubble. Turn controls always use the live snapshot.
   const transcript = computed(() => projectOptimisticTranscript(reading(), frame().optimistic));
@@ -518,10 +528,6 @@ export function ChatFeature(props: ChatFeatureProps) {
     return inspected ?? projected;
   };
 
-  const outbox = props.store?.mutateDraft
-    ? deferredDraft(props.store, props.projectId, props.threadId)
-    : undefined;
-  const changes = signal(0);
   const gate = signal("");
   const deferredBusy = () => {
     changes();
@@ -954,6 +960,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     batch(() => {
       reading.set(next);
       turns.project(next);
+      if (outbox?.hasRows && next.freshness === "fresh") outbox.reconcile(publishedMessages(next));
       const stopError = turns.takeStopError();
       if (stopError) error.set(stopError);
     });
@@ -1029,11 +1036,11 @@ export function ChatFeature(props: ChatFeatureProps) {
   let disposed = false;
   const unsubscribeDeferred = outbox?.subscribe(draft => {
     if (disposed) return;
-    changes.update(value => value + 1);
-    if (!draft || workflow.currentDraftRevision() >= draft.revision) return;
-    localMutationSeq++;
-    workflow.setDraftRevision(draft.revision);
     batch(() => {
+      changes.update(value => value + 1);
+      if (!draft || workflow.currentDraftRevision() >= draft.revision) return;
+      localMutationSeq++;
+      workflow.setDraftRevision(draft.revision);
       composerState.set(composer.setDraft(draft.text));
       attachments.set(draft.attachments ?? []);
       pendingUploads.set(draft.files ?? []);
@@ -1909,27 +1916,40 @@ export function ChatFeature(props: ChatFeatureProps) {
   const threadCapture = () => Boolean(composerReady() && outgoing && effectiveConfig() && !props.demo &&
     stageAComposer?.submissions.key === threadScope &&
     (shellHost?.authority?.() ? scopeKey(shellHost, props, props.threadId) === threadScope : snapshot().freshness === "stale"));
+  const ordinaryDeferred = (steer: boolean, hasQuotes: boolean) => {
+    const state = cold();
+    return !!state && !props.demo && !outbox?.exclusive && deferredCapture({
+      blocked: !!state.blocked || !!restoring,
+      local: state.local,
+      live: threadCapture() && outbox?.rejectedSelectionRevision !== workflow.currentDraftRevision(),
+      configureLocked: !!threadScope && Submissions.configuring(threadScope),
+      hasFiles: fileCount() > 0, hasQuotes, steer, delta: !!outbox?.delta,
+    });
+  };
   const available = (localCapture = false) => {
     const snap = snapshot(), state = cold(), config = effectiveConfig();
     if (threadScope && shellHost?.authority?.() && scopeKey(shellHost, props, props.threadId) !== threadScope) return false;
-    if (worktreeBlocked() || deferredBusy() || snap.desktop?.archived || snap.writable === false ||
+    if (deferredBusy() && (!localCapture || outbox?.exclusive)) return false;
+    if (worktreeBlocked() || snap.desktop?.archived || snap.writable === false ||
         (config && !isPlan(config) && (config.readOnly || config.profile?.readOnly || config.options?.readOnly))) return false;
     // An interrupted connection can keep a previously writable editor. Dispatch still needs a fresh lease.
     if (localCapture && snap.freshness === "stale" && snap.writable === true && dispatchBlocked())
       return !outbox?.delta && !props.coldProject?.summary?.desktop?.archived;
-    if (state?.readOnly || (state && !threadCapture() && shellHost?.authority?.() &&
+    if (state?.readOnly || (state && !localCapture && !threadCapture() && shellHost?.authority?.() &&
         Submissions.busy(scopeKey(shellHost, props, props.threadId)))) return false;
     if (!composerReady() && outgoing?.opening) return openingCreation();
     return snap.canSend || state?.local === true;
   };
   const inputBlocked = (localCapture = false) => disposed || stoppingTurn() || !props.capabilities.canSend ||
     !available(localCapture) || sending() || picking() || configuring() ||
-    submissionPending()?.operation === "configure" || sidePending() || compactPending();
+    submissionPending()?.operation === "configure" || (threadScope && Submissions.configuring(threadScope)) ||
+    sidePending() || compactPending();
   const dispatchBlocked = () => !canDispatch(localRows(), Boolean(submissionPending()), snapshot().pendingUnknownCount);
   const sendBlocked = () => inputBlocked() || dispatchBlocked();
   const captureAllowed = () => {
     const state = composerState();
-    const ordinary = threadCapture() && !goalMode() && !props.swarm?.direct(props) &&
+    const plain = ordinaryDeferred(false, !!advancedChat?.captureReferences().conversationQuotes.length);
+    const ordinary = (plain || (threadCapture() && !deferredBusy())) && !goalMode() && !props.swarm?.direct(props) &&
       !/^\/(?:side|btw|compact|swarm)(?:\s|$)/.test(state.draft.trimStart());
     return canCapture({
       hasContent: Boolean(state.draft.trim() || attachments().length || pastedBlocks().length || pendingUploads().length),
@@ -2214,8 +2234,10 @@ export function ChatFeature(props: ChatFeatureProps) {
     const hasQuotes = Boolean(capturedQuotes && capturedQuotes.conversationQuotes.length > 0);
     const settings = cold();
     const commands = props.adapter.deferred?.();
-    if (settings?.local && !hasQuotes && commands && outbox && !dispatchBlocked() &&
-        !localRows().some(row => row.status === "waiting")) {
+    const steer = (overrideBusyMode ?? busyMode()) === "steer" && !/^\/[A-Za-z0-9_-]/.test(messageText.trimStart());
+    const plain = ordinaryDeferred(steer && !!(runningTurn() || turns.acceptedTurn || turns.pendingStart), hasQuotes);
+    if (settings && commands && outbox && (plain || (settings.local && !hasQuotes && !dispatchBlocked() &&
+        !localRows().some(row => row.status === "waiting")))) {
       if (restoring || (outbox.delta && settings.expectedConfigRevision === undefined)) {
         gate.set(
           tr("Waiting for conversation settings. Your draft is saved. Send again when ready."),
@@ -2228,6 +2250,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         ...(name !== undefined && { name }),
         ...(mimeType && { mimeType }),
       }));
+      error.set("");
       void outbox
         .submit(
           props.adapter,
@@ -2245,6 +2268,8 @@ export function ChatFeature(props: ChatFeatureProps) {
             ...(files.length && { attachments: files }),
           },
           attachments(),
+          plain ? (!runningTurn() && !turns.acceptedTurn && !turns.pendingStart && !frame().optimistic
+            ? "inline" : "queue") : undefined,
         )
         .catch(() => {
           if (!disposed) error.set(tr("Could not save draft"));
@@ -2254,7 +2279,6 @@ export function ChatFeature(props: ChatFeatureProps) {
     if (blockFallback()) return;
     const config = effectiveConfig();
     if (outgoing && config && stageAComposer && !props.demo) {
-      const steer = (overrideBusyMode ?? busyMode()) === "steer" && !/^\/[A-Za-z0-9_-]/.test(messageText.trimStart());
       // 单一同步响应式批次：清空输入框、消费引用并插入本地乐观轮次（含 Frame-0 Working…），消除中间空输入闪烁帧。
       commitOptimisticSendTransaction({
         outgoing,
@@ -2441,8 +2465,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     changes();
     const pending = outbox?.preparation;
     const message = pending
-      ? pending.unknown
-        ? tr("Previous message status unconfirmed")
+      ? pending.slow
+        ? tr("Checking whether your previous message was delivered.")
         : pending.cancelling
           ? tr("Cancelling message…")
           : tr("Preparing message…")
@@ -2466,7 +2490,7 @@ export function ChatFeature(props: ChatFeatureProps) {
         <Text
           style={{
             flex: 1,
-            color: surfacePalette(colorScheme()).muted,
+            color: pending?.slow ? surfacePalette(colorScheme()).warningText : surfacePalette(colorScheme()).muted,
             fontSize: tokens.typography.meta,
           }}
         >

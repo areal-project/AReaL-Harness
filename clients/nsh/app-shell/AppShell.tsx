@@ -413,6 +413,7 @@ function isPendingSend(value: unknown, projectId: string, threadId: string): val
     (value.storedAtMs === undefined || counter(value.storedAtMs)) &&
     (value.receiptSequence === undefined || counter(value.receiptSequence)) &&
     (value.cancelRequested === undefined || typeof value.cancelRequested === "boolean") &&
+    (value.presentation === undefined || value.presentation === "inline" || value.presentation === "queue") &&
     isDeferredMessage(value.message)
   );
 }
@@ -455,6 +456,7 @@ export function createThreadPersistenceStore(
         attachments?: unknown;
         pastedBlocks?: unknown;
         deferred?: unknown;
+        deferredSends?: unknown;
         recalled?: unknown;
       };
       if (typeof parsed.text === "string" && typeof parsed.revision === "number") {
@@ -462,6 +464,9 @@ export function createThreadPersistenceStore(
           text: parsed.text,
           revision: parsed.revision,
           ...(isPendingSend(parsed.deferred, projectId, threadId) && { deferred: parsed.deferred }),
+          ...(Array.isArray(parsed.deferredSends) && {
+            deferredSends: parsed.deferredSends.filter(value => isPendingSend(value, projectId, threadId)),
+          }),
           ...(isDeferredMessage(parsed.recalled) && { recalled: parsed.recalled }),
           // 线上的附件允许省略 MIME 类型，输入卡用空字符串表示未知类型。
           ...(Array.isArray(parsed.attachments) && {
@@ -524,7 +529,18 @@ export function createThreadPersistenceStore(
           mutation.kind === "progress" ||
           mutation.kind === "recall"
         ) {
-          await storage.setItem(key, serializeDraft(updated));
+          try {
+            await storage.setItem(key, serializeDraft(updated));
+          } catch (error) {
+            // Rapid text capture already advanced the editor. Keep that revision and the
+            // unsent text in memory, without ever sending an unrecorded command.
+            if (mutation.kind !== "defer" || mutation.pending.presentation === undefined) throw error;
+            const recovered = applyThreadDraftMutation(updated, {
+              kind: "settle", commandId: mutation.pending.commandId, accepted: false,
+            });
+            memoryDrafts.set(key, recovered);
+            return recovered;
+          }
         } else {
           await storage
             .setItem(key, serializeDraft(updated))

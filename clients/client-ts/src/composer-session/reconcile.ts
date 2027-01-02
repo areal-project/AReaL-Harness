@@ -1,3 +1,7 @@
+export function nextReceiptDelay(previous: number) {
+  return Math.min(3000, previous * 2 + 50);
+}
+
 type Cancel = () => void;
 type Clock = { now(): number; after(ms: number, run: () => void): Cancel };
 type Observer = {
@@ -73,7 +77,7 @@ export class ReceiptReconciler {
       return;
     }
     if (entry.wakePending) return void this.poll(key, commandId, entry);
-    entry.delay = Math.min(3000, entry.delay * 2 + 50);
+    entry.delay = nextReceiptDelay(entry.delay);
     entry.cancel = this.clock.after(entry.delay, () => void this.poll(key, commandId, entry));
   }
 }

@@ -285,6 +285,10 @@ export function deferredCommands(
   current: () => boolean,
 ) {
   const listeners = new Set<(r: RemoteDeferredReceipt) => void>();
+  // Loopback has four recovery slots per connection. A remount may restore many
+  // commands at once. Leave a slot for interactive cancellation and other controls.
+  const waiting: (() => void)[] = [];
+  let reading = 0;
   const commands: DeferredCommands = {
     connectionId,
     async send(projectId, id, params) {
@@ -299,8 +303,17 @@ export function deferredCommands(
     async read(projectId, id, target) {
       identity(projectId, id, target);
       if (!current()) throw notSent();
-      const value = await rpc("command.read", { commandId: id }, { context: { projectId } });
-      return admission(value, id, target, projectId) ? value : receipt(value, id, target);
+      if (reading < 3) reading++;
+      else await new Promise<void>(resume => waiting.push(resume));
+      try {
+        if (!current()) throw notSent();
+        const value = await rpc("command.read", { commandId: id }, { context: { projectId } });
+        return admission(value, id, target, projectId) ? value : receipt(value, id, target);
+      } finally {
+        const resume = waiting.shift();
+        if (resume) resume();
+        else reading--;
+      }
     },
     async cancel(projectId, id, target) {
       identity(projectId, id, target);

@@ -148,6 +148,9 @@ function settle(key: string, p: Pending, r: RemoteCommandResult) {
   return r;
 }
 export class Submissions {
+  static configuring(key: string) {
+    return locks.send(key)?.operation === "configure";
+  }
   static busy(key: string) {
     return Boolean(locks.send(key)) || sideLocks.has(key) || compactLocks.has(key);
   }

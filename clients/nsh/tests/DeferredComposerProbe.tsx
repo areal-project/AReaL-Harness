@@ -1,4 +1,4 @@
-import { mount, signal, View, Text } from "nsh";
+import { host as launch, mount, signal, View, Text } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "nsh-longbridge";
 import { ChatFeature, type ChatComposerHandle } from "../features/chat/ChatFeature";
@@ -49,6 +49,9 @@ let connectionId = "original";
 let ownerThread = "A";
 let connected = true;
 let warm = false;
+const burst = launch.params?.burst;
+const stored = new Map<string, RemoteDeferredReceipt>();
+const submitted = signal<string[]>([]);
 const receipt = () => ({
     commandId: command,
     threadId: ownerThread,
@@ -57,7 +60,7 @@ const receipt = () => ({
     receiptSequence: 3,
 });
 function chat(id: string) {
-    const { host } = createActiveComposerFixture({ threadId: id });
+    const { host } = createActiveComposerFixture({ threadId: id, running: burst === "busy" });
     const open = host.openThread;
     const enabled = id !== "unnegotiated";
     const catalog = makeComposerCatalog({ fullAccessAvailable: true });
@@ -103,6 +106,15 @@ function chat(id: string) {
                   },
                   async send(project, request, params) {
                       ownerThread = params.threadId;
+                      if (burst) {
+                          const value: RemoteDeferredReceipt = {
+                              ...receipt(), commandId: request, storedAtMs: 100 + stored.size,
+                              preparationPhase: burst === "unknown" && !stored.size ? "unknown" : "stored",
+                          };
+                          stored.set(request, value);
+                          submitted.set([...submitted(), params.text]);
+                          return value;
+                      }
                       if (params.attachments?.length) record("name/" + ("name" in params.attachments[0]));
                       if (params.model) record("parameters/" + ("parameters" in params));
                       if (command) record("retry/" + connectionId + "/" + (command !== request));
@@ -123,6 +135,7 @@ function chat(id: string) {
                       return { ...receipt(), preparationPhase: "stored" };
                   },
                   async read(project, request) {
+                      if (burst) return stored.get(request)!;
                       record("read/" + project + "/" + (request === command));
                       return { ...receipt(), preparationPhase: "preparing" };
                   },
@@ -318,6 +331,7 @@ mount(() => (
                 </Button>
             </View>
             <Text class="text-foreground">{log().join(" ")}</Text>
+            {burst ? <Text testID="submitted">{() => submitted().join(",") + "/" + stored.size}</Text> : null}
             {() => chat(thread())}
         </View>
     </Window>

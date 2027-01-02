@@ -20,6 +20,17 @@ export function threadOutbox(key: string) {
   return owner;
 }
 
+export function publishedMessages(snapshot: ReadingSnapshot) {
+  const turns = new Set<string>();
+  const queue = new Set(snapshot.desktop?.queue?.items.map(item => item.id));
+  for (const turn of snapshot.turns) {
+    turns.add(turn.id);
+    for (const item of turn.items)
+      if ("queueItemId" in item && typeof item.queueItemId === "string") queue.add(item.queueItemId);
+  }
+  return { turns, queue };
+}
+
 export class ThreadOutbox {
   // Only the newly confirmed thread can accept local text before its first live binding.
   private creation?: string;
@@ -182,11 +193,8 @@ export class ThreadOutbox {
         this.stopError = undefined;
       }
     }
-    const queue = snapshot.desktop?.queue;
-    const remaining = this.rows.filter(row => !row.queueItemId || !(
-      queue?.items.some(item => item.id === row.queueItemId) ||
-      snapshot.turns.some(turn => turn.items.some(item => "queueItemId" in item && item.queueItemId === row.queueItemId))
-    ));
+    const published = this.rows.some(row => row.queueItemId) ? publishedMessages(snapshot) : undefined;
+    const remaining = this.rows.filter(row => !row.queueItemId || !published?.queue.has(row.queueItemId));
     if (remaining.length !== this.rows.length || prior !== this.prior || stop !== this.stop) this.publish(remaining);
   }
   enqueue(message: Message, revision: number, steer: boolean, running?: string) {

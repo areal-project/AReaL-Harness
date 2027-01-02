@@ -251,6 +251,7 @@ export function createOrdinaryHostWsAdapter(
   const shellRecoveryDelayMs = options?.shellRecoveryDelayMs ?? 150;
   const listeners = new Set<(event: string) => void>();
   const disconnectListeners = new Set<() => void>();
+  const deferredListeners = new Set<() => void>();
   // 旁聊独立槽：按 subscriptionId 路由 session.watch 事件，绝不触碰主对话 selected/live/reader。
   const watched = new Map<string, OpenSessionResult["identity"]>();
   const staged = new Map<string, { open: OpenResult; events: string[]; adopted: boolean }>();
@@ -1068,6 +1069,7 @@ export function createOrdinaryHostWsAdapter(
         }),
       };
       domainTransport.notifyConnected(domainSession);
+      if (deferred) for (const wake of deferredListeners) wake();
       return {
         rpc,
         domainSession,
@@ -2197,6 +2199,15 @@ export function createOrdinaryHostWsAdapter(
         (method, params) => scoped(true, method, params, identity),
       ),
     deferred: () => closed ? undefined : deferred?.commands,
+    onDeferredReady(listener) {
+      const original = authority;
+      const wake = () => {
+        if (original && authority?.hostId === original.hostId && authority.principal === original.principal)
+          listener();
+      };
+      deferredListeners.add(wake);
+      return () => deferredListeners.delete(wake);
+    },
     authority: () => authority,
     swarm: () => swarm,
     async subscribeShell(listener) {

@@ -247,3 +247,89 @@ test("repeated preparation receipts keep the Cancel control mounted until the st
   expect(outbox.canCancel).toBe(false);
   off();
 });
+
+test("a fresh store reads every unfinished command and merges earlier queue snapshots without replay", async () => {
+  const ids = ["a", "b", "c"].map(c => commandId.replace("1111", c.repeat(4)));
+  let disk = JSON.stringify({
+    text: "edited after send", revision: 8,
+    deferredSends: ids.map((id, i) => ({
+      ...original, commandId: id, draftRevision: 2 + i * 2, presentation: "queue",
+      message: { text: "duplicate" }, storedAtMs: 10 + i, receiptSequence: 1,
+    })).reverse(),
+  });
+  const store = createThreadPersistenceStore("fresh-fifo", {
+    async getItem() { return disk; },
+    async setItem(_key, value) { disk = value; },
+  });
+  const host = createDeterministicTestAdapter();
+  const reads: string[] = [];
+  const pushes = new Map<string, (r: RemoteDeferredReceipt) => void>();
+  let disconnect!: () => void, ready!: () => void;
+  let sends = 0;
+  host.onDisconnect = listener => { disconnect = listener; return () => {}; };
+  host.onDeferredReady = listener => { ready = listener; return () => {}; };
+  host.deferred = () => ({
+    connectionId: "fresh",
+    watch(id, _target, listener) {
+      pushes.set(id, listener);
+      return () => pushes.delete(id);
+    },
+    async send() { sends++; throw Error("unexpected replay"); },
+    async read(project, id) {
+      expect(project).toBe("parent");
+      reads.push(id);
+      const index = ids.indexOf(id);
+      const phases = ["unknown", "dispatching", "stored"] as const;
+      return { ...stored, commandId: id, storedAtMs: 10 + index, preparationPhase: phases[index] };
+    },
+    async cancel() { throw Error("unexpected cancel"); },
+  });
+  const outbox = deferredDraft(store, target.executionProjectId, target.threadId);
+  const off = outbox.subscribe(() => {});
+  outbox.restore(host, await store.loadDraft(target.executionProjectId, target.threadId));
+  await Promise.resolve();
+  expect(outbox.frame().queuedMessages.map(row => row.id)).toEqual(ids);
+  disconnect();
+  expect(pushes.size).toBe(0);
+  ready();
+  await Promise.resolve();
+  expect(reads).toEqual([...ids, ...ids]);
+  expect(sends).toBe(0);
+  outbox.reconcile({ turns: new Set(), queue: new Set(["q0"]) });
+  outbox.reconcile({ turns: new Set(), queue: new Set() });
+  ids.forEach((id, i) => pushes.get(id)!({
+    ...accepted, commandId: id, storedAtMs: 10 + i, queueItemId: "q" + i,
+  }));
+  expect(outbox.frame().queuedMessages.map(row => row.id)).toEqual(ids.slice(1));
+  outbox.reconcile({ turns: new Set(), queue: new Set(["q1", "q2"]) });
+  await store.flush();
+  expect(outbox.frame().queuedMessages).toEqual([]);
+  expect(JSON.parse(disk)).toEqual({ text: "edited after send", revision: 8 });
+  expect(pushes.size).toBe(0);
+  off();
+});
+
+test("failed draft storage preserves the text and never sends an unrecorded command", async () => {
+  const store = createThreadPersistenceStore("failed-fifo", {
+    async getItem() { return JSON.stringify({ text: "first", revision: 2 }); },
+    async setItem() { throw Error("storage unavailable"); },
+  });
+  const host = createDeterministicTestAdapter();
+  let sends = 0;
+  const commands: DeferredCommands = {
+    connectionId: "same",
+    watch() { throw Error("unexpected watch"); },
+    async send() { sends++; throw Error("unexpected send"); },
+    async read() { throw Error("unexpected read"); },
+    async cancel() { throw Error("unexpected cancel"); },
+  };
+  const outbox = deferredDraft(store, target.executionProjectId, target.threadId);
+  const drafts: string[] = [];
+  const off = outbox.subscribe(draft => { if (draft) drafts.push(draft.text); });
+  await outbox.submit(host, commands, "parent", { ...target, text: "first", draftRevision: 2 }, [], "inline");
+  expect(sends).toBe(0);
+  expect(drafts).toEqual(["", "first"]);
+  expect(outbox.rejection).toBe("STORAGE");
+  expect(outbox.busy).toBe(false);
+  off();
+});

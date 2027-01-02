@@ -296,3 +296,27 @@ test("Stop before deferred acceptance follows the receipt through live hydration
     await app.keyboard.press("enter");
     expect(app.value(input)).toBe("wait for Stop");
 });
+
+for (const burst of ["cold", "live", "busy", "unknown"]) {
+    test("ten text sends reach the Host in order before admission on " + burst, async () => {
+        const app = await open("./DeferredComposerProbe.tsx", {
+            platform: "macos", width: 1120, height: 860, host: { params: { burst } },
+        });
+        if (burst !== "cold") {
+            await app.press("id:warm");
+            await app.waitUntil(() => !app.count("id:chat.opening"));
+        }
+        const messages = ["same", "same", "3", "4", "5", "6", "7", "8", "9", "10"];
+        for (const text of messages) {
+            await app.type(input, text);
+            await app.keyboard.press("enter");
+            expect(app.value(input) ?? "").toBe("");
+            expect(app.texts().includes("Syncing…")).toBe(false);
+        }
+        expect(app.texts("id:submitted").join("")).toBe(messages.join(",") + "/10");
+        expect(app.count("id:composer.local.waiting")).toBe(burst === "busy" ? 10 : 9);
+        const warning = "Checking whether your previous message was delivered.";
+        if (burst === "unknown") await app.waitFor("text:" + warning);
+        else expect(app.texts().includes(warning)).toBe(false);
+    });
+}

@@ -7,7 +7,11 @@ import type {
   ThreadDraftPayload,
   ThreadPersistenceStore,
 } from "../types";
-import { trackDeferred, type Outcome, type Preparation } from "./deferredSubmission";
+import { preparation, trackDeferred } from "./deferredSubmission";
+import {
+  deferredFrame, deferredPublished, deferredRow, reduceDeferred, updateDeferred,
+  type DeferredRow, type DeferredEvidence,
+} from "../../../../client-ts/src/composer-session/index.ts";
 
 export type Selection = Pick<Params, "model" | "options" | "parameters" | "expectedConfigRevision">;
 type Listener = (draft?: ThreadDraftPayload) => void;
@@ -24,43 +28,68 @@ export function deferredDraft(store: ThreadPersistenceStore, project: string, th
   }
   return owner;
 }
+type Row = DeferredRow<PendingSend>;
+
 class DeferredDraft {
   private listeners = new Set<Listener>();
-  private monitor?: ReturnType<typeof trackDeferred>;
+  private monitors = new Map<string, ReturnType<typeof trackDeferred>>();
   private disconnect?: () => void;
+  private reconnect?: () => void;
+  private disconnectedWarning?: ReturnType<typeof setTimeout>;
   private host?: ChatHostAdapter;
-  private pending?: PendingSend;
-  private stopIntent?: (commandId: string, turnId: string) => void;
-  get stopping() {
-    return Boolean(this.pending && this.stopIntent);
-  }
-  get canStop() {
-    return !!this.pending && !this.settling && !this.stopIntent;
-  }
-  requestStop(accepted: (commandId: string, turnId: string) => void) {
-    if (!this.canStop) return;
-    this.stopIntent = accepted;
-    this.notify();
-  }
-  private settling = false;
-  private saving = false;
-  preparation?: Preparation;
+  private rows: readonly Row[] = [];
+  private ordinal = 0;
+  private settling = new Set<string>();
+  private stopIntent?: { id: string; accepted: (commandId: string, turnId: string) => void };
+  private evidence = { turns: new Set<string>(), queue: new Set<string>() };
   recalled = false;
   rejection?: string;
   delta?: Selection;
+  // An explicitly retried settings rejection still goes through live configuration validation.
+  rejectedSelectionRevision?: number;
   constructor(
     private store: ThreadPersistenceStore,
     private project: string,
     private thread: string,
     private release: () => void,
   ) {}
+  private get head() {
+    return this.rows.find(row => !row.outcome);
+  }
+  get stopping() {
+    return !!this.stopIntent;
+  }
+  get canStop() {
+    return !!this.head && !this.stopIntent;
+  }
+  requestStop(accepted: (commandId: string, turnId: string) => void) {
+    if (!this.head || this.stopIntent) return;
+    this.stopIntent = { id: this.head.original.commandId, accepted };
+    this.notify();
+  }
+  get preparation() {
+    const row = this.head;
+    if (!row) return;
+    const slow = this.rows.some(item => item.slow);
+    return { ...preparation(row), slow, unknown: slow || row.phase === "unknown" };
+  }
   get canCancel() {
-    return Boolean(
-      this.monitor && this.preparation?.storedAtMs !== undefined && !this.preparation.cancelling,
-    );
+    const row = this.head;
+    return !!row && this.monitors.has(row.original.commandId) && row.original.storedAtMs !== undefined &&
+      !preparation(row).cancelling;
+  }
+  get hasRows() {
+    return this.rows.length > 0;
   }
   get busy() {
-    return this.saving || !!this.pending;
+    return !!this.head;
+  }
+  get exclusive() {
+    return this.rows.some(row => !row.outcome && row.original.presentation === undefined);
+  }
+  frame() {
+    return deferredFrame(this.rows.filter(row => row.original.presentation !== undefined &&
+      !deferredPublished(row, this.evidence)));
   }
   subscribe(listener: Listener) {
     this.listeners.add(listener);
@@ -70,9 +99,13 @@ class DeferredDraft {
     };
   }
   private prune() {
-    if (this.listeners.size || this.busy) return;
+    if (this.listeners.size || this.busy || this.settling.size) return;
+    this.evidence = { turns: new Set(), queue: new Set() };
+    this.disconnect?.();
+    this.reconnect?.();
+    clearTimeout(this.disconnectedWarning);
     this.host = undefined;
-    if (!this.delta && !this.rejection) this.release();
+    if (!this.rows.length && !this.delta && !this.rejection) this.release();
   }
   private notify(draft?: ThreadDraftPayload) {
     for (const listener of this.listeners) listener(draft);
@@ -96,21 +129,38 @@ class DeferredDraft {
     this.rejection = undefined;
     this.notify();
   }
-  restore(host: ChatHostAdapter, saved: ThreadDraftPayload | null | undefined) {
+  private detach() {
+    for (const monitor of this.monitors.values()) monitor.stop();
+    this.monitors.clear();
+    this.rows = this.rows.map(row => row.phase === "local" ? row : reduceDeferred(row, { kind: "uncertain" }));
+    clearTimeout(this.disconnectedWarning);
+    if (this.busy) this.disconnectedWarning = setTimeout(() => {
+      this.rows = this.rows.map(row => reduceDeferred(row, { kind: "slow" }));
+      this.notify();
+    }, 1001);
+    this.notify();
+  }
+  private bind(host: ChatHostAdapter) {
+    if (this.host === host) return;
+    this.disconnect?.();
+    this.reconnect?.();
+    if (this.host) this.detach();
     this.host = host;
-    if (this.saving || this.settling) return;
+    this.disconnect = host.onDisconnect?.(() => this.detach());
+    this.reconnect = host.onDeferredReady?.(() => this.check());
+  }
+  restore(host: ChatHostAdapter, saved: ThreadDraftPayload | null | undefined) {
+    this.bind(host);
     this.recalled = !!saved?.recalled;
-    if (saved?.deferred && !this.pending) {
-      this.pending = saved.deferred;
-      this.preparation = {
-        unknown: true,
-        receiptSequence: -1,
-        cancelling: false,
-        cancelRequested: false,
-      };
+    // command.read requires the original id. The draft contains only recovery data,
+    // never a replayable request. Recreate observers even after a full process restart.
+    for (const pending of saved?.deferredSends ?? (saved?.deferred ? [saved.deferred] : [])) {
+      if (pending.executionProjectId !== this.project || pending.threadId !== this.thread ||
+          this.rows.some(row => row.original.commandId === pending.commandId)) continue;
+      this.rows = updateDeferred(this.rows, deferredRow(pending, ++this.ordinal, true));
     }
     this.notify();
-    if (this.pending && !this.monitor) this.check();
+    this.check();
   }
   async submit(
     host: ChatHostAdapter,
@@ -118,132 +168,134 @@ class DeferredDraft {
     projectId: string,
     params: Params,
     attachments: PendingSend["message"]["attachments"],
+    presentation?: PendingSend["presentation"],
   ) {
-    if (this.busy) return;
+    if (this.exclusive || (this.busy && presentation === undefined)) return;
     const { threadId, executionProjectId, draftRevision, text } = params;
     const pending: PendingSend = {
-      commandId: crypto.randomUUID(),
-      projectId,
-      threadId,
-      executionProjectId,
-      draftRevision,
-      connectionId: commands.connectionId,
-      message: { text, attachments },
+      commandId: crypto.randomUUID(), projectId, threadId, executionProjectId, draftRevision,
+      connectionId: commands.connectionId, message: { text, attachments },
+      presentation: presentation && this.rows.length ? "queue" : presentation,
     };
-    this.host = host;
-    this.saving = true;
+    this.bind(host);
+    const row = deferredRow(pending, ++this.ordinal);
+    this.rows = updateDeferred(this.rows, row);
     this.rejection = undefined;
-    this.notify();
+    // mutateDraft serializes writes per thread. Start sends in that same order,
+    // without waiting for any earlier command to reach a turn or queue item.
+    const saved = this.write({ kind: "defer", pending });
+    this.notify(presentation !== undefined ? { text: "", revision: draftRevision + 1 } : undefined);
     let draft: ThreadDraftPayload;
     try {
-      draft = await this.write({ kind: "defer", pending });
+      draft = await saved;
     } catch (error) {
-      this.saving = false;
+      this.remove(row);
       this.notify();
       throw error;
     }
-    this.saving = false;
-    this.pending = pending;
-    this.preparation = {
-      unknown: false,
-      receiptSequence: -1,
-      cancelling: false,
-      cancelRequested: false,
-    };
+    if (!draft.deferredSends?.some(item => item.commandId === pending.commandId)) {
+      this.remove(row);
+      this.rejection = "STORAGE";
+      this.recalled = !!draft.recalled;
+      this.notify(draft);
+      return;
+    }
+    this.start(commands, row, params);
     this.notify(draft);
-    this.start(commands, params);
   }
-  private start(commands: DeferredCommands, send?: Params) {
-    const pending = this.pending!;
-    if (pending.executionProjectId !== this.project || pending.threadId !== this.thread) return;
-    this.disconnect = this.host?.onDisconnect?.(() => {
-      this.stop();
-      if (this.preparation) this.preparation = { ...this.preparation, unknown: true };
+  private start(commands: DeferredCommands, row: Row, send?: Params) {
+    const id = row.original.commandId;
+    const monitor = trackDeferred(commands, row.original, (state, next) => {
+      const previous = this.rows.find(item => item.original.commandId === id);
+      if (!previous) return;
+      this.rows = updateDeferred(this.rows, next);
+      const before = preparation(previous);
+      if (state.storedAtMs !== undefined && (state.receiptSequence !== before.receiptSequence ||
+          state.cancelRequested !== before.cancelRequested)) {
+        void this.write({ kind: "progress", pending: next.original }).catch(() => this.storageError());
+      }
+      // Repeated identical reads must not remount a control between press and release.
+      if (before.unknown !== state.unknown || before.slow !== state.slow ||
+          before.cancelling !== state.cancelling || before.storedAtMs !== state.storedAtMs) this.notify();
+    }, (result, next) => {
+      this.monitors.delete(id);
+      this.rows = updateDeferred(this.rows, next);
+      if (this.stopIntent?.id === id) {
+        const intent = this.stopIntent;
+        this.stopIntent = undefined;
+        if (result.kind === "accepted" && result.turnId) intent.accepted(id, result.turnId);
+      }
+      if (result.kind !== "accepted" || next.original.presentation === undefined || deferredPublished(next, this.evidence))
+        void this.finish(next);
       this.notify();
-    });
-    this.monitor = trackDeferred(
-      commands,
-      pending,
-      (state) => {
-        const previous = this.preparation;
-        this.preparation = state;
-        const current = this.pending!;
-        if (
-          state.storedAtMs !== undefined &&
-          (state.receiptSequence !== current.receiptSequence ||
-            state.cancelRequested !== current.cancelRequested)
-        ) {
-          this.pending = {
-            ...current,
-            storedAtMs: state.storedAtMs,
-            receiptSequence: state.receiptSequence,
-            cancelRequested: state.cancelRequested,
-          };
-          void this.write({ kind: "progress", pending: this.pending }).catch(() => {
-            if (this.pending?.commandId === pending.commandId) {
-              this.rejection = "STORAGE";
-              this.notify();
-            }
-          });
-        }
-        // 轮询会反复返回相同状态。按下和释放之间重建按钮会丢失取消点击。
-        if (
-          this.monitor &&
-          (previous?.unknown !== state.unknown ||
-            previous.cancelling !== state.cancelling ||
-            previous.storedAtMs !== state.storedAtMs)
-        )
-          this.notify();
-      },
-      (result) => void this.finish(result),
-      send,
-    );
-    // 恢复会在设置 monitor 前同步发布首个状态，绑定完成后才可取消。
-    if (!send) this.notify();
+    }, send, row);
+    this.monitors.set(id, monitor);
   }
-  private stop() {
-    this.monitor?.stop();
-    this.disconnect?.();
-    this.monitor = undefined;
-    this.disconnect = undefined;
+  reconcile(snapshot: DeferredEvidence) {
+    if (!this.rows.length) return;
+    for (const id of snapshot.turns) this.evidence.turns.add(id);
+    for (const id of snapshot.queue) this.evidence.queue.add(id);
+    for (const row of this.rows) {
+      if (!deferredPublished(row, this.evidence) || this.settling.has(row.original.commandId)) continue;
+      void this.finish(row);
+      this.notify();
+    }
   }
-  private async finish(result: Outcome) {
-    this.settling = true;
-    this.stop();
-    const commandId = this.pending!.commandId;
-    if (result.kind === "accepted" && result.turnId) this.stopIntent?.(commandId, result.turnId);
-    this.stopIntent = undefined;
+  private storageError() {
+    this.rejection = "STORAGE";
+    this.notify();
+  }
+  private remove(row: Row) {
+    if (this.stopIntent?.id === row.original.commandId) this.stopIntent = undefined;
+    this.rows = this.rows.filter(item => item.original.commandId !== row.original.commandId);
+    if (!this.rows.length) this.evidence = { turns: new Set(), queue: new Set() };
+  }
+  private async finish(row: Row) {
+    const result = row.outcome;
+    const { commandId } = row.original;
+    if (!result || this.settling.has(commandId)) return;
+    this.settling.add(commandId);
     let draft: ThreadDraftPayload;
     try {
       draft = await this.write({ kind: "settle", commandId, accepted: result.kind === "accepted" });
     } catch {
-      this.settling = false;
-      this.rejection = "STORAGE";
-      if (this.preparation) this.preparation = { ...this.preparation, unknown: true };
-      this.notify();
+      this.settling.delete(commandId);
+      this.storageError();
       return;
     }
-    this.settling = false;
-    this.pending = undefined;
-    this.preparation = undefined;
+    this.settling.delete(commandId);
+    this.remove(row);
     this.recalled = !!draft.recalled;
-    this.rejection = result.kind === "rejected" ? result.code : undefined;
-    if (
-      result.kind === "accepted" ||
-      (result.kind === "rejected" &&
-        ["TARGET_CHANGED", "CORE_INCOMPATIBLE", "EXPIRED", "FORBIDDEN"].includes(result.code))
-    )
-      this.delta = undefined;
-    else if (this.delta) this.delta = { ...this.delta, expectedConfigRevision: undefined };
+    if (result.kind === "rejected") this.rejection = result.code;
+    if (row.original.presentation === undefined) {
+      if (this.delta && result.kind === "rejected" && !draft.recalled)
+        this.rejectedSelectionRevision = draft.revision;
+      if (result.kind === "accepted" || (result.kind === "rejected" &&
+          ["TARGET_CHANGED", "CORE_INCOMPATIBLE", "EXPIRED", "FORBIDDEN"].includes(result.code)))
+        this.delta = undefined;
+      else if (this.delta) this.delta = { ...this.delta, expectedConfigRevision: undefined };
+    }
     this.notify(result.kind === "accepted" ? undefined : draft);
   }
   check() {
-    if (this.monitor) return void this.monitor.read();
     const commands = this.host?.deferred?.();
-    if (this.pending && !this.settling && commands) this.start(commands);
+    if (!commands) return;
+    clearTimeout(this.disconnectedWarning);
+    for (const row of this.rows) {
+      if (row.phase === "local") continue;
+      if (row.outcome) {
+        if (row.outcome.kind !== "accepted" || !row.original.presentation || deferredPublished(row, this.evidence))
+          void this.finish(row);
+        continue;
+      }
+      const monitor = this.monitors.get(row.original.commandId);
+      if (monitor) void monitor.read();
+      else this.start(commands, row);
+    }
+    this.notify();
   }
   cancel() {
-    void this.monitor?.cancel();
+    if (this.head) void this.monitors.get(this.head.original.commandId)?.cancel();
   }
   async recall() {
     const draft = await this.write({ kind: "recall" });

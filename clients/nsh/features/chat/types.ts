@@ -389,6 +389,7 @@ export type DeferredCommands = {
 
 export type ChatHostAdapter = {
   deferred?(): DeferredCommands | undefined;
+  onDeferredReady?(listener: () => void): () => void;
   actions?(identity: OpenSessionResult["identity"]): SessionActions;
   activateProject?(
     projectId: string,
@@ -608,9 +609,13 @@ export type DeferredMessage = { text: string; attachments?: Attachment[] };
 export type PendingSend = import("./composer/deferredSubmission").DeferredIdentity & {
   draftRevision: number;
   message: DeferredMessage;
+  /** Plain text can be captured in bursts. Other intents retain exclusive draft ownership. */
+  presentation?: "inline" | "queue";
 };
 export type ThreadDraftPayload = {
+  /** Legacy single-command draft, normalized on the next edit. */
   deferred?: PendingSend;
+  deferredSends?: PendingSend[];
   recalled?: DeferredMessage;
   /** 只在线程内存中保留原始字节，禁止序列化到 Storage。 */
   files?: Upload[];
