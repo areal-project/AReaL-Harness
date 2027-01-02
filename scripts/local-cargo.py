@@ -429,7 +429,7 @@ def _parse_and_resolve_next_runner(
     runner_script: Path = TEST_RUNNER_HANDOFF_SCRIPT,
 ) -> tuple[bool, str | None, str | None]:
     """按 Cargo 空白切分语义无损解析原 runner，并将含路径分隔符的相对可执行文件锚定到调用目录。"""
-    if raw_runner is None or not raw_runner.strip():
+    if raw_runner is None:
         return True, None, None
     # 引号、反斜杠、控制字符或非 ASCII 空格在不同解析器/POSIX sh 间存在歧义，保守放弃交接。
     if any(ch in {'"', "'", "\\", "\0"} for ch in raw_runner):
@@ -438,7 +438,7 @@ def _parse_and_resolve_next_runner(
         return False, None, None
     tokens = [tok for tok in raw_runner.split(" ") if tok]
     if not tokens:
-        return True, None, None
+        return False, None, None
 
     exe = tokens[0]
     extra_args = tokens[1:]
@@ -517,7 +517,8 @@ def _discover_cargo_config_files(cwd: Path, env: Mapping[str, str]) -> list[Path
 
 def _toml_config_inspect(data: object) -> tuple[bool, bool]:
     """返回 (has_target_runner, has_build_target)；结构异常时保守返回 True。"""
-    if not isinstance(data, dict):
+    # include 可引入任意 runner 或 build.target，交由 Cargo 自行解析。
+    if not isinstance(data, dict) or "include" in data:
         return True, True
     has_target_runner = False
     target_table = data.get("target")
@@ -571,15 +572,15 @@ def _inspect_cargo_cli_config_arg(spec: str, cwd: Path) -> tuple[bool, bool]:
     return True, True
 
 
-def resolve_test_compile_handoff_runner_env(
+def resolve_test_compile_handoff(
     cmd: Sequence[str],
     *,
     lock_exec: bool = False,
     env: Mapping[str, str] | None = None,
     runner_script: Path | None = None,
     cwd: Path | str | None = None,
-) -> str | None:
-    """判定是否为可安全在测试执行阶段提前释放编译槽的 `cargo test` 调用，并返回对应的 Cargo runner 环境变量名。"""
+) -> tuple[str, str | None, str | None] | None:
+    """返回仅供外层 Cargo 使用的 --config 值及原 runner 的可执行文件和参数。"""
     if lock_exec or os.name != "posix" or not cmd:
         return None
     source = os.environ if env is None else env
@@ -696,7 +697,7 @@ def resolve_test_compile_handoff_runner_env(
 
     script_path = TEST_RUNNER_HANDOFF_SCRIPT if runner_script is None else runner_script
     script_str = os.fspath(script_path)
-    if any(ch.isspace() for ch in script_str):
+    if any(ch.isspace() or not ch.isprintable() for ch in script_str):
         return None
     if not script_path.is_file() or not os.access(script_path, os.X_OK):
         return None
@@ -709,24 +710,20 @@ def resolve_test_compile_handoff_runner_env(
         if has_runner or (not has_explicit_target and has_build_target):
             return None
 
-    env_runner_raw = source.get(runner_var)
-    has_env_runner = bool(env_runner_raw and env_runner_raw.strip())
-    if has_env_runner:
-        runner_ok, _resolved_exe, _extra_args = _parse_and_resolve_next_runner(
-            env_runner_raw, cwd=resolved_cwd, runner_script=script_path
-        )
-        if not runner_ok:
+    # Cargo 会先合并文件与 CLI 配置，再解析环境变量。已有字符串 runner 与 CLI 数组冲突。
+    for cfg_path in _discover_cargo_config_files(resolved_cwd, source):
+        has_runner, has_build_target = _inspect_cargo_config_file(cfg_path)
+        if has_runner or (not has_explicit_target and has_build_target):
             return None
 
-    if not has_env_runner or not has_explicit_target:
-        for cfg_path in _discover_cargo_config_files(resolved_cwd, source):
-            has_runner, has_build_target = _inspect_cargo_config_file(cfg_path)
-            if (not has_env_runner and has_runner) or (
-                not has_explicit_target and has_build_target
-            ):
-                return None
-
-    return runner_var
+    runner_ok, next_exe, next_args = _parse_and_resolve_next_runner(
+        source.get(runner_var), cwd=resolved_cwd, runner_script=script_path
+    )
+    if not runner_ok:
+        return None
+    # 引用完整三元组（其中可能有点），将脚本路径作为单个 TOML 数组元素。
+    config = f'target."{target_triple}".runner={json.dumps([script_str], ensure_ascii=False)}'
+    return config, next_exe, next_args
 
 
 def _is_release_signal_ready(
@@ -2250,48 +2247,30 @@ def _run_locked_command(
 
                 handoff_dir: str | None = None
                 release_signal: tuple[str, str] | None = None
-                caller_cwd = Path(os.getcwd())
-                runner_var = (
-                    resolve_test_compile_handoff_runner_env(
-                        cmd, lock_exec=lock_exec, env=child_env, cwd=caller_cwd
-                    )
+                handoff = (
+                    resolve_test_compile_handoff(cmd, lock_exec=lock_exec, env=child_env)
                     if slot_index is not None
                     else None
                 )
-                if runner_var is not None:
-                    orig_runner_present = runner_var in child_env
-                    orig_runner_raw = child_env.get(runner_var)
-                    runner_ok, next_runner_exe, next_runner_args = _parse_and_resolve_next_runner(
-                        orig_runner_raw,
-                        cwd=caller_cwd,
-                        runner_script=TEST_RUNNER_HANDOFF_SCRIPT,
-                    )
-                    if runner_ok:
-                        try:
-                            handoff_dir = tempfile.mkdtemp(prefix="areal-build-handoff-")
-                            release_file = os.path.join(handoff_dir, "compile-done.token")
-                            release_token = uuid.uuid4().hex
-                            handoff_script = os.fspath(TEST_RUNNER_HANDOFF_SCRIPT)
-                            if orig_runner_present and not (
-                                orig_runner_raw is not None
-                                and _is_handoff_runner_value(orig_runner_raw)
-                            ):
-                                child_env[LOCK_ORIG_RUNNER_SET_ENV] = "1"
-                                child_env[LOCK_ORIG_RUNNER_ENV] = orig_runner_raw or ""
-                            if next_runner_exe:
-                                child_env[LOCK_NEXT_RUNNER_EXE_ENV] = next_runner_exe
-                                if next_runner_args:
-                                    child_env[LOCK_NEXT_RUNNER_ARGS_ENV] = next_runner_args
-                            child_env[LOCK_RELEASE_FILE_ENV] = release_file
-                            child_env[LOCK_RELEASE_TOKEN_ENV] = release_token
-                            child_env[LOCK_RUNNER_ENV_VAR_ENV] = runner_var
-                            child_env[runner_var] = handoff_script
-                            release_signal = (release_file, release_token)
-                        except OSError:
-                            if handoff_dir is not None:
-                                shutil.rmtree(handoff_dir, ignore_errors=True)
-                                handoff_dir = None
-                            release_signal = None
+                if handoff is not None:
+                    config, next_runner_exe, next_runner_args = handoff
+                    try:
+                        handoff_dir = tempfile.mkdtemp(prefix="areal-build-handoff-")
+                    except OSError:
+                        pass  # 无法建立交接目录，持锁运行原命令。
+                    else:
+                        release_file = os.path.join(handoff_dir, "compile-done.token")
+                        release_token = uuid.uuid4().hex
+                        if next_runner_exe:
+                            child_env[LOCK_NEXT_RUNNER_EXE_ENV] = next_runner_exe
+                            if next_runner_args:
+                                child_env[LOCK_NEXT_RUNNER_ARGS_ENV] = next_runner_args
+                        child_env[LOCK_RELEASE_FILE_ENV] = release_file
+                        child_env[LOCK_RELEASE_TOKEN_ENV] = release_token
+                        # build.rs 直接调用 $CARGO 时需按其 cwd 解析原始环境和配置。
+                        split = cmd.index("--") if "--" in cmd else len(cmd)
+                        cmd = [*cmd[:split], "--config", config, *cmd[split:]]
+                        release_signal = (release_file, release_token)
 
                 try:
                     returncode, teardown_message = _run_with_forwarded_signals(

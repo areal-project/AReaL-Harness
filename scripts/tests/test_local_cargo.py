@@ -2601,12 +2601,13 @@ time.sleep(0.06)
             ),
         ):
             with self.subTest(eligible_cmd=eligible_cmd, extra_env=extra_env):
-                self.assertEqual(
-                    mod.resolve_test_compile_handoff_runner_env(
-                        eligible_cmd, env={**clean_env, **extra_env}, cwd=clean_cwd
-                    ),
-                    expected_var,
+                config, exe, flags = mod.resolve_test_compile_handoff(
+                    eligible_cmd, env={**clean_env, **extra_env}, cwd=clean_cwd
                 )
+                ((target, settings),) = mod.tomllib.loads(config)["target"].items()
+                self.assertEqual(mod._cargo_runner_env_var(target), expected_var)
+                self.assertEqual(settings["runner"], [str(mod.TEST_RUNNER_HANDOFF_SCRIPT)])
+                self.assertEqual((exe, flags), (None, None))
 
         # Ineligible / unsafe invocations must never enable early compile-slot release.
         for cmd, extra_env, lock_exec in (
@@ -2677,6 +2678,8 @@ time.sleep(0.06)
                 False,
             ),
             # Non-lossless runner strings (quotes, backslashes, tabs/newlines) bail out of handoff.
+            (["cargo", "test", "--lib"], {host_var: ""}, False),
+            (["cargo", "test", "--lib"], {host_var: "   "}, False),
             (["cargo", "test", "--lib"], {host_var: '"/tmp/my runner" --flag'}, False),
             (["cargo", "test", "--lib"], {host_var: "./runner 'a b'"}, False),
             (["cargo", "test", "--lib"], {host_var: "./runner\\ --flag"}, False),
@@ -2685,7 +2688,7 @@ time.sleep(0.06)
         ):
             with self.subTest(cmd=cmd, extra_env=extra_env, lock_exec=lock_exec):
                 self.assertIsNone(
-                    mod.resolve_test_compile_handoff_runner_env(
+                    mod.resolve_test_compile_handoff(
                         cmd,
                         lock_exec=lock_exec,
                         env={**clean_env, **extra_env},
@@ -2702,30 +2705,29 @@ time.sleep(0.06)
             f'[target.{host_target}]\nrunner = "/bin/false"\n', encoding="utf-8"
         )
         self.assertIsNone(
-            mod.resolve_test_compile_handoff_runner_env(
+            mod.resolve_test_compile_handoff(
                 ["cargo", "test", "--lib"], env=clean_env, cwd=ancestor_ws
             )
         )
-        # When explicit env runner overrides TOML runner, handoff remains eligible.
-        self.assertEqual(
-            mod.resolve_test_compile_handoff_runner_env(
+        # A CLI array would conflict with the TOML string before Cargo applies the env runner.
+        self.assertIsNone(
+            mod.resolve_test_compile_handoff(
                 ["cargo", "test", "--lib"],
                 env={**clean_env, host_var: "./runner"},
                 cwd=ancestor_ws,
-            ),
-            host_var,
+            )
         )
         # Unparseable TOML fails closed.
         ancestor_cfg.write_text("[[[not valid toml", encoding="utf-8")
         self.assertIsNone(
-            mod.resolve_test_compile_handoff_runner_env(
+            mod.resolve_test_compile_handoff(
                 ["cargo", "test", "--lib"], env=clean_env, cwd=ancestor_ws
             )
         )
         # [build].target without explicit --target or CARGO_BUILD_TARGET fails closed.
         ancestor_cfg.write_text('[build]\ntarget = "wasm32-unknown-unknown"\n', encoding="utf-8")
         self.assertIsNone(
-            mod.resolve_test_compile_handoff_runner_env(
+            mod.resolve_test_compile_handoff(
                 ["cargo", "test", "--lib"], env=clean_env, cwd=ancestor_ws
             )
         )
@@ -2734,7 +2736,7 @@ time.sleep(0.06)
         spaced_dir = self.tmp / "dir with space"
         spaced_runner = _write_executable(spaced_dir / "runner.sh", '#!/bin/sh\nexec "$@"\n')
         self.assertIsNone(
-            mod.resolve_test_compile_handoff_runner_env(
+            mod.resolve_test_compile_handoff(
                 ["cargo", "test", "--lib"],
                 env=clean_env,
                 runner_script=spaced_runner,
@@ -2794,7 +2796,7 @@ while not pathlib.Path({str(test_release)!r}).exists():
         _write_executable(
             handoff_bin_dir / "cargo",
             f"""#!{sys.executable}
-import os, pathlib, shlex, subprocess, sys, time
+import json, os, pathlib, subprocess, sys, time
 args = sys.argv[1:]
 if args[:1] == ["check"]:
     pathlib.Path({str(check_entered)!r}).write_text("check-ok", encoding="utf-8")
@@ -2807,8 +2809,11 @@ if args[:1] == ["test"]:
         time.sleep(0.02)
     if "--no-run" in args or "--doc" in args:
         raise SystemExit(0)
-    runner = os.environ.get({host_var!r}, "").strip()
-    cmd = [*shlex.split(runner), {str(fake_test_bin)!r}, "--nocapture"] if runner else [{str(fake_test_bin)!r}, "--nocapture"]
+    runner = os.environ.get({host_var!r}, "").split()
+    if "--config" in args:
+        assert os.environ.get({host_var!r}) in (None, {str(next_runner)!r})
+        runner = json.loads(args[args.index("--config") + 1].split("=", 1)[1])
+    cmd = [*runner, {str(fake_test_bin)!r}, "--nocapture"]
     raise SystemExit(subprocess.call(cmd))
 raise SystemExit(0)
 """,
@@ -3180,6 +3185,36 @@ raise SystemExit(rc)
         self.assertEqual(res_proj.returncode, 42, res_proj.stdout + res_proj.stderr)
         self.assertIn("mandatory-runner-used", res_proj.stderr)
 
+        # An env runner must still override a string in TOML without an array/string merge error.
+        proj_cfg.write_text(f'[target.{host_target}]\nrunner = "/bin/false"\n', encoding="utf-8")
+        res_env = subprocess.run(
+            [sys.executable, str(LOCAL_CARGO), "test", "--offline", "--lib"],
+            env={**env, host_var: str(mandatory_runner)},
+            cwd=proj,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(res_env.returncode, 42, res_env.stdout + res_env.stderr)
+        self.assertIn("mandatory-runner-used", res_env.stderr)
+
+        # Cargo resolves includes relative to the including file, including --config files.
+        proj_cfg.with_name("shared.toml").write_text(
+            f'[target.{host_target}]\nrunner = "{mandatory_runner}"\n', encoding="utf-8"
+        )
+        proj_cfg.write_text('include = ["shared.toml"]\n', encoding="utf-8")
+        for via_cli in (False, True):
+            with self.subTest(include_via_cli=via_cli):
+                args = [sys.executable, str(LOCAL_CARGO), "test", "--offline", "--lib"]
+                if via_cli:
+                    proj_cfg = proj_cfg.rename(proj_cfg.with_name("extra.toml"))
+                    args.extend(["--config", str(proj_cfg)])
+                included = subprocess.run(
+                    args, env=env, cwd=proj, capture_output=True, text=True, timeout=60
+                )
+                self.assertEqual(included.returncode, 42, included.stdout + included.stderr)
+                self.assertIn("mandatory-runner-used", included.stderr)
+
         # 2) $CARGO_HOME/config.toml 的 [target.'cfg(all())'].runner 同样必须生效。
         proj_cfg.unlink()
         (cargo_home / "config.toml").write_text(
@@ -3223,6 +3258,19 @@ raise SystemExit(rc)
         )
         self.assertEqual(res_cli.returncode, 42, res_cli.stdout + res_cli.stderr)
         self.assertIn("mandatory-runner-used", res_cli.stderr)
+
+        for invalid in ("", "   "):
+            with self.subTest(empty_runner=invalid):
+                res = subprocess.run(
+                    [sys.executable, str(LOCAL_CARGO), "test", "--offline", "--lib"],
+                    env={**env, host_var: invalid},
+                    cwd=proj,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual(res.returncode, 101, res.stdout + res.stderr)
+                self.assertIn("runner", res.stderr)
 
     def test_p1_3_real_cargo_relative_runner_anchored_to_caller_cwd_in_workspace_member(self):
         """P1-3: workspace 根的相对路径 ./runner 在 -p member --lib 下锚定调用目录执行并原样恢复环境变量。"""
@@ -3327,36 +3375,25 @@ use std::time::Duration;
 fn main() {{
     println!("cargo:rerun-if-env-changed=P1_4_MODE");
     let mode = std::env::var("P1_4_MODE").unwrap();
-    let status = if mode == "reentrant" {{
-        Command::new({json.dumps(sys.executable)})
-            .args([
-                {json.dumps(str(LOCAL_CARGO))},
-                "test",
-                "--offline",
-                "--lib",
-                "--manifest-path",
-                {json.dumps(str(tool / "Cargo.toml"))},
-                "--target-dir",
-                {json.dumps(str(tool / "target-reentrant"))},
-            ])
-            .status()
-            .expect("spawn inner local-cargo")
+    println!("cargo:rerun-if-env-changed=P1_4_RUNNER");
+    let runner = std::env::var("P1_4_RUNNER").unwrap();
+    let mut inner = if mode == "reentrant" {{
+        let mut cmd = Command::new({json.dumps(sys.executable)});
+        cmd.arg({json.dumps(str(LOCAL_CARGO))});
+        cmd
     }} else {{
-        let cargo = std::env::var("CARGO").expect("CARGO env");
-        Command::new(cargo)
-            .args([
-                "test",
-                "--offline",
-                "--lib",
-                "--manifest-path",
-                {json.dumps(str(tool / "Cargo.toml"))},
-                "--target-dir",
-                {json.dumps(str(tool / "target-direct"))},
-            ])
-            .status()
-            .expect("spawn inner direct cargo")
+        Command::new(std::env::var("CARGO").expect("CARGO env"))
     }};
-    assert!(status.success(), "inner cargo test failed in mode={{mode}}");
+    if runner != "none" {{
+        inner.current_dir("tool");
+    }}
+    let status = inner.args([
+        "test", "--offline", "--lib",
+        "--manifest-path", {json.dumps(str(tool / "Cargo.toml"))},
+        "--target-dir", &format!("{{}}/target-{{mode}}", {json.dumps(str(tool))}),
+    ]).status().expect("spawn inner cargo");
+    let expected = if runner == "none" {{ 0 }} else {{ 42 }};
+    assert_eq!(status.code(), Some(expected), "inner cargo mode={{mode}} runner={{runner}}");
     thread::sleep(Duration::from_millis(200));
     let out = Command::new({json.dumps(sys.executable)})
         .args([{json.dumps(str(LOCAL_CARGO))}, "--status", "--json"])
@@ -3386,34 +3423,56 @@ fn outer_test_observes_slot_released() {{
         cargo_home = self.tmp / "p1-4-cargo-home"
         cargo_home.mkdir()
 
+        mod = _load_local_cargo()
+        host = mod._default_host_cargo_target()
+        host_var = mod._cargo_runner_env_var(host)
+        runner_log = self.tmp / "nested-runners.log"
+        _write_executable(ws / "runner", f'#!/bin/sh\necho root >> "{runner_log}"\nexec "$@"\n')
+        _write_executable(tool / "runner", f'#!/bin/sh\necho tool >> "{runner_log}"\nexit 42\n')
+        tool_cfg = tool / ".cargo" / "config.toml"
+        tool_cfg.parent.mkdir()
         for mode in ("reentrant", "direct"):
-            with self.subTest(mode=mode):
-                probe_out.unlink(missing_ok=True)
-                outer_test_status.unlink(missing_ok=True)
-                env = self._real_cargo_env(cargo_home, P1_4_MODE=mode)
-                res = subprocess.run(
-                    [sys.executable, str(LOCAL_CARGO), "test", "--offline", "--lib"],
-                    env=env,
-                    cwd=str(ws),
-                    capture_output=True,
-                    text=True,
-                    timeout=90,
-                    check=False,
-                )
-                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-                build_status = json.loads(probe_out.read_text(encoding="utf-8"))
-                self.assertEqual(
-                    build_status["active_count"],
-                    1,
-                    f"outer compile slot was prematurely released inside build.rs ({mode})",
-                )
-                # 外层测试二进制真正启动后，编译槽仍应正常提前释放。
-                test_status = json.loads(outer_test_status.read_text(encoding="utf-8"))
-                self.assertEqual(
-                    test_status["active_count"],
-                    0,
-                    f"outer compile slot did not release for outer test binary ({mode})",
-                )
+            for runner in ("none", "relative", "config"):
+                with self.subTest(mode=mode, runner=runner):
+                    probe_out.unlink(missing_ok=True)
+                    outer_test_status.unlink(missing_ok=True)
+                    runner_log.unlink(missing_ok=True)
+                    tool_cfg.unlink(missing_ok=True)
+                    env = self._real_cargo_env(cargo_home, P1_4_MODE=mode, P1_4_RUNNER=runner)
+                    if runner == "relative":
+                        env[host_var] = "./runner"
+                    elif runner == "config":
+                        tool_cfg.write_text(
+                            f'[target.{host}]\nrunner = "{tool / "runner"}"\n', encoding="utf-8"
+                        )
+                    res = subprocess.run(
+                        [sys.executable, str(LOCAL_CARGO), "test", "--offline", "--lib"],
+                        env=env,
+                        cwd=str(ws),
+                        capture_output=True,
+                        text=True,
+                        timeout=90,
+                        check=False,
+                    )
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    build_status = json.loads(probe_out.read_text(encoding="utf-8"))
+                    self.assertEqual(
+                        build_status["active_count"],
+                        1,
+                        f"outer compile slot was prematurely released inside build.rs ({mode})",
+                    )
+                    # 外层测试二进制真正启动后，编译槽仍应正常提前释放。
+                    test_status = json.loads(outer_test_status.read_text(encoding="utf-8"))
+                    self.assertEqual(
+                        test_status["active_count"],
+                        0,
+                        f"outer compile slot did not release for outer test binary ({mode})",
+                    )
+                    if runner != "none":
+                        self.assertEqual(
+                            runner_log.read_text(encoding="utf-8").splitlines(),
+                            ["tool", "root"] if runner == "relative" else ["tool"],
+                        )
 
     def test_p1_5_real_cargo_mixed_doctest_holds_slot_while_explicit_lib_releases(self):
         """P1-5: 默认混合 cargo test / -p probe / --doc 在 rustdoc --test 编译期间保持持槽；显式 --lib 正常提前放槽。"""
