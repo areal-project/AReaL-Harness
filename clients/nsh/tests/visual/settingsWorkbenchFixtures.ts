@@ -20,6 +20,7 @@ export interface SettingsWorkbenchFixtureOptions {
   >;
   emptyProviders?: boolean;
   initialProviders?: Array<Record<string, unknown>>;
+  importedModels?: Array<{ id: string; enabled: boolean }>;
   failDiscoverForProvider?: string;
   discoveredModels?: string[];
   unknownNextMethod?: string;
@@ -1264,7 +1265,7 @@ export function createSettingsWorkbenchFixture(
               protocol: preset.protocol,
               enabled: true,
               parameters: {},
-              models: [],
+              models: options.importedModels ?? [],
               connection: {
                 definitionId: preset.id,
                 connectionId: `conn-${id}`,
@@ -1303,7 +1304,12 @@ export function createSettingsWorkbenchFixture(
           providerRevNum += 1;
           defaultModel = (params.model as { providerId: string; modelId: string } | null) ?? null;
         } else if (op === "save" || op === "saveAndApply") {
-          if (params.expectedRevision !== makeProviderStatus().revision) throw Error("TARGET_CHANGED");
+          if (params.expectedRevision !== makeProviderStatus().revision) {
+            throw Object.assign(new Error("TARGET_CHANGED"), {
+              commandId: opts.commandId,
+              submissionUnknown: false,
+            });
+          }
           const draft = params.provider as Record<string, unknown>;
           const id = String(draft.id ?? String(draft.name ?? "custom").toLowerCase().replace(/[^a-z0-9]+/g, "-"));
           const existing = providers.find((p) => p.id === id);

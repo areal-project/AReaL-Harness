@@ -12,6 +12,7 @@ function makeModels(prefix: string, count: number): string[] {
 
 async function start() {
   const scene = (await Storage.getItem("providersScene")) || "full";
+  const seed = await Storage.getItem("modelSeed");
   const initialPage: SettingsPageId = scene === "chat-defaults" ? "general" : "models";
 
   const discoveredModels =
@@ -80,7 +81,12 @@ async function start() {
                 discovery: { strategy: "modelsEndpoint", path: "/models", shape: "openai" },
                 capabilityDefaults: { stream: true, tools: true, usage: true },
               },
-              models: [],
+              models: seed === "overrides"
+                ? [
+                    { id: "cap64-001", enabled: true, parameters: { maxOutputTokens: 1234 } },
+                    { id: "cap64-002", enabled: true, parameters: {} },
+                  ]
+                : [],
             },
           ]
         : undefined;
@@ -88,6 +94,12 @@ async function start() {
   const fx = createSettingsWorkbenchFixture({
     emptyProviders: scene === "zero-enabled" || scene === "codex-oauth" || scene === "keyless-quickpaste",
     initialProviders,
+    importedModels: seed === "preset"
+      ? [
+          { id: "deepseek-v4-pro", enabled: true },
+          { id: "deepseek-v4-flash", enabled: true },
+        ]
+      : undefined,
     localSources:
       scene === "codex-oauth"
         ? [{ providerId: "chatgpt-siwc", source: "codex-cli" }]
@@ -119,16 +131,20 @@ async function start() {
   const maxSavedModels = signal(0);
   const providerSummary = signal("");
   const settingsMounted = signal(true);
-  const discoverHeld = signal(false);
-  let holdDiscover = false;
-  let releaseDiscover: (() => void) | undefined;
+  const gateSave = scene === "keyless-quickpaste";
+  const commandHeld = signal(false);
+  let holdCommand = false;
+  let releaseCommand: (() => void) | undefined;
 
   const syncProviderSummary = () => {
     const summary = fx
       .getProviders()
       .map((p) => {
         const models = Array.isArray(p.models) ? p.models : [];
-        return `${String(p.id)}:${models.length}:${String(p.enabled !== false)}`;
+        const summary = `${String(p.id)}:${models.length}:${String(p.enabled !== false)}`;
+        if (!seed) return summary;
+        const row = models.find((m) => m.id === (seed === "preset" ? "deepseek-v4-flash" : "cap64-001"));
+        return row ? `${summary}:${row.id}=${row.enabled}:${row.parameters?.maxOutputTokens ?? ""}` : summary;
       })
       .join(",");
     providerSummary.set(summary);
@@ -143,13 +159,13 @@ async function start() {
   ) => {
     const op = String(params.operation ?? "");
     ops.set([...ops(), `${method}:${op}`]);
-    if (method === "providers.command" && op === "discover" && holdDiscover) {
-      holdDiscover = false;
-      discoverHeld.set(true);
+    if (method === "providers.command" && op === (gateSave ? "save" : "discover") && holdCommand) {
+      holdCommand = false;
+      commandHeld.set(true);
       await new Promise<void>((resolve) => {
-        releaseDiscover = resolve;
+        releaseCommand = resolve;
       });
-      discoverHeld.set(false);
+      commandHeld.set(false);
     }
     if (method === "providers.command" && (op === "save" || op === "saveAndApply")) {
       const provider = params.provider as {
@@ -202,26 +218,28 @@ async function start() {
           <Text testID="probe.ops">{() => ops().join("|")}</Text>
           <Text testID="probe.lastSave">{() => lastSave()}</Text>
           <Text testID="probe.providers">{() => providerSummary()}</Text>
-          <Text testID="probe.discoverHeld">{() => (discoverHeld() ? "discover-held" : "")}</Text>
+          <Text testID={gateSave ? "probe.saveHeld" : "probe.discoverHeld"}>
+            {() => (commandHeld() ? (gateSave ? "save-held" : "discover-held") : "")}
+          </Text>
           {showControls ? (
             <View class="flex-row gap-1">
               <Button
                 size="sm"
                 variant="ghost"
-                testID="probe.holdDiscover"
+                testID={gateSave ? "probe.holdSave" : "probe.holdDiscover"}
                 onPress={() => {
-                  holdDiscover = true;
+                  holdCommand = true;
                 }}
               >
-                Hold Discover
+                {gateSave ? "Hold Save" : "Hold Discover"}
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
-                testID="probe.releaseDiscover"
-                onPress={() => releaseDiscover?.()}
+                testID={gateSave ? "probe.releaseSave" : "probe.releaseDiscover"}
+                onPress={() => releaseCommand?.()}
               >
-                Release Discover
+                {gateSave ? "Release Save" : "Release Discover"}
               </Button>
               <Button
                 size="sm"
@@ -241,7 +259,10 @@ async function start() {
                 onPress={() => {
                   fx.bumpRevisionExternally((list) => {
                     const imported = list.find((p) => String(p.id).includes("deepseek"));
-                    if (imported) {
+                    if (seed === "preset" && Array.isArray(imported?.models)) {
+                      const flash = imported.models.find((m) => m.id === "deepseek-v4-flash");
+                      if (flash) flash.enabled = false;
+                    } else if (imported) {
                       imported.models = [{ id: "concurrent-added", enabled: true, parameters: {} }];
                     }
                   });

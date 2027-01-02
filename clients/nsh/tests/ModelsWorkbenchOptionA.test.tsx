@@ -822,3 +822,95 @@ test("[P1-5] Azure hides API key input in no-auth mode and Quick Paste onto a di
     "enabled=true|auth=apiKey|key=sk-or-v1-keyless-preset-secret|",
   );
 });
+
+for (const action of ["modelToggle.cap64-001", "bulkInvert"]) {
+  test(`Fetch preserves a saved parameter override through Off and On via ${action}`, async () => {
+    const app = await open("./ProvidersOptionAProbe.tsx", {
+      platform: "macos",
+      width: 1180,
+      height: 860,
+      storage: { providersScene: "discover-64", modelSeed: "overrides" },
+    });
+    await app.waitFor(id("discover"));
+    await app.press(id("discover"));
+    await app.waitUntil(() => app.texts(id("modelCountSummary")).join("").includes("2 / 64 enabled"));
+    const saved = () => app.texts("id:probe.providers").join("");
+    expect(saved()).toContain("cap64-001=true:1234");
+    if (action === "bulkInvert") {
+      await app.type(id("modelSearch"), "cap64-001");
+      await app.waitUntil(() => app.count(id("modelRow.cap64-002")) === 0);
+    }
+    await app.press(id(action));
+    await app.waitUntil(() => app.texts("id:probe.lastSave").join("").includes("models="));
+    expect(saved()).toContain("cap64-001=false:1234");
+    await app.press(id(action));
+    await app.waitUntil(() => app.texts("id:probe.ops").join("").endsWith("save|providers.command:save"));
+    expect(saved()).toContain("cap64-001=true:1234");
+  });
+}
+
+for (const [scene, edit, title] of [
+  ["import-rollback", true, "Use skips rollback after a concurrent model toggle"],
+  ["full", true, "Use skips retry after a concurrent model toggle"],
+  ["full", false, "Use retries an unchanged import after an unrelated revision bump"],
+] as const) {
+  test(title, async () => {
+    const app = await open("./ProvidersOptionAProbe.tsx", {
+      platform: "macos",
+      width: 1180,
+      height: 860,
+      storage: { providersScene: scene, modelSeed: "preset" },
+    });
+    await app.waitFor(id("localUse.env:DEEPSEEK_API_KEY"));
+    await app.press("id:probe.holdDiscover");
+    await app.press(id("localUse.env:DEEPSEEK_API_KEY"));
+    await app.waitUntil(() => app.texts("id:probe.discoverHeld").join("") === "discover-held");
+    const providers = () => app.texts("id:probe.providers").join("");
+    expect(providers()).toContain("deepseek_api_key_13:2:true:deepseek-v4-flash=true");
+    await app.press(edit ? "id:probe.bumpRevModifyImported" : "id:probe.bumpRevUnrelated");
+    const edited = providers();
+    if (edit) expect(edited).toContain("deepseek_api_key_13:2:true:deepseek-v4-flash=false");
+    await app.press("id:probe.releaseDiscover");
+    await app.waitUntil(() => app.count(id("error")) > 0 || app.count(id("saved")) > 0);
+    const ops = "providers.command:importLocalSource|providers.command:discover";
+    if (!edit) {
+      expect(app.count(id("saved"))).toBe(1);
+      expect(app.texts("id:probe.ops").join("")).toBe(ops + "|providers.command:save|providers.command:save");
+      expect(providers()).toContain("deepseek_api_key_13:6:true");
+      return;
+    }
+    expect(providers()).toBe(edited);
+    expect(app.texts("id:probe.ops").join("")).toBe(
+      scene === "full" ? ops + "|providers.command:save" : ops,
+    );
+    expect(app.count(id("error"))).toBe(1);
+  });
+}
+
+test("Failed keyless Duplicate leaves a newer Quick Paste draft and key intact", async () => {
+  const app = await open("./ProvidersOptionAProbe.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 860,
+    storage: { providersScene: "keyless-quickpaste" },
+  });
+  await app.waitFor(id("quickPaste.input"));
+  await app.press(id("advancedToggle"));
+  await app.waitFor(id("duplicateProvider"));
+  await app.press("id:probe.holdSave");
+  await app.press(id("duplicateProvider"));
+  await app.waitUntil(() => app.texts("id:probe.saveHeld").join("") === "save-held");
+  await app.press("id:probe.bumpRevUnrelated");
+  const key = "sk-or-v1-review-fixture";
+  await app.type(id("quickPaste.input"), key);
+  await app.press(id("quickPaste.apply"));
+  await app.waitFor(id("dirtyBadge"));
+  expect(app.value(id("editor.apiKey"))).toBe(key);
+  await app.press("id:probe.releaseSave");
+  await app.waitUntil(() => app.count(id("error")) > 0 || app.count(id("dirtyBadge")) === 0);
+  expect(app.count(id("dirtySwitchDialog"))).toBe(0);
+  expect(app.count(id("dirtyBadge"))).toBe(1);
+  expect(app.value(id("editor.apiKey"))).toBe(key);
+  expect(app.count(id("error"))).toBe(1);
+  expect(app.texts("id:probe.ops").join("")).toBe("providers.command:save");
+});

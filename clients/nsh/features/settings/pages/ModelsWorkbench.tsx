@@ -109,19 +109,23 @@ function isRevisionConflictError(error: unknown): boolean {
   return /TARGET_CHANGED|configuration changed|revision/i.test(msg);
 }
 
-function isUnmodifiedImportedRecord(
-  live: WorkbenchProviderConfig | undefined,
-  created: WorkbenchProviderConfig,
-): boolean {
-  if (!live) return false;
-  return (
-    live.name === created.name &&
-    live.baseUrl === created.baseUrl &&
-    live.protocol === created.protocol &&
-    (live.enabled !== false) === (created.enabled !== false) &&
-    live.models.length === created.models.length &&
-    live.models.every((m, idx) => m.id === created.models[idx]?.id)
-  );
+// Freeze the full wire record before awaiting discovery. Object key order is not significant.
+function canonicalSnapshot(record: WorkbenchProviderConfig | EditableModel): string {
+  return JSON.stringify(record, (_, value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, value[key]]),
+    );
+  });
+}
+
+type ImportedRecord = { id: string; snapshot: string };
+
+function isUnmodifiedImportedRecord(status: WorkbenchProviderStatus, created: ImportedRecord): boolean {
+  const matches = status.data.filter((p) => p.id === created.id);
+  return matches.length === 1 && canonicalSnapshot(matches[0]) === created.snapshot;
 }
 
 function localSourceKey(entry: LocalSourceEntry): string {
@@ -344,11 +348,13 @@ export function ModelsPage(props: {
   };
 
   const canDropTransientOnDisable = (model: EditableModel, providerKey: string): boolean => {
-    if (!discoveredIdsByProvider.get(providerKey)?.has(model.id)) return false;
     if (manualModelIdsByProvider.get(providerKey)?.has(model.id)) return false;
-    if (model.displayName?.trim()) return false;
-    if (model.capabilities) return false;
-    return true;
+    if (Object.keys(model.parameters ?? {}).length > 0) return false;
+    const candidate = discoveredCandidatesByProvider.get(providerKey)?.find((m) => m.id === model.id);
+    if (!candidate) return false;
+    // Disabling may free a slot only when re-enabling recreates every field.
+    const disabled = { ...model, enabled: false, parameters: {} };
+    return canonicalSnapshot(disabled) === canonicalSnapshot(candidate);
   };
 
   const captureFrozenOrder = (models: readonly EditableModel[], providerKey?: string) => {
@@ -1069,15 +1075,14 @@ export function ModelsPage(props: {
 
   const safeCompensateImportedProvider = async (
     ownerController: ModelsController,
-    created: WorkbenchProviderConfig,
+    created: ImportedRecord,
   ) => {
     if (ownerController.pending) return;
     try {
       const latest = await ownerController.list(false);
       if (ownerController.pending) return;
-      const live = latest.data.find((p) => p.id === created.id);
       // Never blindly delete a provider that was concurrently modified or already removed.
-      if (!live || !isUnmodifiedImportedRecord(live, created)) return;
+      if (!isUnmodifiedImportedRecord(latest, created)) return;
       await ownerController.command({
         operation: "remove",
         id: created.id,
@@ -1125,7 +1130,7 @@ export function ModelsPage(props: {
     savedNotice.set("");
 
     const isServer = "source" in entry && entry.source === "server";
-    let importedCreated: WorkbenchProviderConfig | null = null;
+    let importedCreated: ImportedRecord | null = null;
 
     try {
       if (isServer) {
@@ -1228,6 +1233,7 @@ export function ModelsPage(props: {
         WorkbenchProviderCommandParams,
         { operation: "importLocalSource" }
       >["localSource"];
+      const existingIds = new Set(st.data.map((p) => p.id));
       const afterCreate = (await ownerController.command({
         operation: "importLocalSource",
         expectedRevision: st.revision,
@@ -1235,21 +1241,21 @@ export function ModelsPage(props: {
       })) as WorkbenchProviderStatus;
 
       const latestRev = afterCreate.revision;
-      const existingIds = new Set(st.data.map((p) => p.id));
-      const created =
-        afterCreate.data.find((p) => !existingIds.has(p.id)) ??
-        afterCreate.data.find(
-          (p) => canonicalPresetId(p.connection?.definitionId ?? p.id) === canonicalPresetId(def.id),
-        );
-      if (!created) {
+      const added = afterCreate.data.filter((p) => !existingIds.has(p.id));
+      const created = added[0];
+      if (
+        added.length !== 1 ||
+        !created?.id ||
+        canonicalPresetId(created.connection?.definitionId) !== canonicalPresetId(def.id)
+      ) {
         throw new Error(l("Created provider was not returned by Host.", "服务未返回新创建的供应商。"));
       }
-      importedCreated = created;
+      importedCreated = { id: created.id, snapshot: canonicalSnapshot(created) };
 
       // Guard against navigation/disposal mid-Use so no enabled 0-model provider is stranded.
       if (!isStillOwned()) {
         if (created.models.length === 0) {
-          await safeCompensateImportedProvider(ownerController, created);
+          await safeCompensateImportedProvider(ownerController, importedCreated);
         }
         return;
       }
@@ -1261,7 +1267,7 @@ export function ModelsPage(props: {
 
       if (!isStillOwned()) {
         if (created.models.length === 0) {
-          await safeCompensateImportedProvider(ownerController, created);
+          await safeCompensateImportedProvider(ownerController, importedCreated);
         }
         return;
       }
@@ -1331,14 +1337,13 @@ export function ModelsPage(props: {
       } catch (saveError) {
         if (isRevisionConflictError(saveError) && !ownerController.pending) {
           const latest = await ownerController.list(false);
-          const live = latest.data.find((p) => p.id === created.id);
-          if (!live || !isUnmodifiedImportedRecord(live, created)) {
+          if (!isUnmodifiedImportedRecord(latest, importedCreated)) {
             importedCreated = null;
             throw saveError;
           }
           if (!isStillOwned()) {
             if (created.models.length === 0) {
-              await safeCompensateImportedProvider(ownerController, created);
+              await safeCompensateImportedProvider(ownerController, importedCreated);
             }
             importedCreated = null;
             return;
@@ -1421,6 +1426,12 @@ export function ModelsPage(props: {
     if (auth === "none") {
       const startController = controller;
       const startSelectionEpoch = selectionEpoch;
+      const startEditor = editor;
+      const stillOwnsEditor = () =>
+        !disposed &&
+        startController === controller &&
+        startSelectionEpoch === selectionEpoch &&
+        startEditor === editor;
       const ok = await runProviderCommand(
         {
           operation: "save",
@@ -1430,9 +1441,7 @@ export function ModelsPage(props: {
         },
         l("Duplicated provider instance.", "已复制供应商实例。"),
         async (res) => {
-          if (disposed || startController !== controller || startSelectionEpoch !== selectionEpoch) {
-            return;
-          }
+          if (!stillOwnsEditor()) return;
           const updated = res as WorkbenchProviderStatus;
           const oldIds = new Set(st.data.map((p) => p.id));
           const created = updated.data.find((p) => !oldIds.has(p.id));
@@ -1446,7 +1455,7 @@ export function ModelsPage(props: {
           props.ctx.onModelsChanged?.();
         },
       );
-      if (ok) return;
+      if (ok || !stillOwnsEditor() || hasDirtyEditor()) return;
     }
 
     // API-key providers require a key before Host allows saving a brand-new instance:
