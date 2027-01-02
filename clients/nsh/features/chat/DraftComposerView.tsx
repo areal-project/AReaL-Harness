@@ -24,6 +24,8 @@ import {
 } from "nsh-longbridge";
 import {
   BREAKPOINTS,
+  SUBTLE_COLOR_TRANSITION,
+  SUBTLE_OPACITY_TRANSITION,
   calmNoticeColors,
   composerSurfaceColors,
   iconClassFor,
@@ -173,10 +175,17 @@ export function DraftComposerView(props: DraftComposerViewProps) {
     props.initialWorktreeOpen ? "worktree" : "none",
   );
   const cardWidth = signal(0);
+  const cardHeight = signal(0);
   const cardAnchor = signal<ViewRef | undefined>(undefined);
   const bindCard = (node: ViewRef | undefined) => {
     queueMicrotask(() => {
       if (!disposed && cardAnchor() !== node) cardAnchor.set(node);
+    });
+  };
+  const permissionAnchor = signal<ViewRef | undefined>(undefined);
+  const bindPermissionAnchor = (node: ViewRef | undefined) => {
+    queueMicrotask(() => {
+      if (!disposed && permissionAnchor() !== node) permissionAnchor.set(node);
     });
   };
   const sendShortcut = signal<"enter" | "modifier">("enter");
@@ -1006,7 +1015,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
 
         <ComposerPermissionPanel
           open={() => openOverlay() === "permission"}
-          anchor={cardAnchor}
+          anchor={() => permissionAnchor() ?? cardAnchor()}
+          offset={Math.max(6, cardHeight() - 28)}
           value={() => {
             void tick();
             return ctrl.draft.permission;
@@ -1216,7 +1226,10 @@ export function DraftComposerView(props: DraftComposerViewProps) {
           onFileDragLeave={fileDrop.leave}
           onFileDrop={fileDrop.drop}
           ref={bindCard}
-          onLayout={e => cardWidth.set(e.bounds.size.width)}
+          onLayout={(e) => {
+            cardWidth.set(e.bounds.size.width);
+            cardHeight.set(e.bounds.size.height);
+          }}
           style={{
             borderRadius: 20,
             borderWidth: 1,
@@ -1371,6 +1384,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                 }}
                 menu={() => permissionMenu(currentCatalog()?.features)}
                 open={() => openOverlay() === "permission"}
+                anchorRef={bindPermissionAnchor}
                 onToggle={() =>
                   openOverlay.set(openOverlay() === "permission" ? "none" : "permission")
                 }
@@ -1475,7 +1489,8 @@ export function DraftComposerView(props: DraftComposerViewProps) {
               return (
                 <View class="flex-row items-center gap-1.5">
                   {stop ? (
-                    <Button variant="outline" size="sm" iconOnly class="w-7 h-7 rounded-full"
+                    <Button variant="outline" size="sm" iconOnly
+                      class={`w-7 h-7 rounded-full hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
                       testID="draft.composer.stop" accessibilityLabel={tr("Stop response")}
                       disabled={Boolean(ctrl.stopOnAcceptance)} onPress={() => ctrl.requestStop()}>
                       <Icon icon={Square} size={12} class={iconClassFor(scheme, "default")} />
@@ -1490,15 +1505,7 @@ export function DraftComposerView(props: DraftComposerViewProps) {
                       if (!queue) inputRef?.blur();
                       void handleSubmit();
                     }}
-                    style={{
-                      width: 28,
-                      height: 28,
-                      borderRadius: 999,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      backgroundColor: palette.accent,
-                      opacity: disabled ? 0.38 : 1,
-                    }}
+                    class={`w-7 h-7 rounded-full items-center justify-center bg-primary hover:opacity-90 active:opacity-80 disabled:opacity-40 disabled:hover:opacity-40 ${SUBTLE_OPACITY_TRANSITION}`}
                   >
                     <Icon icon={ArrowUp} size={16} class={iconClassFor(scheme, "inverted")} />
                   </BaseButton> : null}

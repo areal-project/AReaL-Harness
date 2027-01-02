@@ -14,11 +14,13 @@ import {
   type CanvasRenderingContext2D,
   type ViewRef,
 } from "nsh";
-import { Slider } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
   Check,
   ChevronDown,
+  ChevronUp,
+  CircleOff,
+  Lightbulb,
   ListChecks,
   RefreshCw,
   Search,
@@ -26,7 +28,6 @@ import {
   Shield,
   ShieldCheck,
   ShieldAlert,
-  Hand,
   History,
   Plus,
   Paperclip,
@@ -53,7 +54,13 @@ import {
   Spinner,
   Tooltip,
 } from "nsh-longbridge";
-import { SUBTLE_POPOVER_TRANSITION, calmNoticeColors, iconClassFor, navSelectedFill } from "../../ui-kit/design";
+import {
+  SUBTLE_COLOR_TRANSITION,
+  SUBTLE_POPOVER_TRANSITION,
+  calmNoticeColors,
+  iconClassFor,
+  navSelectedFill,
+} from "../../ui-kit/design";
 import { floatingMaterialStyle } from "../../ui-kit/material";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import type { Model, Permission } from "./types";
@@ -71,6 +78,7 @@ import {
 import {
   contextPartLabel,
   contextUnavailableText,
+  effortDescriptionText,
   effortLabel,
   formatTokenCount,
   modelUnavailableLabel,
@@ -114,13 +122,16 @@ export function ComposerModelTrigger(props: {
   open: () => boolean;
   disabled?: () => boolean;
   pending?: () => boolean;
+  anchorRef?: (node: ViewRef | undefined) => void;
   onToggle: () => void;
 }) {
   return (
-    <View>
+    <View
+      ref={(node) => {
+        props.anchorRef?.(node);
+      }}
+    >
       {() => {
-        const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
         const model = props.selectedModel();
         const opt = findActiveModelOption(props.catalog(), model);
         const isPending = Boolean(props.pending?.());
@@ -130,17 +141,23 @@ export function ComposerModelTrigger(props: {
           : opt?.label ?? model?.modelId ?? tr("Select model");
         return (
           <Button
-            variant={props.open() ? "secondary" : "ghost"}
+            variant="ghost"
             size="xs"
-            style={{ height: 28 }}
+            expanded={props.open()}
+            hasPopup
+            class={`group h-7 rounded-(--radius-nav) px-2 hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
+            labelClass="text-[12px] text-foreground"
             testID="composer.modelMenu"
             disabled={isDisabled || isPending}
             accessibilityLabel={tr("Model · {0}", label)}
             onPress={props.onToggle}
-            labelStyle={{ fontSize: tokens.typography.meta, color: palette.text }}
           >
             {label}
-            <Icon icon={ChevronDown} size={13} class={iconClassFor(scheme, "muted")} />
+            <Icon
+              icon={props.open() ? ChevronUp : ChevronDown}
+              size={13}
+              class={props.open() ? "text-foreground" : "text-muted-foreground group-hover:text-foreground"}
+            />
           </Button>
         );
       }}
@@ -169,8 +186,6 @@ export function ComposerEffortTrigger(props: {
       }}
     >
       {() => {
-        const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
         const opt = findActiveModelOption(props.catalog(), props.selectedModel());
         const effort = props.selectedEffort() ?? "default";
         const hasEfforts = Boolean(opt?.available && (opt.efforts.length > 0 || opt.fast));
@@ -180,19 +195,32 @@ export function ComposerEffortTrigger(props: {
         const label = fast ? `Fast · ${effortLabel(effort)}` : effortLabel(effort);
         return (
           <Button
-            variant={props.open() ? "secondary" : "ghost"}
+            variant="ghost"
             size="xs"
-            style={{ height: 28 }}
+            expanded={props.open()}
+            hasPopup
+            class={`group h-7 rounded-(--radius-nav) px-2 hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
+            labelClass={
+              props.open()
+                ? "text-[12px] font-normal text-foreground"
+                : "text-[12px] font-normal text-muted-foreground group-hover:text-foreground"
+            }
             testID="composer.effortMenu"
             tooltip={props.running?.() ? <Tooltip>{tr("Wait for the turn to finish before changing reasoning effort.")}</Tooltip> : undefined}
             disabled={isDisabled || isPending}
             accessibilityLabel={tr("Reasoning effort · {0}", label)}
             onPress={props.onToggle}
-            labelStyle={{ fontSize: tokens.typography.meta, fontWeight: "400", color: palette.muted }}
           >
-            {fast ? <Icon icon={Zap} size={14} class="text-ring" /> : null}
+            {fast ? (
+              <Icon icon={Zap} size={13} class="text-ring" />
+            ) : (
+              <Icon
+                icon={Lightbulb}
+                size={13}
+                class={props.open() ? "text-foreground" : "text-muted-foreground group-hover:text-foreground"}
+              />
+            )}
             {label}
-            <Icon icon={ChevronDown} size={12} class={iconClassFor(scheme, "muted")} />
           </Button>
         );
       }}
@@ -224,13 +252,10 @@ export function ComposerEffortPopoverPanel(props: {
         const edit = props.onColdEffort?.();
         if (!activeOption?.available && !edit) return null;
         const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
         const currentEffort = sel.effort ?? "default";
         const currentTier = sel.tier ?? "default";
         const isPending = Boolean(sel.pending);
         const efforts = activeOption?.efforts ?? fallbackEfforts;
-        const selected = efforts.findIndex(value => value === currentEffort);
-        const preview = signal(selected);
         const fast = currentTier === "fast" && activeOption?.fast;
         const fastAction = fast
           ? tr("Disable Fast. Use standard quota and pricing")
@@ -245,110 +270,132 @@ export function ComposerEffortPopoverPanel(props: {
           props.onClose();
         };
 
+        const renderOption = (
+          value: Effort | "default",
+          title: string,
+          desc: string,
+          isSelected: boolean,
+        ) => (
+          <Button
+            variant="ghost"
+            size="sm"
+            testID={`composer.effortOption.${value}`}
+            accessibilityLabel={title}
+            accessibilityState={{ selected: isSelected }}
+            disabled={isPending}
+            onPress={() => choose(value)}
+            class={`group w-full h-auto justify-start rounded-(--radius-nav) px-2 py-1.5 hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
+          >
+            <View class="flex-1 min-w-0 flex-row items-start gap-2">
+              <View
+                class={
+                  isSelected
+                    ? "w-4 h-4 mt-0.5 rounded-[4px] border border-primary bg-primary items-center justify-center"
+                    : "w-4 h-4 mt-0.5 rounded-[4px] border border-input items-center justify-center"
+                }
+              >
+                {isSelected ? <Icon icon={Check} size={11} class="text-primary-foreground" /> : null}
+              </View>
+              <View class="flex-1 min-w-0 gap-0.5">
+                <View class="flex-row items-center gap-1.5">
+                  <Icon
+                    icon={value === "none" ? CircleOff : Lightbulb}
+                    size={13}
+                    class={isSelected ? "text-foreground" : "text-muted-foreground group-hover:text-foreground"}
+                  />
+                  <Text class={isSelected ? "text-[12.5px] font-semibold text-foreground" : "text-[12.5px] font-medium text-foreground"}>
+                    {title}
+                  </Text>
+                </View>
+                <Text class="text-[11px] text-muted-foreground">
+                  {desc}
+                </Text>
+              </View>
+            </View>
+          </Button>
+        );
+
         const panel = (
           <View
             testID="composer.effortPopover"
             role="group"
             accessibilityLabel={tr("Reasoning effort")}
             style={{
-              width: 254,
+              width: 252,
               ...floatingMaterialStyle(scheme),
-              backgroundColor: palette.popoverBg,
               borderRadius: tokens.radius.md,
-              padding: tokens.spacing.md,
-              gap: tokens.spacing.sm,
+              padding: 6,
+              gap: 4,
             }}
           >
-            <View class="items-center px-7 gap-0.5">
-              <Text class="text-[14px] font-medium text-ring">
-                {() => preview() < 0 ? tr("Service default") : effortLabel(efforts[preview()])}
+            <View class="px-2 pt-1 pb-1 gap-0.5">
+              <Text class="text-[13px] font-semibold text-foreground">
+                {tr("Reasoning")}
               </Text>
-              {identity ? (
-                <Text style={{ fontSize: tokens.typography.meta, color: palette.muted, numberOfLines: 1, textOverflow: "ellipsis" }}>
-                  {identity}
-                </Text>
-              ) : null}
+              <Text class="text-[11.5px] text-muted-foreground truncate">
+                {identity ?? tr("Adjust reasoning effort for supported models")}
+              </Text>
+            </View>
+            <Separator />
+            <View testID="composer.effortGroup" class="gap-0.5">
+              {efforts.map((value) =>
+                renderOption(
+                  value,
+                  effortLabel(value),
+                  effortDescriptionText(value),
+                  currentEffort === value,
+                ),
+              )}
+              {renderOption(
+                "default",
+                tr("Service default"),
+                effortDescriptionText("default"),
+                currentEffort === "default",
+              )}
             </View>
             {activeOption?.fast && !edit ? (
-              <Button
-                testID="composer.fastSwitch"
-                variant={fast ? "secondary" : "ghost"}
-                size="sm"
-                iconOnly
-                class="absolute top-2 left-2 w-7 h-7"
-                accessibilityLabel={fastAction}
-                accessibilityState={{ selected: Boolean(fast) }}
-                tooltip={<Tooltip>{fastAction}</Tooltip>}
-                disabled={isPending}
-                onPress={() => props.onSelect(activeOption, currentEffort, fast ? "default" : "fast")}
-              >
-                <Icon icon={Zap} size={16} class={fast ? "text-ring" : iconClassFor(scheme, "muted")} />
-              </Button>
-            ) : null}
-            {efforts.length > 0 ? (
-              <View testID="composer.effortGroup" class="h-7 justify-center">
-                <View class="absolute left-0 right-0 top-1 h-5 rounded-full bg-input" />
-                {selected >= 0 && efforts.length > 1 ? (
-                  <View class="absolute left-0 top-1 h-5 w-3.5 rounded-l-full bg-ring" />
-                ) : null}
-                {/* 未指定强度时不伪造滑块位置。首次点选后再由原生滑块处理拖动和键盘。 */}
-                {selected >= 0 && efforts.length > 1 ? (
-                  <Slider
-                    testID="composer.effortSlider"
-                    accessibilityLabel={tr("Reasoning effort · {0}", effortLabel(currentEffort))}
-                    min={0} max={efforts.length - 1} step={1} defaultValue={selected}
-                    disabled={isPending}
-                    trackClass="h-7 px-3.5 justify-center"
-                    indicatorClass="h-5 bg-transparent"
-                    rangeClass="bg-ring"
-                    thumbStyle={{ width: 26, height: 26, borderRadius: tokens.radius.pill,
-                      backgroundColor: surfacePalette("light").bg, borderWidth: 1, borderColor: palette.border }}
-                    onChange={({ value }) => { if (typeof value === "number") preview.set(value); }}
-                    onChangeEnd={({ value }) => {
-                      if (typeof value === "number" && value !== selected && efforts[value]) choose(efforts[value]);
-                    }}
-                  />
-                ) : null}
-                <View style={{
-                  position: "absolute", left: 0, right: 0, top: 0, height: 28,
-                  flexDirection: "row", justifyContent: efforts.length === 1 ? "center" : "space-between",
-                  alignItems: "center", pointerEvents: selected >= 0 && efforts.length > 1 ? "none" : "auto",
-                }}>
-                  {efforts.map((value, index) => {
-                    const dot = () => <View style={{ width: 4, height: 4, borderRadius: 2,
-                      backgroundColor: index === preview() ? palette.focusBorder : index < preview() ? surfacePalette("light").bg : palette.faint }} />;
-                    return selected >= 0 && efforts.length > 1 ? (
-                      <View class="w-7 h-7 items-center justify-center">
-                        {() => index === preview() ? null : dot()}
+              <View class="gap-1 pt-0.5">
+                <Separator />
+                <Button
+                  testID="composer.fastSwitch"
+                  variant="ghost"
+                  size="sm"
+                  class={`group w-full h-auto justify-start rounded-(--radius-nav) px-2 py-1.5 hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
+                  accessibilityLabel={fastAction}
+                  accessibilityState={{ selected: Boolean(fast) }}
+                  tooltip={<Tooltip>{fastAction}</Tooltip>}
+                  disabled={isPending}
+                  onPress={() => props.onSelect(activeOption, currentEffort, fast ? "default" : "fast")}
+                >
+                  <View class="flex-1 min-w-0 flex-row items-center justify-between gap-2">
+                    <View class="flex-1 min-w-0 gap-0.5">
+                      <View class="flex-row items-center gap-1.5">
+                        <Icon
+                          icon={Zap}
+                          size={13}
+                          class={fast ? "text-ring" : "text-muted-foreground group-hover:text-foreground"}
+                        />
+                        <Text class="text-[12.5px] font-medium text-foreground">
+                          {tr("Fast")}
+                        </Text>
                       </View>
-                    ) : (
-                      <Button
-                        variant="ghost" size="sm" iconOnly
-                        class="w-7 h-7 rounded-full"
-                        testID={`composer.effortOption.${value}`}
-                        accessibilityLabel={effortLabel(value)}
-                        accessibilityState={{ selected: index === selected }}
-                        tooltip={<Tooltip>{effortLabel(value)}</Tooltip>}
-                        disabled={isPending}
-                        onPress={() => choose(value)}
-                      >
-                        {dot()}
-                      </Button>
-                    );
-                  })}
-                </View>
+                      <Text class="text-[11px] text-muted-foreground truncate">
+                        {tr("Faster, uses more quota")}
+                      </Text>
+                    </View>
+                    <View
+                      class={
+                        fast
+                          ? "shrink-0 w-7 h-4 rounded-full p-0.5 flex-row items-center justify-end bg-ring"
+                          : "shrink-0 w-7 h-4 rounded-full p-0.5 flex-row items-center justify-start bg-input"
+                      }
+                    >
+                      <View class={scheme === "dark" ? "w-3 h-3 rounded-full bg-foreground" : "w-3 h-3 rounded-full bg-background"} />
+                    </View>
+                  </View>
+                </Button>
               </View>
             ) : null}
-            <Button
-              variant="ghost" size="sm"
-              labelStyle={{ fontSize: tokens.typography.meta, fontWeight: "400", color: palette.text }}
-              testID="composer.effortOption.default"
-              accessibilityState={{ selected: currentEffort === "default" }}
-              disabled={isPending}
-              onPress={() => choose("default")}
-            >
-              {tr("Service default")}
-            </Button>
           </View>
         );
 
@@ -359,7 +406,7 @@ export function ComposerEffortPopoverPanel(props: {
             anchor={anchorNode}
             placement="top"
             align="end"
-            offset={8}
+            offset={6}
             margin={12}
             class={SUBTLE_POPOVER_TRANSITION}
             onPressOutside={props.onClose}
@@ -412,7 +459,7 @@ export function ComposerModelPopoverPanel(props: {
         const isPending = Boolean(sel.pending);
         const groups = catalog ? modelGroups(catalog, query()) : new Map<string, ModelOption[]>();
         const groupEntries = Array.from(groups.entries());
-        const providerWidth = 112;
+        const providerWidth = 104;
         const columnGap = tokens.spacing.sm;
         const totalCatalogModels = catalog?.models.length ?? 0;
 
@@ -422,29 +469,31 @@ export function ComposerModelPopoverPanel(props: {
             role="group"
             accessibilityLabel={tr("Select model")}
             style={{
-              width: 376,
+              width: 352,
               ...floatingMaterialStyle(scheme),
-              backgroundColor: palette.popoverBg,
               borderRadius: tokens.radius.md,
             }}
           >
-            <View style={{ padding: 6, gap: 4 }}>
+            <View class="p-1.5 gap-1">
               {groupEntries.length > 1 || query().trim().length > 0 ? (
-                <View class="flex-row items-center gap-1.5 h-7 px-2.5">
-                  <Icon icon={Search} size={13} class={iconClassFor(scheme, "muted")} />
-                  <Input
-                    testID="composer.modelSearch"
-                    variant="unstyled"
-                    size="sm"
-                    class="flex-1"
-                    inputClass="text-[12px] text-foreground"
-                    inputStyle={{ placeholderColor: palette.muted }}
-                    role="search"
-                    accessibilityLabel={tr("Filter models or providers…")}
-                    placeholder={tr("Search")}
-                    value={query()}
-                    onChange={(e) => query.set(e.value)}
-                  />
+                <View class="gap-1">
+                  <View class="flex-row items-center gap-1.5 h-7 px-2">
+                    <Icon icon={Search} size={13} class="text-muted-foreground" />
+                    <Input
+                      testID="composer.modelSearch"
+                      variant="unstyled"
+                      size="sm"
+                      class="flex-1"
+                      inputClass="text-[12px] text-foreground"
+                      inputStyle={{ placeholderColor: palette.muted }}
+                      role="search"
+                      accessibilityLabel={tr("Filter models or providers…")}
+                      placeholder={tr("Search models…")}
+                      value={query()}
+                      onChange={(e) => query.set(e.value)}
+                    />
+                  </View>
+                  <Separator />
                 </View>
               ) : null}
               {/* 目录状态 */}
@@ -573,9 +622,9 @@ export function ComposerModelPopoverPanel(props: {
                                     if (props.cold?.()) props.onSelect(opt);
                                     else props.onSelect(opt, nextEffort, nextTier);
                                   }}
-                                  class="w-full justify-between"
+                                  class={`w-full justify-between rounded-(--radius-nav) px-2 hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
                                   classList={{
-                                    "h-8": opt.available,
+                                    "h-7": opt.available,
                                     "h-[42px]": !opt.available,
                                     "bg-nav-selected hover:bg-nav-selected-hover": isSelected,
                                   }}
@@ -673,12 +722,24 @@ export function ComposerModelPopoverPanel(props: {
 }
 
 function permissionIcon(preset?: PermissionDisplay) {
-  return preset === "ask" ? Hand : preset === "autoReview" ? ShieldCheck
-    : preset === "fullAccess" ? ShieldAlert : Shield;
+  return preset === "ask"
+    ? ShieldCheck
+    : preset === "autoReview"
+      ? Shield
+      : preset === "fullAccess"
+        ? ShieldAlert
+        : Shield;
+}
+
+function permissionIconClass(preset: PermissionDisplay | undefined, open: boolean): string {
+  if (preset === "ask") return "text-success";
+  if (preset === "autoReview") return "text-ring";
+  if (preset === "fullAccess") return "text-warning";
+  return open ? "text-foreground" : "text-muted-foreground group-hover:text-foreground";
 }
 
 /**
- * 独立权限触发器与双行说明菜单：
+ * 独立权限触发器与单行紧凑菜单：
  * 严格接入 Stage A `permissionMenu(catalog.features, config, lockedReadOnly)`，展示三项预设与能力降级原因。
  */
 export function ComposerPermissionTrigger(props: {
@@ -697,8 +758,6 @@ export function ComposerPermissionTrigger(props: {
       }}
     >
       {() => {
-        const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
         const preset = props.value();
         const m = props.menu();
         const choice = m.choices.find((c) => c.id === preset);
@@ -711,20 +770,30 @@ export function ComposerPermissionTrigger(props: {
           : tr("Permissions");
         const isDisabled = Boolean(props.disabled?.());
         const isPending = Boolean(props.pending?.());
+        const showStatusText = m.lockedReadOnly || preset === "unsupported";
         return (
           <Button
-            variant={props.open() ? "secondary" : "ghost"}
+            variant="ghost"
             size="xs"
-            style={{ height: 28 }}
+            iconOnly={!showStatusText}
+            expanded={props.open()}
+            hasPopup
+            class={
+              showStatusText
+                ? `group h-7 rounded-(--radius-nav) px-2 hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`
+                : `group w-7 h-7 rounded-(--radius-nav) hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`
+            }
+            labelClass={showStatusText ? "text-[12px] text-muted-foreground group-hover:text-foreground" : undefined}
             testID="composer.permissionMenu"
             disabled={isDisabled || isPending}
             accessibilityLabel={tr("Permissions · {0}", label)}
+            tooltip={<Tooltip>{tr("{0} · Click to switch", label)}</Tooltip>}
             onPress={props.onToggle}
-            labelStyle={{ fontSize: tokens.typography.meta, color: palette.muted }}
           >
-            <Icon icon={permissionIcon(preset)} size={15} class={iconClassFor(scheme, "muted")} />
-            {m.lockedReadOnly ? tr("Read-only") : preset === "unsupported" ? tr("Unsupported") : label}
-            <Icon icon={ChevronDown} size={12} class={iconClassFor(scheme, "muted")} />
+            <Icon icon={permissionIcon(preset)} size={15} class={permissionIconClass(preset, props.open())} />
+            {showStatusText
+              ? (m.lockedReadOnly ? tr("Read-only") : tr("Unsupported"))
+              : null}
           </Button>
         );
       }}
@@ -739,6 +808,7 @@ export function ComposerPermissionPanel(props: {
   capabilitiesPending?: () => boolean;
   pending?: () => boolean;
   anchor?: () => ViewRef | undefined;
+  offset?: number;
   onSelect: (preset: Permission) => void;
   onClose: () => void;
 }) {
@@ -747,7 +817,6 @@ export function ComposerPermissionPanel(props: {
       {() => {
         if (!props.open()) return null;
         const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
         const m = props.menu();
         const current = props.value();
         const capPending = Boolean(props.capabilitiesPending?.());
@@ -769,109 +838,81 @@ export function ComposerPermissionPanel(props: {
             role="group"
             accessibilityLabel={tr("Permissions")}
             style={{
-              width: 300,
+              width: 256,
               ...floatingMaterialStyle(scheme),
-              backgroundColor: palette.popoverBg,
               borderRadius: tokens.radius.md,
+              padding: 6,
+              gap: 2,
             }}
           >
-            <View style={{ padding: 5, gap: 2 }}>
-              <View style={{ gap: 4 }}>
-                {m.choices.map((choice) => {
-                  const selected = current === choice.id;
-                  const disabled =
-                    choice.disabled ||
-                    isPending ||
-                    (capPending && choice.id === "fullAccess");
-                  const title = permissionLabelText(choice.labelId, choice.id);
-                  const desc = permissionDescriptionText(choice.descriptionId, {
-                    preset: choice.id,
-                    permissionsSupported: m.permissionsSupported,
-                    fullAccessAvailable: m.fullAccessAvailable,
-                  });
-                  return (
-                    <Button
-                      variant="ghost"
-                      accessibilityState={{ selected }}
-                      size="md"
-                      testID={`composer.permission.${choice.id}`}
-                      disabled={disabled}
-                      onPress={() => props.onSelect(choice.id)}
-                      style={{
-                        width: "100%",
-                        minHeight: 56,
-                        height: "auto",
-                        justifyContent: "flex-start",
-                        alignItems: "center",
-                        paddingLeft: 8,
-                        paddingRight: 8,
-                        paddingTop: 6,
-                        paddingBottom: 6,
-                      }}
-                    >
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "flex-start",
-                          gap: 8,
-                          flex: 1, minWidth: 0,
-                        }}
-                      >
-                        <View style={{ width: 14, paddingTop: 2 }}>
-                          <Icon icon={permissionIcon(choice.id)} size={15} class={iconClassFor(scheme, "muted")} />
-                        </View>
-                        <View style={{ width: 226, minWidth: 0, gap: 2 }}>
-                          <Text
-                            style={{
-                              fontSize: 13,
-                              fontWeight: selected ? "600" : "500",
-                              color: disabled ? palette.muted : palette.text,
-                            }}
-                          >
-                            {title}
-                          </Text>
-                          <Text
-                            style={{
-                              width: 226, numberOfLines: 3, fontSize: 12,
-                              color: palette.muted,
-                            }}
-                          >
-                            {desc}
-                          </Text>
-                        </View>
-                        <View style={{ width: 14, alignSelf: "center" }}>
-                          {selected ? (
-                            <Icon
-                              icon={Check}
-                              size={13}
-                              class={iconClassFor(scheme, "default")}
-                            />
-                          ) : null}
-                        </View>
+            <Text class="px-2 pt-1 pb-1.5 text-[11.5px] text-muted-foreground">
+              {tr("Permission mode")}
+            </Text>
+            <View class="gap-0.5">
+              {m.choices.map((choice) => {
+                const selected = current === choice.id;
+                const disabled =
+                  choice.disabled ||
+                  isPending ||
+                  (capPending && choice.id === "fullAccess");
+                const title = permissionLabelText(choice.labelId, choice.id);
+                const desc = permissionDescriptionText(choice.descriptionId, {
+                  preset: choice.id,
+                  permissionsSupported: m.permissionsSupported,
+                  fullAccessAvailable: m.fullAccessAvailable,
+                });
+                return (
+                  <Button
+                    variant="ghost"
+                    accessibilityState={{ selected }}
+                    size="sm"
+                    testID={`composer.permission.${choice.id}`}
+                    disabled={disabled}
+                    onPress={() => props.onSelect(choice.id)}
+                    class={`group w-full h-auto min-h-[42px] justify-start rounded-(--radius-nav) px-2 py-1.5 hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
+                  >
+                    <View class="flex-1 min-w-0 flex-row items-center gap-2.5">
+                      <Icon
+                        icon={permissionIcon(choice.id)}
+                        size={15}
+                        class={disabled ? "text-muted-foreground" : permissionIconClass(choice.id, false)}
+                      />
+                      <View class="flex-1 min-w-0 gap-0.5">
+                        <Text
+                          class={
+                            disabled
+                              ? "text-[13px] font-medium text-muted-foreground"
+                              : selected
+                                ? "text-[13px] font-semibold text-foreground"
+                                : "text-[13px] font-medium text-foreground"
+                          }
+                        >
+                          {title}
+                        </Text>
+                        <Text class="text-[11.5px] text-muted-foreground">
+                          {desc}
+                        </Text>
                       </View>
-                    </Button>
-                  );
-                })}
-              </View>
-
-              <Separator />
-              <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 8, gap: 4, paddingVertical: 4 }}>
-                <Text testID={footerNotice ? "composer.permissionNotice" : "composer.permissionLimits"}
-                  style={{ flex: 1, minWidth: 0, numberOfLines: 3, fontSize: 12, color: palette.muted }}>
-                  {footerNotice || tr("Deployment and agent preset limits always apply. Queued messages keep their original permissions.")}
-                </Text>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  iconOnly
-                  testID="composer.permissionPopover.close"
-                  accessibilityLabel={tr("Close permission menu")}
-                  onPress={props.onClose}
-                >
-                  <Icon icon={X} size={13} class={iconClassFor(scheme, "muted")} />
-                </Button>
-              </View>
+                      <View class="w-4 items-end">
+                        {selected ? <Icon icon={Check} size={13} class="text-foreground" /> : null}
+                      </View>
+                    </View>
+                  </Button>
+                );
+              })}
             </View>
+
+            {footerNotice ? (
+              <View class="gap-1 pt-1">
+                <Separator />
+                <Text
+                  testID="composer.permissionNotice"
+                  class="px-2 py-1 text-[11.5px] text-muted-foreground"
+                >
+                  {footerNotice}
+                </Text>
+              </View>
+            ) : null}
           </View>
         );
 
@@ -882,7 +923,7 @@ export function ComposerPermissionPanel(props: {
             anchor={anchorNode}
             placement="top"
             align="start"
-            offset={8}
+            offset={props.offset ?? 6}
             margin={12}
             class={SUBTLE_POPOVER_TRANSITION}
             onPressOutside={props.onClose}
@@ -971,13 +1012,15 @@ export function ComposerModeMenuTrigger(props: {
       }}
     >
       {() => {
-        const scheme = colorScheme();
         const active = props.planActive() || props.goalActive();
         return (
           <Button
-            variant={props.open() ? "secondary" : "ghost"}
+            variant="ghost"
             size="sm"
             iconOnly
+            expanded={props.open()}
+            hasPopup
+            class={`group w-7 h-7 rounded-(--radius-nav) hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
             testID="composer.modeMenu"
             accessibilityLabel={tr("Add features and Skills")}
             tooltip={<Tooltip>{tr("Add features and Skills")}</Tooltip>}
@@ -986,8 +1029,8 @@ export function ComposerModeMenuTrigger(props: {
           >
             <Icon
               icon={Plus}
-              size={17}
-              class={iconClassFor(scheme, active ? "default" : "muted")}
+              size={16}
+              class={active || props.open() ? "text-foreground" : "text-muted-foreground group-hover:text-foreground"}
             />
           </Button>
         );
@@ -1029,129 +1072,119 @@ export function ComposerModeMenuPanel(props: {
         const isPending = Boolean(props.pending?.());
         const planDisabled = isPending || (!planOn && Boolean(rest.planDisabledReason));
         const goalDisabled = isPending || (!goalOn && Boolean(rest.goalDisabledReason));
+        const cardW = props.width?.() || 296;
+        const panelWidth = Math.max(260, Math.min(cardW, 300));
 
         const panel = (
-          <Card
+          <View
             testID="composer.modePopover"
             role="group"
             accessibilityLabel={tr("Add features and Skills")}
             style={{
-              width: props.width?.() || 420,
+              width: panelWidth,
               ...floatingMaterialStyle(scheme),
-              backgroundColor: palette.popoverBg,
               borderRadius: tokens.radius.md,
+              padding: 6,
+              gap: 4,
             }}
           >
-            <CardContent style={{ padding: tokens.spacing.sm, gap: tokens.spacing.xs }}>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                }}
-              >
-                <Input
-                  testID="composer.mode.search"
-                  size="sm"
-                  role="search"
-                  accessibilityLabel={tr("Search features and Skills")}
-                  placeholder={tr("Search features and Skills")}
-                  value={query()}
-                  onChange={e => query.set(e.value)}
-                  style={{ flex: 1 }}
-                />
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  iconOnly
-                  testID="composer.modePopover.close"
-                  accessibilityLabel={tr("Close modes menu")}
-                  onPress={props.onClose}
-                >
-                  <Icon icon={X} size={13} class={iconClassFor(scheme, "muted")} />
-                </Button>
-              </View>
+            <View class="flex-row items-center gap-1.5 h-7 px-2">
+              <Icon icon={Search} size={13} class="text-muted-foreground" />
+              <Input
+                testID="composer.mode.search"
+                variant="unstyled"
+                size="sm"
+                class="flex-1"
+                inputClass="text-[12px] text-foreground"
+                inputStyle={{ placeholderColor: palette.muted }}
+                role="search"
+                accessibilityLabel={tr("Search features and Skills")}
+                placeholder={tr("Search features and Skills")}
+                value={query()}
+                onChange={e => query.set(e.value)}
+              />
+            </View>
 
-              {/* 三个分组标题与八个完整操作行，首屏末行不能只露出半行。 */}
-              <Separator />
-              <ScrollArea style={{ maxHeight: 3 * 16 + 8 * 32 }}>
-                {() => {
-                  const group = (label: string) => (
-                    <Text style={{ paddingLeft: 8, height: 16, paddingTop: 1, fontSize: tokens.typography.micro, color: palette.muted }}>
-                      {label}
-                    </Text>
-                  );
-                  const row = (
-                    id: string, icon: typeof MessageSquare, title: string, detail: string,
-                    select: () => void, disabled = isPending, selected = false,
-                  ) => (
-                    <Button variant={selected ? "secondary" : "ghost"} size="sm"
-                      testID={"composer.mode." + id}
-                      accessibilityLabel={title}
-                      accessibilityState={{ selected }}
-                      disabled={disabled}
-                      onPress={() => { props.onClose(); select(); }}
-                      style={{ width: "100%", height: 32, overflow: "hidden", justifyContent: "flex-start" }}>
-                      <View style={{ flex: 1, minWidth: 0, alignItems: "center", flexDirection: "row", gap: 8 }}>
-                        <Icon icon={icon} size={14} class={iconClassFor(scheme, "muted")} />
-                        <Text style={{
-                          maxWidth: "50%", fontSize: tokens.typography.meta, color: palette.text,
-                          numberOfLines: 1, textOverflow: "ellipsis",
-                        }}>{title}</Text>
-                        <Text style={{
-                          flex: 1, minWidth: 0, fontSize: tokens.typography.meta,
-                          numberOfLines: 1, textOverflow: "ellipsis", color: palette.muted,
-                        }}>{detail}</Text>
-                        {selected ? <Icon icon={Check} size={13} class={iconClassFor(scheme, "default")} /> : null}
-                      </View>
-                    </Button>
-                  );
-                  const command = (id: string, icon: typeof MessageSquare, title: string, detail: string) =>
-                    matches(title + " " + id + " " + detail) ? row(id, icon, title, detail,
-                      () => props.choose?.({ kind: "command", label: title, id })) : null;
-                  const entries = props.entries?.() ?? [];
-                  const side = !props.draft && command("side", MessageSquare, tr("/side"), tr("New chat on the right"));
-                  const swarm = entries.some(item => item.kind === "command" && item.id === "swarm") &&
-                    command("swarm", Users, tr("/swarm <task>"), tr("Coordinate parallel workers on this task"));
-                  const actions = [
-                    command("upload", Paperclip, tr("Upload file"), tr("Add images, documents or other files")),
-                    command("files", FolderOpen, tr("Workspace files and folders"), tr("Choose a file or folder to reference")),
-                    matches(tr("Plan mode") + " plan") ? row("planToggle", ListChecks, tr("Plan mode"),
-                      rest.planDisabledReason ?? (planOn ? tr("Exit Plan mode") : tr("Plan first, then execute")),
-                      () => props.onTogglePlan(!planOn), planDisabled, planOn) : null,
-                    matches(tr("Set goal") + " goal") ? row("goalToggle", Target, tr("Set goal"),
-                      rest.goalDisabledReason ?? (goalOn ? tr("Exit Goal mode") : tr("Continue until the goal is met")),
-                      () => props.onToggleGoal(!goalOn), goalDisabled, goalOn) : null,
-                    !props.draft && entries.some(item => item.kind === "command" && item.id === "compact")
-                      ? command("compact", Sparkles, tr("Compact"), tr("Compact the current context")) : null,
-                  ].filter(Boolean);
-                  const choices = (kind: "conversation" | "skill") => entries
-                    .filter(item => item.kind === kind && matches(item.label + " " + (item.description ?? "")))
-                    .map(item => row(kind + "." + item.id, kind === "conversation" ? History : Sparkles,
-                      item.label.replace(/\s+/g, " "),
-                      kind === "conversation" ? tr("Read this conversation on demand") : (item.description ?? "").replace(/\s+/g, " "),
-                      () => props.choose?.(item)));
-                  const skills = choices("skill");
-                  const recent = choices("conversation");
-                  return (
-                    <View>
-                      {side || swarm ? group(tr("Commands")) : null}
-                      {side || null}
-                      {swarm || null}
-                      {actions.length ? group(tr("Features")) : null}
-                      {actions}
-                      {skills.length ? group(tr("Skills")) : null}
-                      {skills}
-                      {recent.length ? group(tr("Recent conversations")) : null}
-                      {recent}
-                      {!side && !swarm && !actions.length && !skills.length && !recent.length
-                        ? group(tr("No matches for \"{0}{1}\"", "", query())) : null}
+            {/* 三个分组标题与八个完整操作行，首屏末行不能只露出半行。 */}
+            <Separator />
+            <ScrollArea style={{ maxHeight: 3 * 16 + 8 * 30 }}>
+              {() => {
+                const group = (label: string) => (
+                  <Text class="px-2 pt-1 pb-0.5 text-[11px] text-muted-foreground">
+                    {label}
+                  </Text>
+                );
+                const row = (
+                  id: string, icon: typeof MessageSquare, title: string, detail: string,
+                  select: () => void, disabled = isPending, selected = false,
+                ) => (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    testID={"composer.mode." + id}
+                    accessibilityLabel={title}
+                    accessibilityState={{ selected }}
+                    disabled={disabled}
+                    onPress={() => { props.onClose(); select(); }}
+                    class={`group w-full h-[30px] overflow-hidden justify-start rounded-(--radius-nav) px-2 hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
+                  >
+                    <View class="flex-1 min-w-0 items-center flex-row gap-2">
+                      <Icon
+                        icon={icon}
+                        size={14}
+                        class={selected ? "text-foreground" : "text-muted-foreground group-hover:text-foreground"}
+                      />
+                      <Text class="max-w-[54%] text-[12px] text-foreground truncate">{title}</Text>
+                      <Text class="flex-1 min-w-0 text-[11.5px] text-muted-foreground truncate">{detail}</Text>
+                      {selected ? <Icon icon={Check} size={13} class="text-foreground" /> : null}
                     </View>
-                  );
-                }}
-              </ScrollArea>
-            </CardContent>
-          </Card>
+                  </Button>
+                );
+                const command = (id: string, icon: typeof MessageSquare, title: string, detail: string) =>
+                  matches(title + " " + id + " " + detail) ? row(id, icon, title, detail,
+                    () => props.choose?.({ kind: "command", label: title, id })) : null;
+                const entries = props.entries?.() ?? [];
+                const side = !props.draft && command("side", MessageSquare, tr("/side"), tr("New chat on the right"));
+                const swarm = entries.some(item => item.kind === "command" && item.id === "swarm") &&
+                  command("swarm", Users, tr("/swarm <task>"), tr("Coordinate parallel workers on this task"));
+                const actions = [
+                  command("upload", Paperclip, tr("Upload file"), tr("Add images, documents or other files")),
+                  command("files", FolderOpen, tr("Workspace files and folders"), tr("Choose a file or folder to reference")),
+                  matches(tr("Plan mode") + " plan") ? row("planToggle", ListChecks, tr("Plan mode"),
+                    rest.planDisabledReason ?? (planOn ? tr("Exit Plan mode") : tr("Plan first, then execute")),
+                    () => props.onTogglePlan(!planOn), planDisabled, planOn) : null,
+                  matches(tr("Set goal") + " goal") ? row("goalToggle", Target, tr("Set goal"),
+                    rest.goalDisabledReason ?? (goalOn ? tr("Exit Goal mode") : tr("Continue until the goal is met")),
+                    () => props.onToggleGoal(!goalOn), goalDisabled, goalOn) : null,
+                  !props.draft && entries.some(item => item.kind === "command" && item.id === "compact")
+                    ? command("compact", Sparkles, tr("Compact"), tr("Compact the current context")) : null,
+                ].filter(Boolean);
+                const choices = (kind: "conversation" | "skill") => entries
+                  .filter(item => item.kind === kind && matches(item.label + " " + (item.description ?? "")))
+                  .map(item => row(kind + "." + item.id, kind === "conversation" ? History : Sparkles,
+                    item.label.replace(/\s+/g, " "),
+                    kind === "conversation" ? tr("Read this conversation on demand") : (item.description ?? "").replace(/\s+/g, " "),
+                    () => props.choose?.(item)));
+                const skills = choices("skill");
+                const recent = choices("conversation");
+                return (
+                  <View class="gap-0.5">
+                    {side || swarm ? group(tr("Commands")) : null}
+                    {side || null}
+                    {swarm || null}
+                    {actions.length ? group(tr("Features")) : null}
+                    {actions}
+                    {skills.length ? group(tr("Skills")) : null}
+                    {skills}
+                    {recent.length ? group(tr("Recent conversations")) : null}
+                    {recent}
+                    {!side && !swarm && !actions.length && !skills.length && !recent.length
+                      ? group(tr("No matches for \"{0}{1}\"", "", query())) : null}
+                  </View>
+                );
+              }}
+            </ScrollArea>
+          </View>
         );
 
         const anchorNode = props.anchor?.();
@@ -1161,7 +1194,7 @@ export function ComposerModeMenuPanel(props: {
             anchor={anchorNode}
             placement="top"
             align="start"
-            offset={8}
+            offset={6}
             margin={12}
             class={SUBTLE_POPOVER_TRANSITION}
             onPressOutside={props.onClose}
@@ -1408,24 +1441,17 @@ export function ContextMeterTrigger(props: {
   return (
     <View ref={(node) => props.anchorRef?.(node)}>
       <Button
-        variant={props.open() ? "secondary" : "ghost"}
+        variant="ghost"
         size="xs"
         iconOnly
+        expanded={props.open()}
+        hasPopup
         testID="composer.contextMeter"
         disabled={Boolean(props.disabled?.())}
         accessibilityLabel={labels().name}
         tooltip={<Tooltip>{() => labels().tooltip}</Tooltip>}
         onPress={props.onToggle}
-        style={{
-          width: 28,
-          height: 28,
-          paddingTop: 0,
-          paddingBottom: 0,
-          paddingLeft: 0,
-          paddingRight: 0,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
+        class={`w-7 h-7 p-0 rounded-(--radius-nav) items-center justify-center hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
       >
         <Canvas
           testID="composer.contextRing"
@@ -1484,7 +1510,6 @@ export function ContextMeterPopoverPanel(props: {
               width: 300,
               paddingVertical: 0,
               ...floatingMaterialStyle(scheme),
-              backgroundColor: palette.popoverBg,
               borderRadius: tokens.radius.md,
             }}
           >

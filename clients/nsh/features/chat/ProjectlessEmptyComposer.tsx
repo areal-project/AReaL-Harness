@@ -14,6 +14,8 @@ import {
 import { statusText, tr } from "../../shared/i18n";
 import {
   BREAKPOINTS,
+  SUBTLE_COLOR_TRANSITION,
+  SUBTLE_OPACITY_TRANSITION,
   composerSurfaceColors,
   iconClassFor,
   transcriptHorizontalPadding,
@@ -445,12 +447,13 @@ export function ProjectlessEmptyComposer(props: {
                 variant="ghost"
                 size="xs"
                 iconOnly
+                class={`group w-7 h-7 rounded-(--radius-nav) hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
                 testID="projectless.attach"
                 accessibilityLabel={tr("Attach files")}
                 disabled={preparing() || picking() || props.busy}
                 onPress={() => void attach()}
               >
-                <Icon icon={Plus} size={15} class={iconClassFor(colorScheme(), "muted")} />
+                <Icon icon={Plus} size={15} class="text-muted-foreground group-hover:text-foreground" />
               </Button>
               <DropdownMenu
                 placement="top"
@@ -459,16 +462,14 @@ export function ProjectlessEmptyComposer(props: {
                   <Button
                     variant="ghost"
                     size="xs"
+                    class={`group h-7 rounded-(--radius-nav) px-2 hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
+                    labelClass="text-[12px] text-muted-foreground group-hover:text-foreground"
                     testID="projectless.permission"
                     disabled={preparing()}
-                    labelStyle={{
-                      fontSize: tokens.typography.meta,
-                      color: surfacePalette(colorScheme()).muted,
-                    }}
                   >
-                    <Icon icon={ShieldCheck} size={14} class={iconClassFor(colorScheme(), "muted")} />
+                    <Icon icon={ShieldCheck} size={14} class={value().permission === "ask" ? "text-success" : "text-ring"} />
                     {value().permission === "ask" ? tr("Ask") : tr("Review for me")}
-                    <Icon icon={ChevronDown} size={12} class={iconClassFor(colorScheme(), "default")} />
+                    <Icon icon={ChevronDown} size={12} class="text-muted-foreground group-hover:text-foreground" />
                   </Button>
                 }
               >
@@ -493,16 +494,13 @@ export function ProjectlessEmptyComposer(props: {
                       <Button
                         variant="ghost"
                         size="xs"
+                        class={`group h-7 rounded-(--radius-nav) px-2 hover:bg-nav-hover active:bg-nav-selected-hover ${SUBTLE_COLOR_TRANSITION}`}
+                        labelClass="text-[12px] font-medium text-foreground"
                         testID="projectless.modelLabel"
                         disabled={preparing()}
-                        labelStyle={{
-                          fontSize: tokens.typography.meta,
-                          fontWeight: "500",
-                          color: surfacePalette(colorScheme()).text,
-                        }}
                       >
                         {selected()?.label ?? selection().model?.modelId ?? tr("Select model")}
-                        <Icon icon={ChevronDown} size={12} class={iconClassFor(colorScheme(), "muted")} />
+                        <Icon icon={ChevronDown} size={12} class="text-muted-foreground group-hover:text-foreground" />
                       </Button>
                     }
                   >
@@ -552,7 +550,6 @@ export function ProjectlessEmptyComposer(props: {
 
             {() => {
               const scheme = colorScheme();
-              const palette = surfacePalette(scheme);
               const blocked = disabled();
               return (
                 <BaseButton
@@ -560,15 +557,7 @@ export function ProjectlessEmptyComposer(props: {
                   accessibilityLabel={tr("Send")}
                   disabled={blocked}
                   onPress={() => void handleSubmit()}
-                  style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: 999,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    backgroundColor: palette.accent,
-                    opacity: blocked ? 0.38 : 1,
-                  }}
+                  class={`w-7 h-7 rounded-full items-center justify-center bg-primary hover:opacity-90 active:opacity-80 disabled:opacity-40 disabled:hover:opacity-40 ${SUBTLE_OPACITY_TRANSITION}`}
                 >
                   <Icon icon={ArrowUp} size={16} class={iconClassFor(scheme, "inverted")} />
                 </BaseButton>
