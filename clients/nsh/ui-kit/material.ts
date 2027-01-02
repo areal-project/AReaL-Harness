@@ -5,6 +5,7 @@ import {
   hairlineTokens,
   surfacePalette,
   surfaceShadows,
+  tokens,
   type SurfacePalette,
 } from "./desktopTokens";
 
@@ -63,17 +64,46 @@ export function materialPalette(
   };
 }
 
-/** 浮层卡片（Popover / Menu / Toast）材质：更致密的 `#f2` 叠加 0.5pt 细线与 L3 阴影。 */
-export function floatingMaterialStyle(scheme: "light" | "dark"): ViewStyle {
+/** Longbridge menus retain their own defaults unless the caller requests a specific finish. */
+type FloatingMaterial = "popover" | "modal" | "elevated" | "outlined" | "native";
+
+export function floatingMaterialStyle(
+  scheme: "light" | "dark",
+  material: FloatingMaterial = "popover",
+): ViewStyle {
   const palette = surfacePalette(scheme);
   const line = hairlineTokens(scheme);
   const shadows = surfaceShadows(scheme);
-  return {
-    backgroundColor: transparentNavigation()
-      ? withHexAlpha(palette.popoverBg, MATERIAL_TOKENS.floatingAlpha)
-      : palette.popoverBg,
-    borderWidth: line.width,
-    borderColor: line.strong,
-    boxShadow: [...shadows.popover],
-  };
+  switch (material) {
+    case "native":
+      return {};
+    case "outlined":
+      return {
+        backgroundColor: palette.popoverBg,
+        borderColor: palette.border,
+        borderWidth: tokens.border.standard,
+      };
+    case "elevated":
+      return {
+        backgroundColor: palette.surfaceElevated,
+        borderColor: palette.borderStrong,
+        borderWidth: tokens.border.standard,
+      };
+    case "modal":
+      return {
+        backgroundColor: palette.modalBg,
+        borderWidth: line.width,
+        borderColor: line.strong,
+        boxShadow: [...shadows.modal],
+      };
+    case "popover":
+      return {
+        backgroundColor: transparentNavigation()
+          ? withHexAlpha(palette.popoverBg, MATERIAL_TOKENS.floatingAlpha)
+          : palette.popoverBg,
+        borderWidth: line.width,
+        borderColor: line.strong,
+        boxShadow: [...shadows.popover],
+      };
+  }
 }
