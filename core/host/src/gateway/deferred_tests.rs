@@ -1152,7 +1152,7 @@ async fn recover_cold_head() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn deferred_project_lifecycle_blocker_releases_before_dispatch() {
+async fn deferred_dispatch_does_not_require_an_unrelated_lifecycle_receipt() {
     tokio::task::LocalSet::new()
         .run_until(async {
             for method in ["project.ensure", "project.stop"] {
@@ -1161,18 +1161,19 @@ async fn deferred_project_lifecycle_blocker_releases_before_dispatch() {
                 enabled(&f, "a").request(&req).await.unwrap();
                 observe(&mut f, Fixture::idle_thread(2)).await;
                 let id = uuid::Uuid::new_v4().to_string();
-                let (digest, _) = f
-                    .host
+                f.host
                     .accepted(&id, method, &json!({"suppressScheduling":false}), "project")
                     .unwrap();
                 f.workspace_admission().await;
-                let row = durable_phase(&f, "stored").await;
-                assert!(row["fence"].is_null());
+                let call = f.call("areal/turn/submit").await;
+                let row = durable_phase(&f, "dispatching").await;
+                assert!(row["fence"].is_object());
                 assert_eq!(row["input"]["params"]["text"], "waiting");
-                let mut receipt = f.host.receipt(&id).unwrap().unwrap().receipt;
-                receipt["state"] = json!("completed");
-                f.host.save(&id, &digest, &receipt).unwrap();
-                submit(&mut f).await.reply(json!({"turn":{"id":"once"}}));
+                assert_eq!(
+                    f.host.receipt(&id).unwrap().unwrap().receipt["state"],
+                    "acceptedPending"
+                );
+                call.reply(json!({"turn":{"id":"once"}}));
                 assert_eq!(phase(&f, &req, "accepted").await["turnId"], "once");
                 assert!(f.calls.try_recv().is_err());
             }

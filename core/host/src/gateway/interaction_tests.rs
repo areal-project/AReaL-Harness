@@ -1461,7 +1461,7 @@ async fn project_activation_requires_submit_and_preserves_schedule_pause() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn project_activation_reconciles_the_original_unknown_ensure_without_replay() {
+async fn project_activation_waits_for_the_live_gate_without_borrowing_a_historical_id() {
     tokio::task::LocalSet::new().run_until(async {
         let f = Fixture::new().await;
         let gate = f.host.gate("project").unwrap();
@@ -1473,11 +1473,18 @@ async fn project_activation_reconciles_the_original_unknown_ensure_without_repla
             "digest":"original", "receipt":{"requestId":original,"method":"project.ensure","projectId":"project","state":"acceptedPending"},"evidence":{}
         })).unwrap();
         let request = f.request("project.activate", json!({}), None);
-        for _ in 0..2 {
-            let pending = f.session("a").request(&request).await.unwrap();
-            assert_eq!(pending["state"], "pending");
-            assert_eq!(pending["activationId"], original);
+        let mut session=f.session("a");
+        {
+            let activating=session.request(&request);
+            tokio::pin!(activating);
+            assert!(futures_util::poll!(&mut activating).is_pending());
+            let slots=f.host.slots.borrow();
+            let live=slots["project"].live_ensure.as_ref().unwrap();
+            assert_ne!(live.request_id,original);
+            assert!(!live.admitted.get());
         }
+        assert!(f.host.slots.borrow()["project"].live_ensure.is_none());
+        assert_eq!(f.host.read_operation(&original).unwrap().unwrap().receipt["state"],"acceptedPending");
         assert_eq!(crate::records::list(&f.host.home.join("host/operations")).unwrap().len(), 1);
         assert!(f.host.gateway.workbench.active_source().is_none());
     }).await;
@@ -2602,7 +2609,7 @@ async fn local_desktop_principal_sends_through_the_shared_journal_without_device
             let bad=uuid::Uuid::new_v4().to_string();
             let path=crate::wire::operation_path(&f.host.home,&bad);
             crate::records::fixture::seed(&path,b"{broken",0);
-            let miss=f.request("command.read",json!({"commandId":send["commandId"]}),None);
+            let miss=f.native_read_request("command.read",json!({"commandId":send["commandId"]}));
             let (session,missing)=Fixture::dispatch(session,miss).await.unwrap();
             assert_eq!(missing.unwrap()["admissionState"],"notFound");
             let fresh=Fixture::dispatch(session,send);

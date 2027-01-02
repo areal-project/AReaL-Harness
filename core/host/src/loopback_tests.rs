@@ -5218,7 +5218,7 @@ async fn local_create_rejects_before_admission_with_matching_command() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn offline_create_recovers_original_before_project_and_refuses_unverified_admission() {
+async fn offline_create_uses_its_own_scope_for_replay_and_fresh_rejection() {
     tokio::task::LocalSet::new().run_until(async {
         let fixture = Fixture::start().await;
         let host = &fixture.host;
@@ -5250,7 +5250,9 @@ async fn offline_create_recovers_original_before_project_and_refuses_unverified_
             request["commandId"]=json!(uuid::Uuid::new_v4().to_string());
             let reply=local_request(host,&mut local,None,false,request.clone()).await;
             assert!(reply["error"].is_object(),"{reply}");
-            assert_ne!(reply["error"]["submissionUnknown"],false,"{reply}");
+            assert_eq!(reply["error"]["code"],"CORE_UNAVAILABLE","{reply}");
+            assert_eq!(reply["error"]["submissionUnknown"],false,"{reply}");
+            assert_eq!(host.read_operation(&pending).is_err(),corrupt);
         }
         assert!(host.journal.native_snapshot("project").await.unwrap().1["pending"].as_array().unwrap().is_empty());
     }).await;
