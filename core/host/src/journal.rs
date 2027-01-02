@@ -1291,6 +1291,18 @@ fn check_admission(snapshot: &Value, entry: &Value, block_target: bool) -> Resul
     check_target_admission(snapshot, &[], entry, block_target)
 }
 
+// The window owns the process on its dedicated Core connection. The
+// canonical project journal still enforces the original request ID above
+// the thread gate, including concurrent starts and duplicate submissions.
+fn window_process_start(entry: &Value) -> bool {
+    entry["rustOwner"] == true
+        && entry["method"] == "areal/process/start"
+        && entry["params"]["lifetime"] == "connection"
+        && entry["coreScope"]["connectionId"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+}
+
 fn check_target_admission(
     snapshot: &Value,
     deferred: &[deferred::Row],
@@ -1325,7 +1337,7 @@ fn check_target_admission(
         // 相同命令已经获准，调用方只需查询原回执。
         anyhow::bail!("SUBMISSION_PENDING");
     }
-    if block_target {
+    if block_target && !window_process_start(entry) {
         let params = &entry["params"];
         let target = params
             .get("taskId")
@@ -1360,7 +1372,10 @@ fn check_target_admission(
                             .get(id)
                             .is_some_and(|outcome| outcome["remote"].is_object())
                     });
-                if settled || areal_protocol::submissions::remote_control(row) {
+                if settled
+                    || window_process_start(row)
+                    || areal_protocol::submissions::remote_control(row)
+                {
                     return false;
                 }
                 // 工具准备和直接启动由 Core 锁内核实空闲。原子消息也可能排队，

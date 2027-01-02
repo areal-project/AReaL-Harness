@@ -353,6 +353,25 @@ async fn loopback_core_rejection_terminal_profile_is_definitive() {
     })).await;
 }
 
+async fn pending_send(host: &Host, project: &str, thread: &str) -> Value {
+    let send = || {
+        json!({"method":"areal/turn/submit","operationId":uuid::Uuid::new_v4(),
+        "params":{"threadId":thread},"remote":{"method":"session.send","commandId":uuid::Uuid::new_v4()}})
+    };
+    let pending = send();
+    host.journal
+        .native_admit(project, pending.clone(), true)
+        .await
+        .unwrap();
+    let error = host
+        .journal
+        .native_admit(project, send(), true)
+        .await
+        .unwrap_err();
+    assert!(error.is::<crate::journal::PendingTarget>(), "{error}");
+    pending
+}
+
 async fn check_windows(native: bool) {
     let ConnectedCore {
         fixture: f,
@@ -375,6 +394,7 @@ async fn check_windows(native: bool) {
         return;
     }
     let mut first = window(&f, &profile, &client, 1).await;
+    let pending = pending_send(&host, id, "t").await;
     let original = uuid::Uuid::new_v4().to_string();
     let mut forged = start(&alias, &original, 80);
     forged["params"]["windowEpoch"] = json!(2);
@@ -407,6 +427,11 @@ async fn check_windows(native: bool) {
     write(&mut resumed, lookup).await;
     let reply = read(&mut resumed).await;
     assert_eq!(reply["result"]["result"]["id"], original, "{reply}");
+    assert_eq!(core.processes.borrow().len(), 2);
+    host.journal
+        .native_finish(id, &pending, None)
+        .await
+        .unwrap();
     registry.reconnect_grace_ms.set(Some(5));
     drop(resumed);
     tokio::time::timeout(Duration::from_secs(2), core.cleaned.notified())
@@ -646,6 +671,7 @@ endpoint = "http://127.0.0.1:9"
             "requestId":uuid::Uuid::new_v4(),"cwd":workspace,"agentProfile":profile,"options":{"permissionPreset":"fullAccess"}
     })).await?;
     let thread = created["thread"]["id"].as_str().context("missing thread")?;
+    let _pending = pending_send(host, &project, thread).await;
     let (mut control, nonce) = v2_parent(host).await;
     let target = json!({"ownerNonce":nonce,"clientInstanceId":uuid::Uuid::new_v4(),"windowEpoch":1,"projectId":project});
     let mut socket = native_window(&mut control, host, target.clone()).await;
