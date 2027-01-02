@@ -174,6 +174,24 @@ test("model editor bounds, capability cleanup, duplicate effort sorting and prot
   ])
     await fails(() => editModel(invalid));
 });
+test("provider probes validate and forward both model selectors", async () => {
+  const sent: unknown[] = [];
+  const client = new ModelsController(host({
+    workbenchWrite: async (method: string, params: unknown, { commandId }: { commandId: string }) => {
+      sent.push(params);
+      return { method, commandId, admissionState: "accepted", submissionUnknown: false, receipt: { state: "connected" } };
+    },
+  }), target);
+  const probe = { operation: "probe", id: "provider" } as const;
+  await fails(() => client.command({ ...probe, model: " " }));
+  await fails(() => client.command({ ...probe, modelId: " " }));
+  await client.command({ ...probe, model: "first" });
+  await client.command({ ...probe, modelId: "second" });
+  expect(sent).toEqual([
+    { ...probe, model: "first", sourceId: target.sourceId },
+    { ...probe, modelId: "second", sourceId: target.sourceId },
+  ]);
+});
 test("provider reveal delivers only the latest explicit request and never retains the value", async () => {
   const old = delay<{ apiKey: string }>();
   let count = 0;

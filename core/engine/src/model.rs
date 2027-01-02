@@ -728,6 +728,7 @@ pub struct HttpModel {
     endpoint: String,
     name: String,
     key: Option<String>,
+    raw_api_key: bool,
     protocol: ModelProtocol,
     options: ModelOptions,
     audit_directory: Option<std::path::PathBuf>,
@@ -921,6 +922,7 @@ impl HttpModelFactory {
             endpoint,
             name,
             key,
+            raw_api_key: false,
             protocol,
             options: ModelOptions::default(),
             audit_directory: None,
@@ -944,6 +946,24 @@ impl HttpModel {
         protocol: ModelProtocol,
     ) -> Result<Self> {
         HttpModelFactory::default().build(endpoint, name, key, protocol)
+    }
+
+    pub fn with_provider_api(
+        mut self,
+        header: Option<areal_config::models::ApiKeyHeader>,
+        version: Option<&str>,
+    ) -> Result<Self> {
+        self.raw_api_key = header.is_some();
+        if let Some(version) = version {
+            anyhow::ensure!(
+                areal_config::models::valid_api_version(version),
+                "invalid API version"
+            );
+            let mut url = reqwest::Url::parse(&self.endpoint)?;
+            url.query_pairs_mut().append_pair("api-version", version);
+            self.endpoint = url.into();
+        }
+        Ok(self)
     }
 
     pub fn with_presentation_provider(mut self, id: String) -> Self {
@@ -1626,9 +1646,7 @@ impl Model for HttpModel {
                 request = request.headers(custom_headers.clone());
             }
             request = request.header(reqwest::header::CONTENT_TYPE, "application/json");
-            if let Some(key) = &self.key {
-                request = request.bearer_auth(key);
-            }
+            request = areal_http::provider_auth(request, self.key.as_deref(), self.raw_api_key)?;
             RequestCapacity::check_dispatch(&mut audit, audit::DispatchStage::HttpRequest)?;
             audit.value["httpAttempts"] = json!(attempt + 1);
             let result = request.send().await;
@@ -2412,5 +2430,69 @@ mod reasoning_parameter_tests {
 
         server.abort();
         let _ = server.await;
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn provider_azure_requests_use_raw_key_and_version_for_both_protocols() {
+    use axum::{
+        Router,
+        http::{HeaderMap, Uri},
+        routing::post,
+    };
+    use futures_util::StreamExt;
+    for (protocol, path, events) in [
+        (
+            ModelProtocol::Responses,
+            "/openai/v1/responses",
+            "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n",
+        ),
+        (
+            ModelProtocol::ChatCompletions,
+            "/openai/deployments/test/chat/completions",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+        ),
+    ] {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = Router::new().route(
+            path,
+            post(move |uri: Uri, headers: HeaderMap| async move {
+                tx.send((uri, headers)).unwrap();
+                ([("content-type", "text/event-stream")], events)
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}{path}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut model = HttpModel::with_protocol(
+            endpoint,
+            "test".into(),
+            Some("synthetic-key".into()),
+            protocol,
+        )
+        .unwrap()
+        .with_provider_api(
+            Some(areal_config::models::ApiKeyHeader::ApiKey),
+            Some("2024-08-01-preview"),
+        )
+        .unwrap();
+        model.client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let _ = model
+            .chat_limited(
+                vec![Message::text("user", "hello")],
+                vec![],
+                RequestPurpose::Solve,
+                None,
+            )
+            .await
+            .unwrap()
+            .collect::<Vec<_>>()
+            .await;
+        let (uri, headers) = rx.try_recv().unwrap();
+        assert_eq!(uri.query(), Some("api-version=2024-08-01-preview"));
+        assert_eq!(headers["api-key"], "synthetic-key");
+        assert!(!headers.contains_key("authorization"));
+        server.abort();
     }
 }

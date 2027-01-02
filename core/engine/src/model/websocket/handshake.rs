@@ -83,12 +83,7 @@ impl HttpModel {
             .header(header::SEC_WEBSOCKET_KEY, &key)
             .header(header::SEC_WEBSOCKET_VERSION, "13")
             .header("OpenAI-Beta", "responses_websockets=2026-02-06");
-        if let Some(credential) = &self.key {
-            let mut value = header::HeaderValue::from_str(&format!("Bearer {credential}"))
-                .map_err(|_| anyhow::anyhow!("invalid model credential"))?;
-            value.set_sensitive(true);
-            request = request.header(header::AUTHORIZATION, value);
-        }
+        request = areal_http::provider_auth(request, self.key.as_deref(), self.raw_api_key)?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         RequestCapacity::check_dispatch(audit, audit::DispatchStage::WebsocketHandshake)?;
         audit.value["httpAttempts"] = json!(1);

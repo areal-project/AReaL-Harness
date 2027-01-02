@@ -289,6 +289,10 @@ pub struct SelectedModelConfig {
     pub name: String,
     pub endpoint: String,
     pub protocol: ModelProtocolConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_header: Option<models::ApiKeyHeader>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_version: Option<String>,
     pub api_key_env: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,

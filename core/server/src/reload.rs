@@ -49,6 +49,7 @@ pub fn model(
                 ModelProtocolConfig::Responses => ModelProtocol::Responses,
             },
         )?
+        .with_provider_api(config.api_key_header, config.api_version.as_deref())?
         .with_presentation_provider(config.provider.clone())
         .with_audit_directory(data.join("model-requests"))
         .with_options(ModelOptions {

@@ -661,6 +661,11 @@ pub(super) fn command_params(
             (value.clone(), value)
         }
         "providers.command" => {
+            ensure!(
+                request["params"]["operation"] != "importLocalSource"
+                    || principal == "local-desktop",
+                "FORBIDDEN"
+            );
             let parsed = serde_json::from_value::<
                 areal_protocol::host::WorkbenchProviderCommandParams,
             >(request["params"].clone())
@@ -1220,6 +1225,18 @@ pub(super) async fn backend_read_with_scope(
         return super::task_catalog::read(host, principal, &params).await;
     }
     if method == "providers.read" {
+        if params["operation"] == "detectLocal" {
+            let options = host.gateway.workbench.utility_options(&source)?;
+            let home = super::workbench_utility::inputs(&options)?.homedir;
+            let sources = super::provider_local_detect::detect(principal, home).await;
+            ensure!(
+                host.gateway.workbench.backend_has_source(&source),
+                "TARGET_CHANGED"
+            );
+            let mut status = host.gateway.workbench.providers.read(host, &source)?;
+            status["localSources"] = json!(sources);
+            return Ok(status);
+        }
         if params["recheck"] == true {
             return host.gateway.workbench.providers.recheck(host, &source);
         }

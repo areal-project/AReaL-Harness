@@ -823,6 +823,73 @@ if (!process.env.RC12_TLS_HOME) {
     c("side-create-watch", "local:side.create;loopback:hello side.create");
   });
 
+  test("native and desktop gateway provider writes preserve Azure settings", async (t) => {
+    const fixture = await nativeHostFixture(t, { deferNative: true, isolateUserSkills: true });
+    const local = await localConnection(t, fixture);
+    const expectedGeneration = fixture.client.generation;
+    const read = "providers.read";
+    const command = "providers.command";
+    const initial = await local.request(read, { expectedGeneration, operation: "list" });
+    const azure = initial.definitions.find((item) => item.id === "azure-openai");
+    assert.equal(azure.apiKeyHeader, "api-key");
+    assert.ok(azure.apiVersion);
+    const provider = {
+      name: "Azure fixture",
+      protocol: "responses",
+      baseUrl: "https://example.invalid/openai/deployments/fixture/",
+      apiKeyHeader: azure.apiKeyHeader,
+      apiVersion: azure.apiVersion,
+      models: [{ id: "fixture" }],
+      enabled: false,
+    };
+    const saved = await localWrite(local, command, {
+      expectedGeneration,
+      operation: "save",
+      expectedRevision: initial.revision,
+      provider,
+    });
+    const { id } = saved.data.find((row) => row.name === provider.name);
+    // Desktop tickets use the Remote workbench envelopes. Paired devices are denied below.
+    const ws = await loopbackConnection(t, local, expectedGeneration, "areal-ui://app", [
+      "gui-read-v1",
+      "gui-write-v1",
+    ]);
+    const gateway = async (method, params, commandId) => {
+      const request = { id: randomUUID(), method, params, ...(commandId && { commandId }) };
+      conforms(methodRef("remote", method, "request"), request);
+      const response = await ws.exchange({ version: 1, ...request });
+      assert.equal(response.error, undefined);
+      conforms(methodRef("remote", method, "result"), response.result);
+      return response.result;
+    };
+    const listed = await gateway(read, { operation: "list" });
+    assert.equal(listed.revision, saved.revision);
+    const row = listed.data.find((item) => item.id === id);
+    assert.equal(row.connection.definitionId, azure.id);
+    assert.equal(row.apiKeyHeader, provider.apiKeyHeader);
+    assert.equal(row.apiVersion, provider.apiVersion);
+    const commandId = randomUUID();
+    const apiVersion = "2025-04-01-preview";
+    const updated = await gateway(
+      command,
+      {
+        operation: "save",
+        expectedRevision: listed.revision,
+        provider: { ...provider, id, apiVersion },
+      },
+      commandId,
+    );
+    const receipt = CM.assertNativeMutationReceipt(updated, commandId, command);
+    const after = await local.request(read, { expectedGeneration, operation: "list" });
+    assert.notEqual(after.revision, listed.revision);
+    assert.equal(after.revision, receipt.revision);
+    assert.equal(after.data.find((item) => item.id === id).apiVersion, apiVersion);
+    c(
+      "provider-settings-roundtrip",
+      "local:providers.read providers.command;remote:providers.read providers.command",
+    );
+  });
+
   test("archive imports are journaled only on writable native connections", async (t) => {
     const fixture = await nativeHostFixture(t, { deferNative: true, isolateUserSkills: true });
     const { projectId } = await nativeCoreProject(t, fixture);
@@ -1619,6 +1686,23 @@ if (!process.env.RC12_TLS_HOME) {
         "gui-write-v1",
       ]);
       assert.ok(!writer.active.negotiatedCapabilities.includes("deferredSendV1"));
+      for (const request of [
+        { method: "providers.read", params: { operation: "detectLocal" } },
+        {
+          method: "providers.command",
+          commandId: randomUUID(),
+          params: {
+            operation: "importLocalSource",
+            localSource: "codex-cli",
+            expectedRevision: "fixture",
+          },
+        },
+      ]) {
+        const denied = await writer.rpc(request);
+        assert.equal(denied.error?.code, "FORBIDDEN");
+        assert.equal(denied.result, undefined);
+      }
+      c("paired-provider-denial", "remote:providers.read providers.command");
       const models = await writer.rpc({
         method: "project.models",
         context: { projectId: native.projectId },

@@ -8,6 +8,7 @@ export * from "./command-identity/index.ts";
 export * from "./host-errors/index.ts";
 export * from "./side-chat-session/index.ts";
 export * from "./model-catalog/index.ts";
+export * from "./provider-helpers/index.ts";
 export * from "./history-projection/index.ts";
 export * from "./model-selection/index.ts";
 export * from "./composer-session/index.ts";

@@ -85,7 +85,8 @@ impl Host {
             areal_config::ModelProtocolConfig::Responses => ModelProtocol::Responses,
             areal_config::ModelProtocolConfig::ChatCompletions => ModelProtocol::ChatCompletions,
         };
-        let model = HttpModel::with_protocol(m.endpoint, m.name, key, protocol)?;
+        let model = HttpModel::with_protocol(m.endpoint, m.name, key, protocol)?
+            .with_provider_api(m.api_key_header, m.api_version.as_deref())?;
         // 内置 Core 不装配 Runtime、浏览器、MCP 或外部工具宿主。
         let data = root.join("data");
         areal_engine::bind_task_host(&data, &self.home);

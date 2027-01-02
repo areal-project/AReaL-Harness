@@ -48,6 +48,8 @@ mod projectless;
 mod provider_catalog;
 #[path = "provider_config.rs"]
 mod provider_config;
+#[path = "provider_local_detect.rs"]
+mod provider_local_detect;
 #[path = "provider_probe.rs"]
 mod provider_probe;
 #[path = "remote_commands.rs"]

@@ -1,5 +1,6 @@
 //! 保留公共、系统及显式配置的信任根。仅信任系统证书的连接单独配置。
 use anyhow::{Result, ensure};
+use reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
 use rustls::{
     ClientConfig, RootCertStore,
     pki_types::{CertificateDer, pem::PemObject},
@@ -41,11 +42,45 @@ pub fn builder() -> Result<reqwest::ClientBuilder> {
     Ok(reqwest::Client::builder().tls_backend_preconfigured(tls_config(&[])?))
 }
 
+/// Validate credentials before callers count a wire attempt.
+pub fn provider_auth(
+    request: reqwest::RequestBuilder,
+    key: Option<&str>,
+    raw_api_key: bool,
+) -> Result<reqwest::RequestBuilder> {
+    let Some(key) = key else { return Ok(request) };
+    let (name, value) = if raw_api_key {
+        (
+            HeaderName::from_static("api-key"),
+            HeaderValue::from_str(key),
+        )
+    } else {
+        (
+            AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {key}")),
+        )
+    };
+    let mut value = value.map_err(|_| anyhow::anyhow!("invalid model credential"))?;
+    value.set_sensitive(true);
+    Ok(request.header(name, value))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const CA: &str = include_str!("../../../tests/fixtures/proxy/cert.pem");
+
+    #[test]
+    fn provider_auth_rejects_invalid_credentials_before_dispatch() {
+        let client = builder().unwrap().build().unwrap();
+        for raw_api_key in [false, true] {
+            let request = client.get("https://example.com");
+            let error =
+                provider_auth(request, Some("invalid\ncredential"), raw_api_key).unwrap_err();
+            assert_eq!(error.to_string(), "invalid model credential");
+        }
+    }
 
     #[test]
     fn additional_roots_preserve_public_and_system_trust() {

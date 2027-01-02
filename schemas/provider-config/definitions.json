@@ -1,6 +1,6 @@
 [
   {
-    "name": "阿里云百炼（国际）",
+    "name": "Qwen (DashScope)",
     "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     "protocol": "chatCompletions",
     "models": [
@@ -64,8 +64,12 @@
     "icon": "model-provider-alibaba-cloud.png",
     "id": "alibaba-intl",
     "kind": "api",
-    "protocols": ["chatCompletions"],
-    "authMethods": ["apiKey"],
+    "protocols": [
+      "chatCompletions"
+    ],
+    "authMethods": [
+      "apiKey"
+    ],
     "billing": "api",
     "configurationSchema": {
       "endpoint": "http-url",
@@ -84,11 +88,20 @@
     },
     "regions": [
       {
-        "id": "default",
-        "name": "默认",
+        "id": "intl",
+        "name": "Intl",
         "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+      },
+      {
+        "id": "cn",
+        "name": "CN",
+        "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1"
       }
-    ]
+    ],
+    "iconId": "alibaba-intl",
+    "category": "api",
+    "supportsMultiInstance": true,
+    "getKeyUrl": "https://bailian.console.aliyun.com/"
   },
   {
     "name": "OpenAI",
@@ -139,8 +152,12 @@
     "icon": "model-provider-openai.png",
     "id": "openai-api",
     "kind": "api",
-    "protocols": ["responses"],
-    "authMethods": ["apiKey"],
+    "protocols": [
+      "responses"
+    ],
+    "authMethods": [
+      "apiKey"
+    ],
     "billing": "api",
     "configurationSchema": {
       "endpoint": "http-url",
@@ -163,7 +180,11 @@
         "name": "默认",
         "baseUrl": "https://api.openai.com/v1"
       }
-    ]
+    ],
+    "iconId": "openai-api",
+    "category": "api",
+    "supportsMultiInstance": true,
+    "getKeyUrl": "https://platform.openai.com/api-keys"
   },
   {
     "name": "xAI",
@@ -186,8 +207,12 @@
     "icon": "model-provider-xai.png",
     "id": "xai-api",
     "kind": "api",
-    "protocols": ["responses"],
-    "authMethods": ["apiKey"],
+    "protocols": [
+      "responses"
+    ],
+    "authMethods": [
+      "apiKey"
+    ],
     "billing": "api",
     "configurationSchema": {
       "endpoint": "http-url",
@@ -210,7 +235,11 @@
         "name": "默认",
         "baseUrl": "https://api.x.ai/v1"
       }
-    ]
+    ],
+    "iconId": "xai-api",
+    "category": "api",
+    "supportsMultiInstance": true,
+    "getKeyUrl": "https://console.x.ai/"
   },
   {
     "id": "custom-compatible",
@@ -219,8 +248,14 @@
     "icon": null,
     "baseUrl": "",
     "protocol": "chatCompletions",
-    "protocols": ["chatCompletions", "responses"],
-    "authMethods": ["apiKey", "none"],
+    "protocols": [
+      "chatCompletions",
+      "responses"
+    ],
+    "authMethods": [
+      "apiKey",
+      "none"
+    ],
     "billing": "provider",
     "models": [],
     "configurationSchema": {
@@ -238,7 +273,10 @@
       "tools": null,
       "usage": null
     },
-    "regions": []
+    "regions": [],
+    "iconId": "custom-compatible",
+    "category": "compatible",
+    "supportsMultiInstance": true
   },
   {
     "id": "chatgpt-siwc",
@@ -247,8 +285,12 @@
     "icon": "model-provider-openai.png",
     "baseUrl": "https://api.openai.com/v1",
     "protocol": "responses",
-    "protocols": ["responses"],
-    "authMethods": ["siwc"],
+    "protocols": [
+      "responses"
+    ],
+    "authMethods": [
+      "siwc"
+    ],
     "billing": "subscription",
     "models": [],
     "configurationSchema": {
@@ -266,8 +308,567 @@
       "tools": true,
       "usage": true,
       "store": false,
-      "unsupportedParameters": ["temperature", "maxOutputTokens"]
+      "unsupportedParameters": [
+        "temperature",
+        "maxOutputTokens"
+      ]
     },
-    "regions": []
+    "regions": [],
+    "iconId": "chatgpt-siwc",
+    "category": "subscription",
+    "supportsMultiInstance": false
+  },
+  {
+    "name": "Google Gemini",
+    "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "protocol": "chatCompletions",
+    "models": [
+      {
+        "id": "gemini-2.5-flash",
+        "enabled": true
+      },
+      {
+        "id": "gemini-2.5-pro",
+        "enabled": true
+      }
+    ],
+    "icon": null,
+    "id": "gemini-openai",
+    "kind": "api",
+    "protocols": [
+      "chatCompletions"
+    ],
+    "authMethods": [
+      "apiKey"
+    ],
+    "billing": "api",
+    "configurationSchema": {
+      "endpoint": "http-url",
+      "credential": "secret-reference",
+      "parameters": "core-model-parameters"
+    },
+    "discovery": {
+      "strategy": "models",
+      "path": "/models",
+      "shape": "data"
+    },
+    "capabilityDefaults": {
+      "stream": true,
+      "tools": true,
+      "usage": true
+    },
+    "regions": [],
+    "iconId": "gemini-openai",
+    "category": "api",
+    "supportsMultiInstance": true,
+    "getKeyUrl": "https://aistudio.google.com/apikey",
+    "subtitle": "Google AI Studio"
+  },
+  {
+    "name": "DeepSeek",
+    "baseUrl": "https://api.deepseek.com",
+    "protocol": "chatCompletions",
+    "models": [
+      {
+        "id": "deepseek-v4-pro",
+        "enabled": true
+      },
+      {
+        "id": "deepseek-v4-flash",
+        "enabled": true
+      }
+    ],
+    "icon": null,
+    "id": "deepseek",
+    "kind": "api",
+    "protocols": [
+      "chatCompletions"
+    ],
+    "authMethods": [
+      "apiKey"
+    ],
+    "billing": "api",
+    "configurationSchema": {
+      "endpoint": "http-url",
+      "credential": "secret-reference",
+      "parameters": "core-model-parameters"
+    },
+    "discovery": {
+      "strategy": "models",
+      "path": "/models",
+      "shape": "data"
+    },
+    "capabilityDefaults": {
+      "stream": true,
+      "tools": true,
+      "usage": true
+    },
+    "regions": [],
+    "iconId": "deepseek",
+    "category": "api",
+    "supportsMultiInstance": true,
+    "getKeyUrl": "https://platform.deepseek.com/api_keys",
+    "subtitle": "DeepSeek API"
+  },
+  {
+    "name": "Moonshot (Kimi)",
+    "baseUrl": "https://api.moonshot.cn/v1",
+    "protocol": "chatCompletions",
+    "models": [
+      {
+        "id": "kimi-k3",
+        "enabled": true
+      },
+      {
+        "id": "kimi-k2.5",
+        "enabled": true
+      }
+    ],
+    "icon": null,
+    "id": "moonshot",
+    "kind": "api",
+    "protocols": [
+      "chatCompletions"
+    ],
+    "authMethods": [
+      "apiKey"
+    ],
+    "billing": "api",
+    "configurationSchema": {
+      "endpoint": "http-url",
+      "credential": "secret-reference",
+      "parameters": "core-model-parameters"
+    },
+    "discovery": {
+      "strategy": "models",
+      "path": "/models",
+      "shape": "data"
+    },
+    "capabilityDefaults": {
+      "stream": true,
+      "tools": true,
+      "usage": true
+    },
+    "regions": [
+      {
+        "id": "cn",
+        "name": "CN",
+        "baseUrl": "https://api.moonshot.cn/v1"
+      },
+      {
+        "id": "global",
+        "name": "Global",
+        "baseUrl": "https://api.moonshot.ai/v1"
+      }
+    ],
+    "iconId": "moonshot",
+    "category": "api",
+    "supportsMultiInstance": true,
+    "getKeyUrl": "https://platform.moonshot.cn/console/api-keys",
+    "subtitle": "Moonshot AI"
+  },
+  {
+    "name": "Z.AI Coding Plan",
+    "baseUrl": "https://api.z.ai/api/coding/paas/v4",
+    "protocol": "chatCompletions",
+    "models": [
+      {
+        "id": "glm-5.1",
+        "enabled": true
+      },
+      {
+        "id": "glm-5",
+        "enabled": true
+      }
+    ],
+    "icon": null,
+    "id": "zai-coding-plan",
+    "kind": "api",
+    "protocols": [
+      "chatCompletions"
+    ],
+    "authMethods": [
+      "apiKey"
+    ],
+    "billing": "api",
+    "configurationSchema": {
+      "endpoint": "http-url",
+      "credential": "secret-reference",
+      "parameters": "core-model-parameters"
+    },
+    "discovery": {
+      "strategy": "models",
+      "path": "/models",
+      "shape": "data"
+    },
+    "capabilityDefaults": {
+      "stream": true,
+      "tools": true,
+      "usage": true
+    },
+    "regions": [
+      {
+        "id": "global",
+        "name": "Global",
+        "baseUrl": "https://api.z.ai/api/coding/paas/v4"
+      },
+      {
+        "id": "cn",
+        "name": "CN",
+        "baseUrl": "https://open.bigmodel.cn/api/coding/paas/v4"
+      }
+    ],
+    "iconId": "zai-coding-plan",
+    "category": "api",
+    "supportsMultiInstance": true,
+    "getKeyUrl": "https://z.ai/manage-apikey/apikey-list",
+    "subtitle": "GLM Coding Plan"
+  },
+  {
+    "name": "MiniMax",
+    "baseUrl": "https://api.minimax.io/v1",
+    "protocol": "chatCompletions",
+    "models": [
+      {
+        "id": "MiniMax-M2.5",
+        "enabled": true
+      },
+      {
+        "id": "MiniMax-M2.1",
+        "enabled": true
+      }
+    ],
+    "icon": null,
+    "id": "minimax",
+    "kind": "api",
+    "protocols": [
+      "chatCompletions"
+    ],
+    "authMethods": [
+      "apiKey"
+    ],
+    "billing": "api",
+    "configurationSchema": {
+      "endpoint": "http-url",
+      "credential": "secret-reference",
+      "parameters": "core-model-parameters"
+    },
+    "discovery": {
+      "strategy": "models",
+      "path": "/models",
+      "shape": "data"
+    },
+    "capabilityDefaults": {
+      "stream": true,
+      "tools": true,
+      "usage": true
+    },
+    "regions": [
+      {
+        "id": "global",
+        "name": "Global",
+        "baseUrl": "https://api.minimax.io/v1"
+      },
+      {
+        "id": "cn",
+        "name": "CN",
+        "baseUrl": "https://api.minimaxi.com/v1"
+      }
+    ],
+    "iconId": "minimax",
+    "category": "api",
+    "supportsMultiInstance": true,
+    "getKeyUrl": "https://platform.minimax.io/",
+    "subtitle": "MiniMax API"
+  },
+  {
+    "name": "Doubao (Volcengine Ark)",
+    "baseUrl": "https://ark.cn-beijing.volces.com/api/v3",
+    "protocol": "chatCompletions",
+    "models": [
+      {
+        "id": "doubao-seed-1-8-251228",
+        "enabled": true
+      }
+    ],
+    "icon": null,
+    "id": "volcengine-ark",
+    "kind": "api",
+    "protocols": [
+      "chatCompletions"
+    ],
+    "authMethods": [
+      "apiKey"
+    ],
+    "billing": "api",
+    "configurationSchema": {
+      "endpoint": "http-url",
+      "credential": "secret-reference",
+      "parameters": "core-model-parameters"
+    },
+    "discovery": {
+      "strategy": "models",
+      "path": "/models",
+      "shape": "data"
+    },
+    "capabilityDefaults": {
+      "stream": true,
+      "tools": true,
+      "usage": true
+    },
+    "regions": [],
+    "iconId": "volcengine-ark",
+    "category": "api",
+    "supportsMultiInstance": true,
+    "getKeyUrl": "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey",
+    "subtitle": "Volcengine Ark"
+  },
+  {
+    "name": "OpenRouter",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "protocol": "chatCompletions",
+    "models": [
+      {
+        "id": "openai/gpt-4o-mini",
+        "enabled": true
+      },
+      {
+        "id": "google/gemini-2.5-flash",
+        "enabled": true
+      }
+    ],
+    "icon": null,
+    "id": "openrouter",
+    "kind": "api",
+    "protocols": [
+      "chatCompletions"
+    ],
+    "authMethods": [
+      "apiKey"
+    ],
+    "billing": "api",
+    "configurationSchema": {
+      "endpoint": "http-url",
+      "credential": "secret-reference",
+      "parameters": "core-model-parameters"
+    },
+    "discovery": {
+      "strategy": "models",
+      "path": "/models",
+      "shape": "data"
+    },
+    "capabilityDefaults": {
+      "stream": true,
+      "tools": true,
+      "usage": true
+    },
+    "regions": [],
+    "iconId": "openrouter",
+    "category": "api",
+    "supportsMultiInstance": true,
+    "getKeyUrl": "https://openrouter.ai/keys",
+    "subtitle": "Multi-provider gateway"
+  },
+  {
+    "name": "AiHubMix",
+    "baseUrl": "https://api.inferera.com/v1",
+    "protocol": "chatCompletions",
+    "models": [
+      {
+        "id": "gpt-4o-mini",
+        "enabled": true
+      },
+      {
+        "id": "gemini-2.5-flash",
+        "enabled": true
+      }
+    ],
+    "icon": null,
+    "id": "aihubmix",
+    "kind": "api",
+    "protocols": [
+      "chatCompletions"
+    ],
+    "authMethods": [
+      "apiKey"
+    ],
+    "billing": "api",
+    "configurationSchema": {
+      "endpoint": "http-url",
+      "credential": "secret-reference",
+      "parameters": "core-model-parameters"
+    },
+    "discovery": {
+      "strategy": "models",
+      "path": "/models",
+      "shape": "data"
+    },
+    "capabilityDefaults": {
+      "stream": true,
+      "tools": true,
+      "usage": true
+    },
+    "regions": [],
+    "iconId": "aihubmix",
+    "category": "api",
+    "supportsMultiInstance": true,
+    "getKeyUrl": "https://aihubmix.com/token",
+    "subtitle": "Multi-provider gateway"
+  },
+  {
+    "name": "Azure OpenAI",
+    "baseUrl": "",
+    "protocol": "chatCompletions",
+    "models": [
+      {
+        "id": "gpt-4o-mini",
+        "enabled": true
+      }
+    ],
+    "icon": null,
+    "id": "azure-openai",
+    "kind": "api",
+    "protocols": [
+      "chatCompletions",
+      "responses"
+    ],
+    "authMethods": [
+      "apiKey"
+    ],
+    "billing": "api",
+    "configurationSchema": {
+      "endpoint": "http-url",
+      "credential": "secret-reference",
+      "parameters": "core-model-parameters"
+    },
+    "discovery": {
+      "strategy": "models",
+      "path": "/models",
+      "shape": "data"
+    },
+    "capabilityDefaults": {
+      "stream": true,
+      "tools": true,
+      "usage": true
+    },
+    "regions": [],
+    "iconId": "azure-openai",
+    "category": "api",
+    "supportsMultiInstance": true,
+    "getKeyUrl": "https://portal.azure.com/#view/Microsoft_Azure_ProjectOxford/CognitiveServicesHub/~/OpenAI",
+    "subtitle": "Use your resource URL and deployment name",
+    "apiKeyHeader": "api-key",
+    "apiVersion": "2024-08-01-preview"
+  },
+  {
+    "name": "Magpie",
+    "baseUrl": "http://127.0.0.1:3425/v1",
+    "protocol": "chatCompletions",
+    "models": [],
+    "icon": null,
+    "id": "magpie-local",
+    "kind": "api",
+    "protocols": [
+      "chatCompletions"
+    ],
+    "authMethods": [
+      "none"
+    ],
+    "billing": "local",
+    "configurationSchema": {
+      "endpoint": "http-url",
+      "credential": "none",
+      "parameters": "core-model-parameters"
+    },
+    "discovery": {
+      "strategy": "models",
+      "path": "/models",
+      "shape": "data"
+    },
+    "capabilityDefaults": {
+      "stream": true,
+      "tools": true,
+      "usage": true
+    },
+    "regions": [],
+    "iconId": "magpie-local",
+    "category": "local",
+    "supportsMultiInstance": true,
+    "subtitle": "Discover installed models",
+    "keyless": true
+  },
+  {
+    "name": "Ollama",
+    "baseUrl": "http://localhost:11434/v1",
+    "protocol": "chatCompletions",
+    "models": [],
+    "icon": null,
+    "id": "ollama",
+    "kind": "api",
+    "protocols": [
+      "chatCompletions"
+    ],
+    "authMethods": [
+      "none"
+    ],
+    "billing": "local",
+    "configurationSchema": {
+      "endpoint": "http-url",
+      "credential": "none",
+      "parameters": "core-model-parameters"
+    },
+    "discovery": {
+      "strategy": "models",
+      "path": "/models",
+      "shape": "data"
+    },
+    "capabilityDefaults": {
+      "stream": true,
+      "tools": true,
+      "usage": true
+    },
+    "regions": [],
+    "iconId": "ollama",
+    "category": "local",
+    "supportsMultiInstance": true,
+    "subtitle": "Discover installed models",
+    "keyless": true
+  },
+  {
+    "name": "LM Studio",
+    "baseUrl": "http://localhost:1234/v1",
+    "protocol": "chatCompletions",
+    "models": [],
+    "icon": null,
+    "id": "lmstudio",
+    "kind": "api",
+    "protocols": [
+      "chatCompletions"
+    ],
+    "authMethods": [
+      "none"
+    ],
+    "billing": "local",
+    "configurationSchema": {
+      "endpoint": "http-url",
+      "credential": "none",
+      "parameters": "core-model-parameters"
+    },
+    "discovery": {
+      "strategy": "models",
+      "path": "/models",
+      "shape": "data"
+    },
+    "capabilityDefaults": {
+      "stream": true,
+      "tools": true,
+      "usage": true
+    },
+    "regions": [],
+    "iconId": "lmstudio",
+    "category": "local",
+    "supportsMultiInstance": true,
+    "subtitle": "Discover installed models",
+    "keyless": true
   }
 ]
