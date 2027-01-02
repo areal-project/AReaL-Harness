@@ -240,7 +240,7 @@ async fn if_idle_host_stop_respects_regular_turn_refusal() {
         .run_until(async {
             let fixture = boundary_with_launch(Duration::ZERO, Some("running"), |_| None).await;
             let host = &fixture.host;
-            crate::server::tests::activation_recovery::seed_dead_host_stop(host).unwrap();
+            let old = crate::server::tests::activation_recovery::seed_dead_host_stop(host).unwrap();
             assert!(matches!(
                 host.activity().await.projects.as_slice(),
                 [ProjectActivity::Observed {
@@ -255,6 +255,12 @@ async fn if_idle_host_stop_respects_regular_turn_refusal() {
             assert_eq!(project["requestId"], fixture.stops.borrow()[0]);
             assert_eq!(project["strategy"], "ifIdle");
             assert_eq!(project["lifecycle"], active_turn_lifecycle());
+            let original = old.receipt["requestId"].as_str().unwrap();
+            assert_ne!(stop["requestId"], original);
+            assert_eq!(
+                host.reconcile(original).await.unwrap().unwrap(),
+                old.receipt
+            );
             host.admission().unwrap();
             assert_eq!(host.slots.borrow()["project"].state, "ready");
         })

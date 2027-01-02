@@ -255,7 +255,9 @@ async fn scenario(schedule: bool, bot: bool, malformed: bool) -> Result<()> {
                     assert_eq!(runs.len(), 1);
                     assert_eq!(runs[0]["runId"], run);
                     assert_eq!(runs[0]["status"], "completed");
-                    assert!(f.host.schedules.pending_request("project", &pending));
+                    assert!(!f.host.schedules.pending_request("project", &pending));
+                    assert!(!f.host.schedules.has_request("project"));
+                    assert!(f.host.receipt(&pending)?.is_none());
                     assert!(f.host.schedules.suppressed("project"));
                 }
                 Ok::<_, anyhow::Error>(())

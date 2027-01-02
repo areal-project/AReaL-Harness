@@ -60,36 +60,57 @@ async fn settled(host: &Host, source: &str) -> Result<()> {
             .operation_async(id, &host.registry)
             .await?
             .context("SUBMISSION_UNKNOWN")?;
-        let valid = receipt["requestId"] == id
-            && receipt["sourceId"] == source
-            && match reference["method"].as_str() {
-                Some("remote.gateway.handoff") => {
-                    receipt["method"] == "remote.gateway.handoff"
-                        && receipt["hostId"] == reference["hostId"]
-                        && receipt["generation"] == reference["generation"]
-                        && receipt["revision"] == reference["expectedRevision"]
-                }
-                Some("remote.gateway.control") => {
-                    receipt["controlDigest"] == reference["controlDigest"]
-                        && (receipt["method"] == "remote.replace"
-                            || (receipt["method"] == "remote.gateway.control"
-                                && receipt["ephemeral"] == true
-                                && receipt["hostId"] == reference["hostId"]
-                                && receipt["generation"] == reference["generation"]))
-                }
-                None => {
-                    receipt["method"] == "remote.replace"
-                        && receipt["previousRevision"] == reference["expectedRevision"]
-                }
-                _ => false,
-            };
-        ensure!(
-            valid && matches!(receipt["state"].as_str(), Some("completed" | "blocked")),
-            "SUBMISSION_UNKNOWN"
-        );
+        ensure!(matches_reference(reference, &receipt), "SUBMISSION_UNKNOWN");
     }
     Ok(())
 }
+
+// Status observes only the remote owner's receipt, without running recovery.
+pub(super) fn pending_host_reference(host: &Host) -> Result<bool> {
+    let path = host.home.join("host/remote-command-reference.json");
+    let Some(saved) = storage::read_json::<Value>(&path)? else {
+        return Ok(false);
+    };
+    ensure!(saved["version"] == 1, "invalid remote reference");
+    let reference = &saved["pending"];
+    if reference.is_null() {
+        return Ok(false);
+    }
+    let id = reference["requestId"]
+        .as_str()
+        .context("missing remote request ID")?;
+    let receipt = crate::remote_state::RemoteState::operation_offline(&host.home, id)?;
+    Ok(!receipt.is_some_and(|r| matches_reference(reference, &r)))
+}
+
+fn matches_reference(reference: &Value, receipt: &Value) -> bool {
+    let valid = receipt["requestId"] == reference["requestId"]
+        && reference["sourceId"].is_string()
+        && receipt["sourceId"] == reference["sourceId"]
+        && match reference["method"].as_str() {
+            Some("remote.gateway.handoff") => {
+                receipt["method"] == "remote.gateway.handoff"
+                    && receipt["hostId"] == reference["hostId"]
+                    && receipt["generation"] == reference["generation"]
+                    && receipt["revision"] == reference["expectedRevision"]
+            }
+            Some("remote.gateway.control") => {
+                receipt["controlDigest"] == reference["controlDigest"]
+                    && (receipt["method"] == "remote.replace"
+                        || (receipt["method"] == "remote.gateway.control"
+                            && receipt["ephemeral"] == true
+                            && receipt["hostId"] == reference["hostId"]
+                            && receipt["generation"] == reference["generation"]))
+            }
+            None => {
+                receipt["method"] == "remote.replace"
+                    && receipt["previousRevision"] == reference["expectedRevision"]
+            }
+            _ => false,
+        };
+    valid && matches!(receipt["state"].as_str(), Some("completed" | "blocked"))
+}
+
 pub(super) async fn unresolved(host: &Host, source: &str) -> bool {
     settled(host, source).await.is_err()
 }

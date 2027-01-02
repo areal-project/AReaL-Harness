@@ -169,6 +169,7 @@ async fn project_case(root: PathBuf) {
         connected.identity().generation
     );
     let path = wire::operation_path(&home, &request);
+    connected.operation(&request).await.unwrap().unwrap();
     let recovered: Operation = crate::records::read(&path).unwrap();
     assert_eq!(recovered.receipt["state"], "blocked");
     // 模拟已派发但尚未发布描述符时丢失响应。
@@ -184,43 +185,12 @@ async fn project_case(root: PathBuf) {
         .await
         .unwrap();
     assert_eq!(blocked["requestId"], stop);
-    assert_eq!(blocked["state"], "blocked");
-    assert_eq!(
-        blocked["blocker"],
-        json!({"projectId":"deleted","method":"project.ensure","blockerRequestId":request,"generation":client.identity().generation,"stage":"dispatchStarted"})
-    );
-    assert_eq!(connected.operation(&stop).await.unwrap().unwrap(), blocked);
-    let detailed = connected
-        .clone()
-        .with_stop_diagnostics()
-        .operation(&stop)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(detailed["stopDiagnostic"]["category"], "unresolvedStartup");
-    assert_eq!(detailed["stopDiagnostic"]["blockerRequestId"], request);
-    assert!(blocked.get("stopDiagnostic").is_none());
-    let old = Client::connect_at(home.clone()).await.unwrap();
-    assert!(old.operation(&stop).await.unwrap().is_none());
-    assert_eq!(
-        connected.operation(&request).await.unwrap().unwrap()["state"],
-        "admissionUnknown"
-    );
-    assert_eq!(connected.list().await.unwrap().len(), 2);
-    // 只有测试注入的假派发没有执行者，恢复真实原始拒绝后再验证正常退出。
-    crate::records::write(&path, &recovered).unwrap();
-    assert_eq!(
-        connected
-            .stop(
-                &id(),
-                &connected.identity().generation,
-                StopStrategy::IfIdle
-            )
-            .await
-            .unwrap()["state"],
-        "completed"
-    );
+    assert_eq!(blocked["state"], "completed");
     assert!(matches!(next.await.unwrap().unwrap(), HostExit::Stopped));
+    assert_eq!(
+        crate::records::read::<Operation>(&path).unwrap().receipt,
+        pending.receipt
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -278,12 +248,8 @@ async fn old_enoent_alone_never_proves_non_dispatch() {
                 )
                 .unwrap();
                 let schedules = schedules::Schedules::load(&host.home).unwrap();
-                assert!(schedules.pending_request("project", &request));
-                let host = Host { schedules, ..host };
-                assert_eq!(
-                    host.reconcile(&request).await.unwrap().unwrap()["state"],
-                    "admissionUnknown"
-                );
+                assert!(!schedules.has_request("project"));
+                assert_eq!(host.receipt(&request).unwrap().unwrap().receipt, op.receipt);
                 continue;
             }
             _ => unreachable!(),
@@ -301,8 +267,14 @@ async fn old_enoent_alone_never_proves_non_dispatch() {
             "admissionUnknown",
             "{anomaly}"
         );
-        let refusal = host.stop_host(quit(&host)).await.unwrap();
-        assert_eq!(refusal["blocker"]["blockerRequestId"], request, "{anomaly}");
+        let result = host.stop_host(quit(&host)).await;
+        if anomaly == "owner-lock" {
+            assert!(result.is_err());
+        } else if anomaly == "writer" {
+            assert_ne!(result.unwrap()["state"], "completed");
+        } else {
+            assert_eq!(result.unwrap()["state"], "completed", "{anomaly}");
+        }
         assert_eq!(host.receipt(&request).unwrap().unwrap().receipt, op.receipt);
     }
 }
@@ -477,7 +449,7 @@ async fn trace(actions: Vec<Action>) {
     let mut request = input(&host);
     let mut observed = Vec::new();
     let mut marked = None;
-    let mut retired = false;
+
     let mut delivered = false;
     let mut sidebar = json!({"projects":{},"sections":[]});
     for action in actions.into_iter().chain([Disconnect, Lookup, Quit]) {
@@ -506,7 +478,7 @@ async fn trace(actions: Vec<Action>) {
                 }
             }
             Retire | Late => {
-                retired = matches!(action, Retire) && marked == Some(true);
+                let retired = matches!(action, Retire) && marked == Some(true);
                 // 来自其他代的描述符和清理回执即使配置相同，也不能结算原请求。
                 let mut stale = cleaned_service(&host);
                 if retired {
@@ -568,25 +540,13 @@ async fn trace(actions: Vec<Action>) {
             }
             Lookup => {}
             Quit if marked.is_some() => {
+                let path = wire::operation_path(&host.home, &request.request_id);
+                let before = crate::records::fixture::read(&path);
                 let stop = host.stop_host(quit(&host)).await.unwrap();
-                if marked == Some(false)
-                    || (retired && request.expected_generation != host.identity.generation)
-                {
-                    let original = host.receipt(&request.request_id).unwrap().unwrap();
-                    assert_eq!(
-                        original.receipt["state"],
-                        if retired {
-                            "admissionUnknown"
-                        } else {
-                            "blocked"
-                        }
-                    );
-                    assert_eq!(stop["state"], "completed");
-                    assert!(stop["projects"].as_array().unwrap().is_empty());
-                    break;
-                }
-                assert_eq!(stop["state"], "blocked");
-                assert_eq!(stop["blocker"]["blockerRequestId"], request.request_id);
+                assert_eq!(stop["state"], "completed");
+                assert_eq!(stop["projects"], json!([]));
+                assert_eq!(crate::records::fixture::read(&path), before);
+                break;
             }
             Quit => continue,
         }
@@ -603,9 +563,7 @@ async fn trace(actions: Vec<Action>) {
                 );
                 assert_eq!(receipt["generation"], request.expected_generation);
             }
-            host.check_pending("healthy", "other", PendingIntent::Activate)
-                .await
-                .unwrap();
+            host.admission().unwrap();
         }
     }
     assert_eq!(observed.len(), usize::from(delivered));
@@ -655,10 +613,7 @@ async fn disconnected_dispatch_isolated_only_after_original_owner_and_locks_reti
     host.identity.generation = id();
     let held = storage::open_private(&dir.join("start.lock"), true).unwrap();
     held.try_lock_exclusive().unwrap();
-    assert_eq!(
-        host.stop_host(quit(&host)).await.unwrap()["state"],
-        "blocked"
-    );
+    assert!(host.stop_host(quit(&host)).await.is_err());
     drop(held);
     assert_eq!(
         host.stop_host(quit(&host)).await.unwrap()["state"],
@@ -682,10 +637,7 @@ async fn unpublished_dispatch(host: &mut Host) -> Ensure {
         host.mark_ensure_dispatch(&request,json!({"owner":host.owner(),"registration":registration,
             "serviceId":instance,"fingerprint":"requested","previousService":null,"components":{"runtime":"runtime-digest"}})).unwrap();
     }
-    assert_eq!(
-        host.stop_host(quit(host)).await.unwrap()["state"],
-        "blocked"
-    );
+    host.reconcile(&request.request_id).await.unwrap();
     host.identity.generation = id();
     request
 }
@@ -702,21 +654,18 @@ async fn missing_service_registry_stays_absent_through_host_stop() {
     storage::private_dir(&registration.data_dir).unwrap();
     let held = storage::open_private(&registration.data_dir.join("owner.lock"), true).unwrap();
     held.try_lock_exclusive().unwrap();
-    assert_eq!(
-        host.stop_host(quit(&host)).await.unwrap()["state"],
-        "blocked"
-    );
+    assert!(host.stop_host(quit(&host)).await.is_err());
     assert!(!dir.try_exists().unwrap());
     drop(held);
     assert_eq!(
         host.stop_host(quit(&host)).await.unwrap()["state"],
-        "blocked"
+        "completed"
     );
     assert!(!dir.try_exists().unwrap());
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn unpublished_prior_dispatch_requires_more_than_free_locks() {
+async fn unpublished_dispatch_respects_only_current_locks() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let mut host = schedules::tests::fixture(root.path());
     let _lease = hold_host_lease(&mut host);
@@ -729,10 +678,6 @@ async fn unpublished_prior_dispatch_requires_more_than_free_locks() {
     let socket = storage::control_socket(&dir).unwrap();
     assert!(socket.starts_with(&dir));
     std::os::unix::fs::symlink(dir.join("missing"), &socket).unwrap();
-    assert_eq!(
-        host.stop_host(quit(&host)).await.unwrap()["state"],
-        "blocked"
-    );
     assert!(!dir.join("start.lock").try_exists().unwrap());
     std::fs::remove_file(socket).unwrap();
     for path in [
@@ -742,14 +687,11 @@ async fn unpublished_prior_dispatch_requires_more_than_free_locks() {
     ] {
         let guard = storage::open_private(&path, true).unwrap();
         guard.try_lock_exclusive().unwrap();
-        assert_eq!(
-            host.stop_host(quit(&host)).await.unwrap()["state"],
-            "blocked"
-        );
+        assert!(host.stop_host(quit(&host)).await.is_err());
     }
     assert_eq!(
         host.stop_host(quit(&host)).await.unwrap()["state"],
-        "blocked"
+        "completed"
     );
     assert_eq!(
         host.receipt(&request.request_id).unwrap().unwrap().receipt["state"],
@@ -885,7 +827,6 @@ async fn r2_group_a_same_generation_cleanup_keeps_blocked_receipt_and_stop_compl
     write_startup_cleanup(&dir, &op, &request);
     op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
     crate::records::write(&path, &op).unwrap();
-    host.rebuild_recovery().unwrap();
     host.slots
         .borrow_mut()
         .get_mut("project")
@@ -964,13 +905,12 @@ async fn r2_group_b_cross_project_cleanup_reconciles_under_write_lock() {
     crate::records::write(&path, &op).unwrap();
     std::fs::remove_file(dir.join("cleanup.json")).unwrap();
     write_startup_cleanup(&dir, &op, &request);
-    host.rebuild_recovery().unwrap();
 
     let result = host.stop_host(quit(&host)).await.unwrap();
     assert_eq!(result["state"], "completed", "{result}");
     assert_eq!(
         host.receipt(&request).unwrap().unwrap().receipt["state"],
-        "blocked"
+        "admissionUnknown"
     );
 }
 
@@ -988,7 +928,6 @@ async fn r2_group_b_inflight_related_ensure_is_never_reconciled_or_bypassed() {
     op.evidence["serviceId"] = json!(Host::service_id(&registration));
     op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
     crate::records::write(&path, &op).unwrap();
-    host.rebuild_recovery().unwrap();
     let _live = host.install_scoped_live_ensure("sibling", &id()).unwrap();
 
     let stopped = host.stop_host(quit(&host)).await.unwrap();
@@ -1020,13 +959,9 @@ async fn r2_group_b_removed_related_target_is_skipped_without_project_not_found(
     op.evidence["registration"] = serde_json::to_value(&registration).unwrap();
     op.evidence["serviceId"] = json!(Host::service_id(&registration));
     crate::records::write(&path, &op).unwrap();
-    host.rebuild_recovery().unwrap();
 
     let admission = host.admit_ensure(&input(&host), false, None, None).await;
-    assert!(admission.is_err());
-    let error = admission.unwrap_err();
-    assert!(error.to_string().contains("admissionUnknown"));
-    assert!(!error.to_string().contains("projectNotFound"));
+    assert!(admission.unwrap().2.is_none());
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1044,7 +979,6 @@ async fn r2_group_c_stopped_previous_generation_reconciles_new_startup_cleanup()
     crate::records::write(&path, &op).unwrap();
     std::fs::remove_file(dir.join("cleanup.json")).unwrap();
     write_startup_cleanup(&dir, &op, &request);
-    host.rebuild_recovery().unwrap();
 
     assert_eq!(
         host.reconcile(&request).await.unwrap().unwrap()["state"],
@@ -1082,11 +1016,10 @@ async fn r2_group_c_corrupt_startup_cleanup_fails_closed_and_start_lock_blocks()
             .unwrap(),
             _ => unreachable!(),
         }
-        host.rebuild_recovery().unwrap();
         let reconciled = host.reconcile(&request).await.unwrap().unwrap();
         assert_eq!(reconciled["state"], "admissionUnknown", "{case}");
         let stopped = host.stop_host(quit(&host)).await.unwrap();
-        assert_eq!(stopped["state"], "blocked", "{case}: {stopped}");
+        assert_eq!(stopped["state"], "completed", "{case}: {stopped}");
     }
 
     let root = tempfile::tempdir().unwrap();
@@ -1097,131 +1030,31 @@ async fn r2_group_c_corrupt_startup_cleanup_fails_closed_and_start_lock_blocks()
     crate::records::write(&path, &op).unwrap();
     std::fs::remove_file(dir.join("cleanup.json")).unwrap();
     write_startup_cleanup(&dir, &op, &request);
-    host.rebuild_recovery().unwrap();
     let held = storage::open_private(&dir.join("start.lock"), false).unwrap();
     held.try_lock_exclusive().unwrap();
     assert_eq!(
         host.reconcile(&request).await.unwrap().unwrap()["state"],
         "admissionUnknown"
     );
-    let stopped = host.stop_host(quit(&host)).await.unwrap();
-    assert_eq!(stopped["state"], "blocked", "{stopped}");
+    assert!(host.stop_host(quit(&host)).await.is_err());
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn r2_group_d_retirement_accepts_startup_cleanup_and_ignores_stale_proof() {
-    let root = tempfile::tempdir().unwrap();
-    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
-    let path = wire::operation_path(&host.home, &request);
-    let mut op: Operation = crate::records::read(&path).unwrap();
-    op.receipt["state"] = json!(ReceiptState::AdmissionUnknown);
-    crate::records::write(&path, &op).unwrap();
-    std::fs::remove_file(dir.join("cleanup.json")).unwrap();
-    write_startup_cleanup(&dir, &op, &request);
-    host.rebuild_recovery().unwrap();
-    let _stopping = host.stop_admission.begin();
-    let _host_gate = host.host_stop_gate.lock().await;
-    let _project_gate = host.gate("project").unwrap().write_owned().await;
-    let reg = host.slots.borrow()["project"].registration.clone();
-    let guards = retirement::Guards::default();
-    assert!(matches!(
-        host.verify_missing(&op, &reg, &request, Some(&guards))
-            .unwrap(),
-        retirement::Retirement::Verified
-    ));
-    assert_eq!(guards.first().unwrap()["proof"], "startup-cleanup.json");
-
-    let root = tempfile::tempdir().unwrap();
-    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
-    let path = wire::operation_path(&host.home, &request);
-    let op: Operation = crate::records::read(&path).unwrap();
-    let cleanup: storage::CleanupReceipt = storage::read(&dir.join("cleanup.json")).unwrap();
-    std::fs::remove_file(dir.join("cleanup.json")).unwrap();
-    storage::write(
-        &dir.join("crash.json"),
-        &storage::CrashReceipt {
-            version: VERSION,
-            unexpected_core_exit: true,
-            identity: cleanup.identity.clone(),
-            owner: cleanup.owner.clone(),
-            components: cleanup.components.clone(),
-            cleanup_confirmed: true,
-        },
-    )
-    .unwrap();
-    let mut stale = startup_cleanup_from_operation(&op, &request);
-    stale.identity.generation = id();
-    storage::write(&dir.join("startup-cleanup.json"), &stale).unwrap();
-    host.rebuild_recovery().unwrap();
-    let _stopping = host.stop_admission.begin();
-    let _host_gate = host.host_stop_gate.lock().await;
-    let _project_gate = host.gate("project").unwrap().write_owned().await;
-    let reg = host.slots.borrow()["project"].registration.clone();
-    let guards = retirement::Guards::default();
-    assert!(matches!(
-        host.verify_missing(&op, &reg, &request, Some(&guards))
-            .unwrap(),
-        retirement::Retirement::Verified
-    ));
-    assert_eq!(guards.first().unwrap()["proof"], "crash.json");
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn r2_group_d_ungranted_launch_handoff_rejects_startup_cleanup() {
-    let root = tempfile::tempdir().unwrap();
-    let (host, request, dir, _lease) = proof_fixture(root.path(), Some(false)).await;
-    let path = wire::operation_path(&host.home, &request);
-    let op: Operation = crate::records::read(&path).unwrap();
-    write_startup_cleanup(&dir, &op, &request);
-    host.rebuild_recovery().unwrap();
-    let stopped = host.stop_host(quit(&host)).await.unwrap();
-    assert_eq!(stopped["state"], "blocked", "{stopped}");
-    assert_eq!(stopped["blocker"]["blockerRequestId"], request);
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn retirement_is_audited_per_stop_and_never_settles_or_replays() {
-    for grant in [false, true] {
+async fn handoff_evidence_cannot_retire_an_unknown_original_or_block_new_stop() {
+    for grant in [None, Some(false), Some(true)] {
         let root = tempfile::tempdir().unwrap();
-        let (host, request, dir, _lease) = proof_fixture(root.path(), Some(grant)).await;
+        let (host, request, _, _lease) = proof_fixture(root.path(), grant).await;
         let path = wire::operation_path(&host.home, &request);
-        let before = crate::records::fixture::read(&path);
-        let stop = quit(&host);
-        let stop_id = stop.request_id.clone();
-        let result = host.stop_host(stop).await.unwrap();
-        assert_eq!(result["state"], "completed", "{result}");
-        let audits = storage::json_records(&host.home.join("host/retirements"), false).unwrap();
-        assert_eq!(audits.len(), 1);
-        let audit: Value = storage::read(&audits[0]).unwrap();
-        assert_eq!(audit["decision"], "retiredForHostStop");
-        assert_eq!(audit["stopId"], stop_id);
-        assert_eq!(audit["requestId"], request);
+        let bytes = crate::records::fixture::read(&path);
         assert_eq!(
-            audit["proof"],
-            if grant {
-                "cleanup.json"
-            } else {
-                "launchHandoff.ungranted"
-            }
+            host.stop_host(quit(&host)).await.unwrap()["state"],
+            "completed"
         );
+        assert_eq!(crate::records::fixture::read(&path), bytes);
+        assert!(!host.home.join("host/retirements").exists());
         assert_eq!(
             host.receipt(&request).unwrap().unwrap().receipt["state"],
             "admissionUnknown"
-        );
-        assert_eq!(crate::records::fixture::read(&path), before);
-        assert!(!dir.join("service.json").exists());
-        // 模拟下次持有者，不能使用上次的判定。
-        *host.stop.borrow_mut() = None;
-        assert!(
-            host.admit_ensure(&input(&host), false, None, None)
-                .await
-                .is_err()
-        );
-        let guard = storage::open_private(&dir.join("start.lock"), false).unwrap();
-        guard.try_lock_exclusive().unwrap();
-        assert_eq!(
-            host.stop_host(quit(&host)).await.unwrap()["state"],
-            "blocked"
         );
     }
 }
@@ -1340,158 +1173,51 @@ async fn startup_cleanup_proof_reconciles_prepublication_failure() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn missing_descriptor_negative_evidence_matrix() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+async fn missing_descriptor_does_not_require_historical_cleanup_proof() {
     for case in [
-        "noProof",
-        "adjacent",
+        "missing",
+        "differentGeneration",
         "cleanupFalse",
         "wrongOwner",
         "wrongComponents",
-        "symlink",
-        "inode",
-        "denied",
-        "late",
-        "writer",
-        "live",
-        "intent",
         "audit",
-        "alias",
-        "replacement",
-        "lifetime",
-        "swappedDir",
-        "brokenRegistration",
-        "replacedHostLock",
-        "missingRegistry",
-        "descriptorLink",
     ] {
         let root = tempfile::tempdir().unwrap();
-        let (host, request, dir, _lease) =
-            proof_fixture(root.path(), (case != "noProof").then_some(true)).await;
+        let (host, request, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
         let cleanup = dir.join("cleanup.json");
-        let lock = dir.join("start.lock");
-        let _live;
+        let mut p: storage::CleanupReceipt = storage::read(&cleanup).unwrap();
         match case {
-            "noProof" => {}
-            "adjacent" | "cleanupFalse" | "wrongOwner" | "wrongComponents" => {
-                let mut p: storage::CleanupReceipt = storage::read(&cleanup).unwrap();
+            "missing" => std::fs::remove_file(&cleanup).unwrap(),
+            "audit" => storage::write(&host.home.join("host/retirements"), &json!({})).unwrap(),
+            _ => {
                 match case {
-                    "adjacent" => p.identity.generation = id(),
+                    "differentGeneration" => p.identity.generation = id(),
                     "wrongOwner" => p.owner = Some(host.owner()),
                     "wrongComponents" => p.components.clear(),
                     _ => p.cleanup_confirmed = false,
                 }
                 storage::write(&cleanup, &p).unwrap();
             }
-            "symlink" | "inode" => {
-                std::fs::rename(&lock, dir.join("prior")).unwrap();
-                if case == "symlink" {
-                    symlink(dir.join("prior"), lock).unwrap();
-                } else {
-                    storage::open_private(&lock, true).unwrap();
-                }
-            }
-            "denied" => {
-                std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000)).unwrap()
-            }
-            "late" => storage::private_dir(&dir.join(id())).unwrap(),
-            "writer" => {
-                host.slots.borrow_mut().get_mut("project").unwrap().writer =
-                    Some(OwnerLifetime::pair().unwrap().0)
-            }
-            "lifetime" => {
-                host.slots.borrow_mut().get_mut("project").unwrap().lifetime =
-                    Some(Rc::new(OwnerLifetime::pair().unwrap().1))
-            }
-            "live" => {
-                _live = host.install_scoped_live_ensure("project", &id());
-            }
-            "intent" => {
-                let mut op = host.receipt(&request).unwrap().unwrap();
-                op.evidence["schedulingIntentPending"] = json!(true);
-                host.write_operation(&request, &op).unwrap();
-            }
-            "audit" => storage::write(&host.home.join("host/retirements"), &json!({})).unwrap(),
-            "alias" => {
-                let mut alias = host.slots.borrow()["project"].registration.clone();
-                alias.project_id = "alias".into();
-                alias.data_dir = host.home.join("alias");
-                host.slots
-                    .borrow_mut()
-                    .insert("alias".into(), Slot::imported(alias));
-            }
-            "replacement" => storage::write(&dir.join("replacement.json"), &json!({})).unwrap(),
-            "missingRegistry" => {
-                crate::host_db::open(&host.home.join("host"))
-                    .unwrap()
-                    .execute_batch("DROP TABLE projects")
-                    .unwrap();
-            }
-            "replacedHostLock" => {
-                let lock = host.home.join("host.lock");
-                std::fs::rename(&lock, host.home.join("old.lock")).unwrap();
-                storage::open_private(&lock, true).unwrap();
-            }
-            "brokenRegistration" => {
-                storage::private_dir(&host.home.join("host/projects")).unwrap();
-                crate::records::write(&host.record_path("unreadable"), &json!({"invalid":true}))
-                    .unwrap();
-            }
-            "descriptorLink" => {
-                symlink(dir.join("missing"), dir.join("service.json")).unwrap();
-            }
-            "swappedDir" => {
-                let old = dir.with_extension("old");
-                std::fs::rename(&dir, &old).unwrap();
-                storage::private_dir(&dir).unwrap();
-                for name in ["start.lock", "cleanup.json"] {
-                    std::fs::rename(old.join(name), dir.join(name)).unwrap();
-                }
-            }
-            _ => unreachable!(),
         }
-        let result = host.stop_host(quit(&host)).await;
-        if matches!(
-            case,
-            "brokenRegistration" | "replacedHostLock" | "missingRegistry"
-        ) {
-            assert_eq!(
-                result
-                    .unwrap_err()
-                    .downcast_ref::<wire::Error>()
-                    .unwrap()
-                    .code,
-                "readError",
-                "{case}"
-            );
-            assert!(!host.home.join("host/retirements").exists());
-            continue;
-        }
-        let result = result.unwrap();
-        assert_eq!(result["state"], "blocked", "{case}: {result}");
-        assert_eq!(result["blocker"]["blockerRequestId"], request, "{case}");
-        if case == "noProof" || case == "adjacent" {
-            let details = host.project_stop_diagnostic("host.stop", result).unwrap();
-            assert_eq!(details["stopDiagnostic"]["category"], "missingCleanupProof");
-            assert_eq!(
-                details["stopDiagnostic"]["missingProofCategory"],
-                "cleanupUnconfirmed"
-            );
-        }
+        let path = wire::operation_path(&host.home, &request);
+        let before = crate::records::fixture::read(&path);
+        assert_eq!(
+            host.stop_host(quit(&host)).await.unwrap()["state"],
+            "completed",
+            "{case}"
+        );
+        assert_eq!(crate::records::fixture::read(&path), before);
     }
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn cold_dispatch_remains_authoritative_after_restart_for_all_lifecycle_entries() {
+async fn cold_dispatch_keeps_original_result_but_releases_project_and_alias() {
     let root = tempfile::tempdir().unwrap();
     let (mut host, request, _, lease) = proof_fixture(root.path(), None).await;
     let path = wire::operation_path(&host.home, &request);
     crate::records::fixture::seed(&path, &crate::records::fixture::read(&path), 90000);
     host.recovery = recovery_index::Recovery::new(&lease);
-    host.rebuild_recovery().unwrap();
-    let now = std::time::Instant::now();
-    assert!(host.schedule_recovery_due("project", now).unwrap());
-    assert!(!host.schedule_recovery_due("project", now).unwrap());
+
     let mut alias = host.slots.borrow()["project"].registration.clone();
     alias.project_id = "alias".into();
     alias.data_dir = host.home.join("alias-data");
@@ -1505,37 +1231,28 @@ async fn cold_dispatch_remains_authoritative_after_restart_for_all_lifecycle_ent
     for id in ["project", "alias"] {
         let mut ensure = input(&host);
         ensure.project_id = id.into();
-        assert!(host.admit_ensure(&ensure, false, None, None).await.is_err());
-        let mut stop = quit(&host);
-        stop.project_id = Some(id.into());
-        assert!(
-            host.stop_project(stop)
-                .await
-                .unwrap_err()
-                .to_string()
-                .contains(&request)
-        );
-        assert!(host.check_send_recovery(id).await.is_err());
+        let (_guard, _, prior) = host.admit_ensure(&ensure, false, None, None).await.unwrap();
+        assert!(prior.is_none());
     }
     assert_eq!(
-        host.stop_host(quit(&host)).await.unwrap()["blocker"]["blockerRequestId"],
-        request
+        host.stop_host(quit(&host)).await.unwrap()["state"],
+        "completed"
     );
     assert_eq!(
-        crate::records::list(path.parent().unwrap()).unwrap().len(),
-        2
+        host.receipt(&request).unwrap().unwrap().receipt["state"],
+        "admissionUnknown"
     );
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn retirement_accepts_only_the_bound_crash_or_completed_stop() {
+async fn independent_stop_does_not_borrow_crash_or_completed_stop_evidence() {
     for crash in [true, false] {
         let root = tempfile::tempdir().unwrap();
         let (host, original, dir, _lease) = proof_fixture(root.path(), Some(true)).await;
         let cleanup = dir.join("cleanup.json");
         let p: storage::CleanupReceipt = storage::read(&cleanup).unwrap();
         std::fs::remove_file(&cleanup).unwrap();
-        let expected = if crash {
+        if crash {
             storage::write(
                 &dir.join("crash.json"),
                 &storage::CrashReceipt {
@@ -1548,7 +1265,6 @@ async fn retirement_accepts_only_the_bound_crash_or_completed_stop() {
                 },
             )
             .unwrap();
-            "crash.json"
         } else {
             storage::write(&dir.join("components.json"), &p.components).unwrap();
             storage::write_stop_receipt(
@@ -1579,15 +1295,12 @@ async fn retirement_accepts_only_the_bound_crash_or_completed_stop() {
                 },
             )
             .unwrap();
-            "operations/"
         };
         assert_eq!(
             host.stop_host(quit(&host)).await.unwrap()["state"],
             "completed"
         );
-        let audits = storage::json_records(&host.home.join("host/retirements"), false).unwrap();
-        let audit: Value = storage::read(&audits[0]).unwrap();
-        assert!(audit["proof"].as_str().unwrap().starts_with(expected));
+        assert!(!host.home.join("host/retirements").exists());
         assert_eq!(
             host.receipt(&original).unwrap().unwrap().receipt["state"],
             "admissionUnknown"
@@ -1596,7 +1309,7 @@ async fn retirement_accepts_only_the_bound_crash_or_completed_stop() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn retirement_does_not_bypass_another_writer_or_bad_global_pointer_or_resume_schedules() {
+async fn legacy_pointer_cannot_block_stop_or_release_a_writer_or_resume_schedules() {
     for corrupt in [true, false] {
         let root = tempfile::tempdir().unwrap();
         let (host, _, _, _lease) = proof_fixture(root.path(), Some(false)).await;
@@ -1613,12 +1326,9 @@ async fn retirement_does_not_bypass_another_writer_or_bad_global_pointer_or_resu
         host.schedules.suppress("r", true).unwrap();
         if corrupt {
             storage::write(&host.home.join("host/stop.json"), &json!({"invalid":true})).unwrap();
-            assert!(
-                host.stop_host(quit(&host))
-                    .await
-                    .unwrap_err()
-                    .to_string()
-                    .contains("readError")
+            assert_eq!(
+                host.stop_host(quit(&host)).await.unwrap()["state"],
+                "completed"
             );
             assert!(!host.home.join("host/retirements").exists());
         } else {
@@ -1638,7 +1348,7 @@ async fn retirement_does_not_bypass_another_writer_or_bad_global_pointer_or_resu
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn multiple_dispatches_on_one_project_share_locks_and_commit_together() {
+async fn multiple_dispatches_on_one_project_keep_independent_receipts() {
     let root = tempfile::tempdir().unwrap();
     let (host, first, _, _lease) = proof_fixture(root.path(), Some(false)).await;
     let mut op = host.receipt(&first).unwrap().unwrap();
@@ -1650,15 +1360,8 @@ async fn multiple_dispatches_on_one_project_share_locks_and_commit_together() {
     host.write_operation(&second, &op).unwrap();
     let stop = host.stop_host(quit(&host)).await.unwrap();
     assert_eq!(stop["state"], "completed", "{stop}");
-    let audits = storage::json_records(&host.home.join("host/retirements"), false).unwrap();
-    assert_eq!(audits.len(), 1);
-    let batch: Value = storage::read(&audits[0]).unwrap();
-    let rows = batch["retirements"].as_array().unwrap();
-    assert_eq!(rows.len(), 2);
+    assert!(!host.home.join("host/retirements").exists());
     for id in [first, second] {
-        assert!(rows.iter().any(|row| row["requestId"] == id
-            && row["decision"] == "retiredForHostStop"
-            && row["stopId"] == stop["requestId"]));
         assert_eq!(
             host.receipt(&id).unwrap().unwrap().receipt["state"],
             "admissionUnknown"
@@ -1750,10 +1453,26 @@ endpoint = "http://127.0.0.1:9"
             assert!(matches!(task.await.unwrap().unwrap(), HostExit::Stopped));
             assert!(storage::available(&home.join("host.lock")).unwrap());
             let dir = storage::registry(&home, &ready.identity.service_id).unwrap();
-            let cleanup: storage::CleanupReceipt =
-                storage::read(&dir.join("cleanup.json")).unwrap();
+            let child = stopped["projects"][0]["requestId"].as_str().unwrap();
+            let cleanup = storage::read_stop_receipt(&dir, child).unwrap().unwrap();
             assert!(cleanup.cleanup_confirmed);
-            assert_eq!(cleanup.identity, ready.identity);
+            assert_eq!(cleanup.service.identity, ready.identity);
+            assert_eq!(cleanup.service.owner, ready.owner);
+            // Simulate a lost reply using the actual durable child evidence.
+            let mut lost = stopped.clone();
+            lost["state"] = json!("admissionUnknown");
+            lost["projects"][0]["receipt"] = Value::Null;
+            let lease = storage::open_private(&reg.data_dir.join("service.lock"), false).unwrap();
+            fs2::FileExt::try_lock_exclusive(&lease).unwrap();
+            observe_stop_children(&home, &mut lost).unwrap();
+            assert!(lost["projects"][0]["receipt"].is_null());
+            drop(lease);
+            observe_stop_children(&home, &mut lost).unwrap();
+            assert_eq!(
+                lost["projects"][0]["receipt"],
+                stopped["projects"][0]["receipt"]
+            );
+            assert_eq!(lost["state"], "admissionUnknown");
             // 只注入描述符和业务结果丢失。交接凭证、锁、清理回执均来自实际启动和退出。
             std::fs::rename(dir.join("service.json"), root.join("saved-service.json")).unwrap();
             op.receipt.as_object_mut().unwrap().remove("result");
@@ -1774,19 +1493,14 @@ endpoint = "http://127.0.0.1:9"
             assert_eq!(result["state"], "completed", "{result}");
             assert!(matches!(task.await.unwrap().unwrap(), HostExit::Stopped));
             assert!(storage::available(&home.join("host.lock")).unwrap());
-            let audits = storage::json_records(&home.join("host/retirements"), false).unwrap();
-            assert_eq!(audits.len(), 1);
-            let audit: Value = storage::read(&audits[0]).unwrap();
-            assert_eq!(audit["stopId"], stop);
-            assert_eq!(audit["requestId"], original);
-            assert_eq!(audit["proof"], "cleanup.json");
+            assert!(!home.join("host/retirements").exists());
             assert_eq!(crate::records::fixture::read(&path), before);
         })
         .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn pending_audit_is_reverified_before_original_stop_can_finish() {
+async fn legacy_pending_audit_cannot_be_finished_by_reading_it() {
     let root = tempfile::tempdir().unwrap();
     let (host, original, dir, _lease) = proof_fixture(root.path(), Some(false)).await;
     let op = host.receipt(&original).unwrap().unwrap();
@@ -1815,19 +1529,8 @@ async fn pending_audit_is_reverified_before_original_stop_can_finish() {
     );
     assert!(!host.home.join("host/retirements").exists());
     drop(late);
-    let audit_dir = host.home.join("host/retirements");
-    storage::write(&audit_dir, &json!({})).unwrap();
-    assert!(host.reconcile(id).await.is_err());
-    assert_eq!(
-        host.receipt(id).unwrap().unwrap().receipt["state"],
-        "acceptedPending"
-    );
-    std::fs::remove_file(&audit_dir).unwrap();
-    assert_eq!(
-        host.reconcile(id).await.unwrap().unwrap()["state"],
-        "completed"
-    );
-    assert_eq!(storage::json_records(&audit_dir, false).unwrap().len(), 1);
+    assert_eq!(host.reconcile(id).await.unwrap().unwrap(), receipt);
+    assert!(host.admission().is_err());
     assert_eq!(
         host.receipt(&original).unwrap().unwrap().receipt["state"],
         "admissionUnknown"
@@ -1835,111 +1538,17 @@ async fn pending_audit_is_reverified_before_original_stop_can_finish() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn historical_dispatch_with_clean_successor_is_retired_only_for_stop() {
-    let root = tempfile::tempdir().unwrap();
-    let mut host = schedules::tests::fixture(root.path());
-    let _lease = hold_host_lease(&mut host);
-    let request = input(&host);
-    {
-        let (_guard, _, _) = host
-            .admit_ensure(&request, false, None, None)
-            .await
-            .unwrap();
-        dispatch(&host, &request);
-    }
-    let service = cleaned_service(&host);
-    for name in ["service.lock", "owner.lock"] {
-        storage::open_private(&service.identity.data_dir.join(name), true).unwrap();
-    }
-    let blocked = host.stop_host(quit(&host)).await.unwrap();
-    assert_eq!(blocked["blocker"]["blockerRequestId"], request.request_id);
-    host.identity.generation = id();
-    let held = storage::open_private(&service.identity.data_dir.join("owner.lock"), false).unwrap();
-    held.try_lock_exclusive().unwrap();
-    assert_eq!(
-        host.stop_host(quit(&host)).await.unwrap()["state"],
-        "blocked"
-    );
-    drop(held);
-    let dir = storage::registry(&host.home, &service.identity.service_id).unwrap();
-    let original =
-        crate::records::fixture::read(&wire::operation_path(&host.home, &request.request_id));
-    // 服务和清理证明即使相互吻合，也必须属于原 Host。
-    let publish = |service: &Service| {
-        let mut proof: storage::CleanupReceipt = storage::read(&dir.join("cleanup.json")).unwrap();
-        proof.owner = service.owner.clone();
-        storage::write(&dir.join("cleanup.json"), &proof).unwrap();
-        storage::write(&dir.join("service.json"), service).unwrap();
-    };
-    let mut foreign = service.clone();
-    let Some(Owner::Host { host_id, .. }) = &mut foreign.owner else {
-        panic!("expected Host-owned service");
-    };
-    *host_id = id();
-    publish(&foreign);
-    let refused = host.stop_host(quit(&host)).await.unwrap();
-    assert_eq!(refused["blocker"]["blockerRequestId"], request.request_id);
-    assert!(!host.home.join("host/retirements").exists());
-    publish(&service);
-    let stopped = host.stop_host(quit(&host)).await.unwrap();
-    assert_eq!(stopped["state"], "completed", "{stopped}");
-    assert_eq!(
-        crate::records::fixture::read(&wire::operation_path(&host.home, &request.request_id)),
-        original
-    );
-    let op = host.receipt(&request.request_id).unwrap().unwrap();
-    assert_eq!(op.receipt["state"], "admissionUnknown");
-    assert_eq!(op.evidence["stage"], "dispatchStarted");
-    let audits = storage::json_records(&host.home.join("host/retirements"), false).unwrap();
-    let audit: Value = storage::read(&audits[0]).unwrap();
-    assert_eq!(audit["stopId"], stopped["requestId"]);
-    assert_eq!(audit["requestId"], request.request_id);
-    assert_eq!(audit["reason"], "supersededHostGeneration");
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn superseded_dispatch_rejects_predecessor_and_propagates_lease_loss() {
-    let root = tempfile::tempdir().unwrap();
-    let mut host = schedules::tests::fixture(root.path());
-    let lease = hold_host_lease(&mut host);
-    let previous = cleaned_service(&host);
-    for name in ["service.lock", "owner.lock"] {
-        storage::open_private(&previous.identity.data_dir.join(name), true).unwrap();
-    }
-    let request = input(&host);
-    {
-        let (_guard, _, _) = host
-            .admit_ensure(&request, false, None, None)
-            .await
-            .unwrap();
-        dispatch(&host, &request);
-        let launch = id();
-        host.launch_handoff(&request.request_id, &launch, false)
-            .unwrap();
-        host.launch_handoff(&request.request_id, &launch, true)
-            .unwrap();
-    }
-    host.identity.generation = id();
-    let mut op = host.receipt(&request.request_id).unwrap().unwrap();
-    for evidence in [json!(previous), json!({"generation":"invalid"})] {
-        op.evidence["previousService"] = evidence;
-        host.write_operation(&request.request_id, &op).unwrap();
-        let result = host.stop_host(quit(&host)).await.unwrap();
-        assert_eq!(result["state"], "blocked", "{result}");
-        assert_eq!(result["blocker"]["blockerRequestId"], request.request_id);
-        assert!(!host.home.join("host/retirements").exists());
-    }
-    op.evidence["previousService"] = json!(previous);
-    host.write_operation(&request.request_id, &op).unwrap();
-    cleaned_service(&host);
-    drop(lease);
-    assert!(
-        host.stop_host(quit(&host))
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("readError")
-    );
+async fn replaced_host_lock_still_blocks_shutdown() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (mut host, _, _, _lease) = proof_fixture(root.path(), None).await;
+    lifecycle_v2::bootstrap(&host.home, &host.slots.borrow())?;
+    host.stop_admission.inventory_required = true;
+    let lock = host.home.join("host.lock");
+    std::fs::rename(&lock, host.home.join("old.lock"))?;
+    storage::open_private(&lock, true)?;
+    assert!(host.stop_host(quit(&host)).await.is_err());
+    assert!(host.stop.borrow().is_none());
+    Ok(())
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1979,25 +1588,13 @@ async fn v2_stop_rechecks_granted_dispatch_with_only_stopped_predecessor() -> Re
     ] {
         let held = storage::open_private(&lock, false)?;
         held.try_lock_exclusive()?;
-        let refused = host.stop_host(quit(&host)).await?;
-        assert_eq!(refused["state"], "blocked", "{refused}");
-        assert_eq!(refused["blocker"]["blockerRequestId"], request);
+        assert!(host.stop_host(quit(&host)).await.is_err());
+        assert!(!storage::available(&lock)?);
     }
     let mut wrong = json!(cleanup);
     wrong["identity"]["generation"] = json!(id());
     storage::write(&cleanup_path, &wrong)?;
-    assert_eq!(host.stop_host(quit(&host)).await?["state"], "blocked");
-    storage::write(&cleanup_path, &cleanup)?;
-    let dead = previous.host_pid;
-    previous.host_pid = std::process::id();
-    op.evidence["previousService"] = json!(previous);
-    host.write_operation(&request, &op)?;
-    storage::write(&dir.join("service.json"), &previous)?;
-    assert_eq!(host.stop_host(quit(&host)).await?["state"], "blocked");
-    previous.host_pid = dead;
-    op.evidence["previousService"] = json!(previous);
-    host.write_operation(&request, &op)?;
-    storage::write(&dir.join("service.json"), &previous)?;
+
     let stopped = host.stop_host(quit(&host)).await?;
     assert_eq!(stopped["state"], "completed", "{stopped}");
     assert_eq!(crate::records::fixture::read(&path), bytes);
@@ -2069,7 +1666,6 @@ async fn dead_host_stop_is_history_for_activation_and_idle_shutdown() -> Result<
     let original = op.receipt["requestId"].as_str().unwrap();
     let path = wire::operation_path(&host.home, original);
     let bytes = crate::records::fixture::read(&path);
-    host.rebuild_recovery()?;
     assert!(host.home.join("host/host.db").is_file());
     assert!(!storage::available(&host.home.join("host.lock"))?);
     let saved = host.read_operation(original)?.unwrap();
@@ -2089,9 +1685,7 @@ async fn dead_host_stop_is_history_for_activation_and_idle_shutdown() -> Result<
     assert_eq!(view["blocksLifecycle"], false);
     assert_eq!(view["blockScope"], "none");
     assert_eq!(view["livePhase"], "idle");
-    host.check_send_recovery("project").await?;
-    assert!(host.pending_operations("project")?.is_empty());
-    assert!(host.pending_operations("removed")?.is_empty());
+    host.admission()?;
     assert_eq!(crate::records::fixture::read(&path), bytes);
     let stopped = host.stop_host(quit(&host)).await?;
     assert_eq!(stopped["state"], "completed", "{stopped}");
@@ -2103,7 +1697,6 @@ async fn dead_host_stop_is_history_for_activation_and_idle_shutdown() -> Result<
     assert_eq!(historical["state"], "admissionUnknown");
     assert_eq!(historical["generation"], op.receipt["generation"]);
     assert_eq!(historical["requestId"], original);
-    assert!(host.pending_operations("project")?.is_empty());
     for target in historical["projects"].as_array().unwrap() {
         assert_eq!(target["receipt"]["state"], "admissionUnknown");
         assert!(!storage::registry(&host.home, target["serviceId"].as_str().unwrap())?.exists());
@@ -2112,7 +1705,7 @@ async fn dead_host_stop_is_history_for_activation_and_idle_shutdown() -> Result<
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn unresolved_host_stop_requires_the_same_host_and_a_distinct_boot() -> Result<()> {
+async fn receipt_identity_alone_never_creates_a_live_stop() -> Result<()> {
     for case in ["current", "sameUuid", "foreign", "invalid", "otherMethod"] {
         let root = tempfile::tempdir()?;
         let (mut host, path) = post_cutover_host(root.path())?;
@@ -2120,8 +1713,6 @@ async fn unresolved_host_stop_requires_the_same_host_and_a_distinct_boot() -> Re
         host.stop_admission.inventory_required = true;
         let mut op: Operation = crate::records::read(&path)?;
         let original = op.receipt["requestId"].as_str().unwrap().to_owned();
-        host.rebuild_recovery()?;
-        assert!(host.pending_operations("project")?.is_empty());
         match case {
             "current" => op.receipt["generation"] = json!(host.identity.generation),
             "sameUuid" => {
@@ -2133,17 +1724,10 @@ async fn unresolved_host_stop_requires_the_same_host_and_a_distinct_boot() -> Re
         }
         host.write_operation(&original, &op)?;
         let bytes = crate::records::fixture::read(&path);
-        assert_eq!(host.pending_operations("project")?.len(), 1);
-        let error = host.check_send_recovery("project").await.unwrap_err();
-        assert!(format!("{error:#}").contains(&original), "{error:#}");
-        let stop = host.stop_host(quit(&host)).await?;
-        assert_eq!(stop["state"], "blocked", "{case}: {stop}");
-        assert_eq!(stop["hostBlocked"], true);
-        assert_eq!(stop["blocker"]["blockerRequestId"], original);
-        assert_eq!(stop["blocker"]["generation"], op.receipt["generation"]);
-        assert_eq!(stop["projects"], json!([]));
-        assert_eq!(crate::records::fixture::read(&path), bytes);
         host.admission()?;
+        let stop = host.stop_host(quit(&host)).await?;
+        assert_eq!(stop["state"], "completed", "{case}");
+        assert_eq!(crate::records::fixture::read(&path), bytes);
     }
     Ok(())
 }
@@ -2186,22 +1770,34 @@ async fn dead_host_stop_never_releases_current_project_locks() -> Result<()> {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "真实 Core 和 Runtime，需 AREAL_CORE_BIN 指向本次构建的 areal"]
 async fn post_cutover_real_project_activate() -> Result<()> {
-    Box::pin(tokio::task::LocalSet::new().run_until(run_post_cutover_activation("project"))).await
+    Box::pin(tokio::task::LocalSet::new().run_until(run_post_cutover_activation("project", true)))
+        .await
 }
 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "真实 Core 和 Runtime，需 AREAL_CORE_BIN 指向本次构建的 areal"]
 async fn post_cutover_real_peer_launch_and_stop() -> Result<()> {
-    Box::pin(tokio::task::LocalSet::new().run_until(run_post_cutover_activation("peer"))).await
+    Box::pin(tokio::task::LocalSet::new().run_until(run_post_cutover_activation("peer", true)))
+        .await
 }
 
-async fn run_post_cutover_activation(project: &str) -> Result<()> {
+#[tokio::test(flavor = "current_thread")]
+async fn active_engine_turn_survives_idle_stop_after_dirty_restart() -> Result<()> {
+    Box::pin(tokio::task::LocalSet::new().run_until(run_post_cutover_activation("project", false)))
+        .await
+}
+
+async fn run_post_cutover_activation(project: &str, bundled_runtime: bool) -> Result<()> {
     let root = tempfile::tempdir_in("/tmp")?;
     let (mut host, path) = post_cutover_host(root.path())?;
     let _lease = hold_host_lease(&mut host);
     let bytes = crate::records::fixture::read(&path);
-    let bin = PathBuf::from(std::env::var_os("AREAL_CORE_BIN").unwrap());
-    host.bin = bin.parent().unwrap().canonicalize()?;
+    host.bin = if bundled_runtime {
+        let bin = PathBuf::from(std::env::var_os("AREAL_CORE_BIN").unwrap());
+        bin.parent().unwrap().canonicalize()?
+    } else {
+        super::embedded_engine_bin(root.path())?.canonicalize()?
+    };
     let host = Rc::new(host);
     let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     write_activation_inputs(&host, project, provider.local_addr()?.port())?;
@@ -2231,8 +1827,7 @@ async fn run_post_cutover_activation(project: &str) -> Result<()> {
             assert!(host.slots.borrow()["peer"].writer.is_some());
             assert!(host.ready_generation("peer").is_none());
             let _project = host.gate("project")?.write_owned().await;
-            host.reconcile_pending_blockers_locked("project", &id())
-                .await?;
+            assert!(host.stop_admission.busy());
         }
         activation.await?
     };
@@ -2241,7 +1836,7 @@ async fn run_post_cutover_activation(project: &str) -> Result<()> {
         activated["serviceGeneration"],
         host.ready_generation(project).unwrap()
     );
-    host.check_send_recovery(project).await?;
+    host.admission()?;
     let active = host.slots.borrow()[project].service.clone().unwrap();
     assert_eq!(active.identity.generation, activated["serviceGeneration"]);
     assert!(areal_local_service::engine(&active).is_ok());
@@ -2249,10 +1844,18 @@ async fn run_post_cutover_activation(project: &str) -> Result<()> {
         &active.identity.data_dir.join("service.lock")
     )?);
     if project == "project" {
+        // The idle peer sorts first. A refused stop must leave it running too.
+        write_activation_inputs(&host, "peer", provider.local_addr()?.port())?;
+        let peer = session.request(&json!({"id":"peer","method":"project.activate","params":{},"context":{"projectId":"peer"}})).await?;
+        assert_eq!(peer["state"], "ready", "{peer}");
         Box::pin(assert_busy_engine_survives_idle_stop(
             &host, &active, provider,
         ))
         .await?;
+        assert_eq!(
+            peer["serviceGeneration"],
+            host.ready_generation("peer").unwrap()
+        );
     }
     let mut stop = quit(&host);
     stop.project_id = Some(project.into());
@@ -2328,11 +1931,14 @@ async fn assert_busy_engine_survives_idle_stop(
     let _connection = tokio::time::timeout(Duration::from_secs(10), provider.accept()).await??;
     let refused = host.stop_host(quit(host)).await?;
     assert_eq!(refused["state"], "blocked", "{refused}");
-    assert_eq!(
-        refused["projects"][0]["serviceGeneration"],
-        service.identity.generation
-    );
-    assert_eq!(refused["projects"][0]["receipt"]["state"], "blocked");
+    let targets = refused["projects"].as_array().unwrap();
+    assert_eq!(targets.len(), 2);
+    assert_eq!(targets[0]["projectId"], "peer");
+    assert_eq!(targets[1]["serviceGeneration"], service.identity.generation);
+    for target in targets {
+        assert_eq!(target["dispatch"], "notStarted");
+        assert_eq!(target["receipt"]["state"], "blocked");
+    }
     host.admission()?;
     let inspect = || rpc(service, "areal/thread/inspect", json!({"threadId":thread}));
     assert_eq!(inspect().await?["activeTurnId"], *turn);
@@ -3111,5 +2717,217 @@ async fn exercise_domain_worktree(host: &Rc<Host>) -> Result<()> {
         let reason: Option<String> = db.query_row("SELECT json_extract(delete_receipt_json,'$.blockers') FROM worktrees WHERE execution_project_id=?", [plain_child], |r|r.get(0))?;
         anyhow::bail!("archived checkout was not cleaned up: {reason:?}");
     }
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn detached_executor_keeps_admission_until_its_own_completion() -> Result<()> {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir()?;
+            let host = Rc::new(schedules::tests::fixture(root.path()));
+            let prior = seed_dead_host_stop(&host)?;
+            let original = prior.receipt["requestId"].as_str().unwrap();
+            let (started, ready) = tokio::sync::oneshot::channel();
+            let (release, wait) = tokio::sync::oneshot::channel();
+            let (finished, done) = tokio::sync::oneshot::channel();
+            let owned = host.clone();
+            let client = tokio::task::spawn_local(async move {
+                let permit = owned.execution().unwrap();
+                tokio::task::spawn_local(async move {
+                    started.send(()).unwrap();
+                    wait.await.unwrap();
+                    drop(permit);
+                    finished.send(()).unwrap();
+                })
+                .await
+                .unwrap();
+            });
+            ready.await?;
+            assert!(host.stop_admission.busy());
+            client.abort();
+            assert!(client.await.unwrap_err().is_cancelled());
+            let live = host.lifecycle_response("host.status", json!({}));
+            assert_eq!(live["blocksLifecycle"], true);
+            assert_eq!(live["blockScope"], "host_shutdown");
+            let stop = quit(&host);
+            let refused_id = stop.request_id.clone();
+            let refused = host.stop_host(stop).await?;
+            assert_eq!(refused["state"], "blocked");
+            assert_eq!(refused["requestId"], refused_id);
+            assert_eq!(refused["generation"], host.identity.generation);
+            assert_eq!(refused["projects"], json!([]));
+            assert_eq!(refused["hostBlocked"], true);
+            assert!(settled_refusal(&refused));
+            assert!(refused.get("blocker").is_none());
+            let projection = host.project_stop_diagnostic("host.stop", refused.clone())?;
+            assert_eq!(projection["stopDiagnostic"]["category"], "activeWork");
+            assert_eq!(projection["stopDiagnostic"]["blockerRequestId"], refused_id);
+            assert_eq!(host.reconcile(&refused_id).await?, Some(refused.clone()));
+            assert!(host.stop.borrow().is_none());
+            assert!(host.admission().is_ok());
+            assert!(!host.stop_admission.stopping.get());
+            assert!(!host.stop_admission.exiting.get());
+            release.send(()).unwrap();
+            done.await?;
+            assert!(!host.stop_admission.busy());
+            let idle = host.lifecycle_response("host.status", json!({}));
+            assert_eq!(idle["blocksLifecycle"], false);
+            assert_eq!(idle["livePhase"], "idle");
+            let stopped = host.stop_host(quit(&host)).await?;
+            assert!(completed_stop(&stopped));
+            assert_ne!(stopped["requestId"], refused_id);
+            assert_eq!(host.receipt(&refused_id)?.unwrap().receipt, refused);
+            assert_eq!(host.reconcile(original).await?, Some(prior.receipt));
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn original_id_conflicts_and_corruption_are_isolated_before_dispatch() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut host = schedules::tests::fixture(root.path());
+    let mut request = input(&host);
+    let key = request.request_id.clone();
+    let path = wire::operation_path(&host.home, &key);
+    let (digest, prior) = host.accepted(&key, "project.ensure", &request, "project")?;
+    assert!(prior.is_none());
+    dispatch(&host, &request);
+    let original = host.reconcile(&key).await?.unwrap();
+    assert_eq!(original["state"], "admissionUnknown");
+    assert_eq!(original["projectId"], "project");
+    assert_eq!(original["hostId"], host.identity.host_id);
+    assert_eq!(original["generation"], request.expected_generation);
+    let bytes = crate::records::fixture::read(&path);
+    let (retry, matched) = host.accepted(&key, "project.ensure", &request, "project")?;
+    assert_eq!(retry, digest);
+    assert_eq!(matched, Some(original.clone()));
+    request.resume_scheduling = true;
+    let conflict = host
+        .accepted(&key, "project.ensure", &request, "project")
+        .unwrap_err();
+    assert_eq!(
+        conflict.downcast_ref::<wire::Error>().unwrap().code,
+        "requestConflict"
+    );
+    assert_eq!(crate::records::fixture::read(&path), bytes);
+    host.identity.generation = id();
+    let stale = host.ensure(request).await.unwrap_err();
+    assert_eq!(
+        stale.downcast_ref::<wire::Error>().unwrap().code,
+        "generationMismatch"
+    );
+    assert!(!host.stop_admission.busy());
+    assert_eq!(host.reconcile(&key).await?, Some(original));
+    let mut foreign = input(&host);
+    let bad_key = foreign.request_id.clone();
+    let bad_path = wire::operation_path(&host.home, &bad_key);
+    crate::records::fixture::seed(&bad_path, &bytes, 0);
+    foreign.resume_scheduling = true;
+    host.schedules.suppress("project", true)?;
+    let invalid = host.ensure(foreign).await.unwrap_err();
+    assert_eq!(
+        invalid.downcast_ref::<wire::Error>().unwrap().code,
+        "readError"
+    );
+    assert!(host.schedules.suppressed("project"));
+    assert!(host.reconcile(&bad_key).await.is_err());
+    assert!(crate::operation_offline(&host.home, &bad_key).is_err());
+    assert_eq!(
+        crate::operation_offline(&host.home, &key)?.unwrap()["requestId"],
+        key
+    );
+    assert_eq!(crate::records::fixture::read(&bad_path), bytes);
+    assert!(host.slots.borrow()["project"].writer.is_none());
+    assert!(host.slots.borrow()["project"].live_ensure.is_none());
+    let fresh = input(&host);
+    let (guard, _, prior) = host.admit_ensure(&fresh, false, None, None).await?;
+    assert!(prior.is_none());
+    assert_eq!(
+        host.receipt(&fresh.request_id)?.unwrap().evidence["stage"],
+        "preparing"
+    );
+    assert_eq!(
+        host.receipt(&key)?.unwrap().evidence["stage"],
+        "dispatchStarted"
+    );
+    drop(guard);
+    assert_eq!(
+        host.reconcile(&fresh.request_id).await?.unwrap()["state"],
+        "blocked"
+    );
+    assert_eq!(crate::records::fixture::read(&path), bytes);
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn surviving_process_holds_service_lock_after_host_generation_change() -> Result<()> {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    let root = tempfile::tempdir()?;
+    let (mut host, path) = post_cutover_host(root.path())?;
+    let _lease = hold_host_lease(&mut host);
+    host.stop_admission.inventory_required = true;
+    let bytes = crate::records::fixture::read(&path);
+    let reg = host.slots.borrow()["project"].registration.clone();
+    let lock = reg.data_dir.join("service.lock");
+    // Hold flock from another process, using pipe EOF for deterministic release.
+    let mut child=Command::new("python3").args(["-c", "import fcntl,sys; f=open(sys.argv[1],'rb'); fcntl.flock(f,fcntl.LOCK_EX); print('locked',flush=True); sys.stdin.read()"])
+        .arg(&lock).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line)?;
+    assert_eq!(line.trim(), "locked");
+    assert!(child.try_wait()?.is_none());
+    assert!(!storage::available(&lock)?);
+    let stop = quit(&host);
+    let request = stop.request_id.clone();
+    let error = host.stop_host(stop).await.unwrap_err();
+    assert!(error.to_string().contains("unidentified project owner"));
+    assert!(host.receipt(&request)?.is_none());
+    assert!(host.stop.borrow().is_none());
+    assert!(host.admission().is_ok());
+    assert!(host.offline_project("project").is_none());
+    assert!(host.offline_project("peer").is_some());
+    let status = host.lifecycle_response("host.status", json!({}));
+    assert_eq!(status["livePhase"], "running");
+    assert_eq!(status["blocksLifecycle"], true);
+    assert_eq!(status["blockScope"], "host_shutdown");
+    assert_eq!(crate::records::fixture::read(&path), bytes);
+    drop(child.stdin.take());
+    assert!(child.wait()?.success());
+    assert!(storage::available(&lock)?);
+    assert!(host.offline_project("project").is_some());
+    assert_eq!(
+        host.lifecycle_response("host.status", json!({}))["blocksLifecycle"],
+        false
+    );
+    let done = host.stop_host(quit(&host)).await?;
+    assert_eq!(done["state"], "completed");
+    assert_ne!(done["requestId"], request);
+    assert_eq!(done["generation"], host.identity.generation);
+    assert_eq!(crate::records::fixture::read(&path), bytes);
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn reading_an_interrupted_stop_does_not_finish_the_relay_or_release_admission() -> Result<()>
+{
+    let root = tempfile::tempdir()?;
+    let host = schedules::tests::fixture(root.path());
+    let request = id();
+    let pending = json!({"version":VERSION,"requestId":request,"hostId":host.identity.host_id,
+        "generation":host.identity.generation,"strategy":"ifIdle","state":"acceptedPending",
+        "projects":[],"localRelay":{"state":"acceptedPending"}});
+    host.save_host_stop(&request, "fixture", &pending)?;
+    let path = wire::operation_path(&host.home, &request);
+    let bytes = crate::records::fixture::read(&path);
+    let read = host
+        .dispatch("host.operation", json!({"requestId":request}))
+        .await?;
+    assert_eq!(read["operation"], pending);
+    assert_eq!(host.stop.borrow().as_ref(), Some(&pending));
+    assert!(host.admission().is_err());
+    assert_eq!(crate::records::fixture::read(&path), bytes);
     Ok(())
 }

@@ -561,6 +561,7 @@ pub(super) async fn connect(
         None => false,
         Some(value) => value.as_bool().context("INVALID_PARAMS")?,
     };
+    let _execution = host.execution()?;
     let scope = resolve_project_scope(host, source, request, true, false).await?;
     let id = &scope.canonical_id;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
@@ -583,30 +584,6 @@ pub(super) async fn connect(
         {
             return Ok(host
                 .finish_activation_receipt(id, &original, &record.receipt, deadline)
-                .await?
-                .response(id, activation_errors));
-        }
-    }
-    // 未决启动只核对原回执；显式恢复也不能越过原启动另发一次。
-    for (_, record) in host.pending_operations(id)? {
-        if record.receipt["method"] == "project.ensure"
-            && record.receipt["projectId"] == *id
-            && !record.settled()
-        {
-            let original = identifier(record.receipt.get("requestId"))?;
-            let receipt = host
-                .reconcile(original)
-                .await?
-                .context("RESOURCE_UNAVAILABLE")?;
-            if !super::ReceiptState::settled(super::ReceiptState::of(&receipt)) {
-                return Ok(super::ActivationOutcome::Pending {
-                    activation_id: Some(original.to_owned()),
-                    reason: "activationIncomplete",
-                }
-                .response(id, activation_errors));
-            }
-            return Ok(host
-                .finish_activation_receipt(id, original, &receipt, deadline)
                 .await?
                 .response(id, activation_errors));
         }

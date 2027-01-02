@@ -242,6 +242,7 @@ impl Host {
         }
     }
     async fn dispatch_deferred(self: &Rc<Self>, row: &Row) -> Result<Row> {
+        let _execution = self.execution().map_err(|_| fail("RECONNECTING"))?;
         let key = &row.key;
         let id = &key.execution_project_id;
         self.revalidate_deferred(row)?;
@@ -384,17 +385,6 @@ impl Host {
             .workbench_core_admit(self, id, None, SUBMIT, &params)
             .await
             .map_err(preparation_error)?;
-        self.check_send_recovery(id).await.map_err(|error| {
-            // 项目停止或启动的回执仍待结算，保留输入，下次仍由恢复检查裁决。
-            if error
-                .downcast_ref::<crate::wire::Error>()
-                .is_some_and(|e| e.code == "admissionUnknown")
-            {
-                fail("RECONNECTING")
-            } else {
-                preparation_error(error)
-            }
-        })?;
         self.check_thread_binding(&auth, key)
             .await
             .context("TARGET_CHANGED")?;

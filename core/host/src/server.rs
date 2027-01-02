@@ -329,6 +329,9 @@ struct Slot {
 }
 #[derive(Default)]
 struct StopAdmission {
+    // Only the current Host owns this root. Executors keep a clone across yields,
+    // including work detached from the connection awaiting its response.
+    executions: Rc<()>,
     release: RefCell<Option<String>>,
     reconnect_until: Cell<Option<tokio::time::Instant>>,
     #[cfg(test)]
@@ -352,6 +355,9 @@ impl Drop for ActiveStop<'_> {
     }
 }
 impl StopAdmission {
+    fn busy(&self) -> bool {
+        Rc::strong_count(&self.executions) > 1
+    }
     fn begin(&self) -> ActiveStop<'_> {
         self.stopping.set(true);
         ActiveStop(&self.stopping)
@@ -381,30 +387,6 @@ pub(crate) struct Host {
     loopback: loopback::Loopback,
     read_models: shell_subscription::ReadModels,
 }
-impl HostIdentity {
-    fn previous_generation_stop(&self, receipt: &Value) -> bool {
-        receipt["version"] == VERSION
-            && receipt
-                .get("method")
-                .is_none_or(|method| method == "host.stop")
-            && receipt.get("localRelay").is_none_or(Value::is_object)
-            && receipt["hostId"] == self.host_id
-            && receipt["generation"]
-                .as_str()
-                .and_then(|g| uuid::Uuid::parse_str(g).ok())
-                .is_some_and(|old| {
-                    uuid::Uuid::parse_str(&self.generation).is_ok_and(|live| old != live)
-                })
-            && receipt["requestId"]
-                .as_str()
-                .is_some_and(|id| wire::request_id(id).is_ok())
-            && (receipt["method"] == "host.stop" && receipt.get("projects").is_none()
-                || receipt["projects"].is_array()
-                    && matches!(receipt["strategy"].as_str(), Some("ifIdle" | "cancel")))
-            && ReceiptState::of(receipt).is_some()
-    }
-}
-
 impl Slot {
     fn imported(registration: ProjectRegistration) -> Self {
         Self {
@@ -487,14 +469,6 @@ impl ReceiptState {
         Self::of(receipt) == Some(state)
     }
 }
-#[derive(Clone, Copy)]
-enum PendingIntent<'a> {
-    Activate,
-    RuntimeDrain,
-    Stop(StopStrategy),
-    HostStopLocked(StopStrategy, Option<&'a retirement::Guards>),
-}
-
 impl Operation {
     /// 只有自己和全部停止目标都已结算才算结算；状态未知一律当未结算保留。
     fn settled(&self) -> bool {
@@ -702,9 +676,7 @@ pub(crate) fn prepare_stop_pointer(
             "stop.json",
             false,
         );
-        if managed {
-            return Err(cause);
-        }
+        return Err(cause);
     }
     Ok(())
 }
@@ -873,34 +845,6 @@ async fn run_local_mode_inner(
     lifecycle_v2::bootstrap(&home, &slots).context("inventoryUnverifiable")?;
     let journal = crate::journal::Journal::open(home.clone(), lock.clone()).await?;
     let remote = crate::remote_state::RemoteState::new(&home);
-    let stop: Option<Value> = if !importing || desktop.is_some() {
-        // 桌面端显式启动的新一代强绑定 Host 已取得 host.lock，不继承上一代遗留的未结算 stop.json；
-        // 各项目写入排他由各自 start.lock / service.lock / owner.lock 与 Runtime 租约独立守卫，
-        // 历史停止回执仍保留在 host/operations/ 中供诊断查询。
-        None
-    } else {
-        match storage::read_optional::<Value>(&directory.join("stop.json")) {
-            Ok(None) => None,
-            Ok(Some(stop)) if valid_stop_pointer(&stop) => {
-                Some(stop).filter(|v| !completed_stop(v) && !settled_refusal(v))
-            }
-            _ => {
-                // host/stop.json 损坏时保留未知停止占位以阻断新停止准入，同时允许 Host 启动服务健康项目。
-                crate::fault_events::record_and_log(
-                    "stopPointerCorrupt",
-                    "host.startup",
-                    "stop",
-                    "stop.json",
-                    true,
-                );
-                Some(json!({
-                    "version": VERSION,
-                    "requestId": "corrupt-stop-pointer",
-                    "state": "admissionUnknown"
-                }))
-            }
-        }
-    };
     let (changes, _) = watch::channel(0);
     let host = Rc::new(Host {
         schedules: schedules::Schedules::after_cutover(&home)?,
@@ -910,7 +854,7 @@ async fn run_local_mode_inner(
         identity,
         token,
         slots: RefCell::new(slots),
-        stop: RefCell::new(stop),
+        stop: RefCell::new(None),
         recovery: recovery_index::Recovery::new(&lock),
         host_stop_gate: Mutex::new(()),
         stop_admission: StopAdmission {
@@ -934,64 +878,6 @@ async fn run_local_mode_inner(
         loopback: loopback::Loopback::default(),
     });
     host.browsers().init(&host);
-    let interrupted_stop = host
-        .stop
-        .borrow()
-        .as_ref()
-        .and_then(|receipt| receipt["requestId"].as_str())
-        .filter(|id| *id != "corrupt-stop-pointer")
-        .map(str::to_owned);
-    if let Some(request_id) = interrupted_stop {
-        match host.receipt(&request_id) {
-            Ok(Some(record)) if record.receipt["preparationPending"] == true => {
-                // 新进程已持有 Host 锁；仅结算原准备中断，不重放停止或放行已派发的 UNKNOWN。
-                host.reconcile(&request_id).await?;
-            }
-            Ok(Some(record)) => {
-                // 本代已独占 host.lock。只有原操作与旧代指针一致时才能解除全局准入限制。
-                let stale = host.stop.borrow().as_ref().is_some_and(|stop| {
-                    host.identity.previous_generation_stop(stop)
-                        && record.receipt["requestId"] == request_id
-                        && record.receipt["generation"] == stop["generation"]
-                        && record.receipt["strategy"] == stop["strategy"]
-                        && host.identity.previous_generation_stop(&record.receipt)
-                });
-                if stale {
-                    // receipt 可能从指针恢复了原操作缺少的目标。先持久化，再解除引用。
-                    host.write_operation(&request_id, &record)?;
-                    areal_local_service::inventory::change(
-                        &host.home,
-                        |v| {
-                            v.set_stop(&Value::Null);
-                            Ok(())
-                        },
-                        || Ok(std::fs::remove_file(directory.join("stop.json"))?),
-                    )?;
-                    host.stop.borrow_mut().take();
-                    // 此后仅结算历史目标，不重放停止，也不写回当前代的指针。
-                    if host.reconcile(&request_id).await.is_err() {
-                        crate::fault_events::record_and_log(
-                            "stopReconciliationFailed",
-                            "host.startup",
-                            "operation",
-                            &request_id,
-                            false,
-                        );
-                    }
-                }
-            }
-            Ok(None) | Err(_) => {
-                // 原操作缺失或损坏时保留唯一的停止证据，阻断新停止，但不拖垮 Host 启动。
-                crate::fault_events::record_and_log(
-                    "operationReceiptCorrupt",
-                    "host.startup",
-                    "operation",
-                    &request_id,
-                    true,
-                );
-            }
-        }
-    }
     host.stop_admission.degraded.borrow_mut().extend(degraded);
     let registrations = host.registrations();
     for r in &registrations {
@@ -1001,7 +887,7 @@ async fn run_local_mode_inner(
     host.import_schedules(&registrations)?;
     host.isolate_deleted()?;
     plugins::import(&host, &registrations);
-    // 先恢复待生效的调度意图和中断的启动；24h 过期回执裁剪推迟到 settle_update_start() 之后并受跨目录引用集保护。
+    // 仅恢复旧版调度控制；24h 过期回执裁剪推迟到 settle_update_start() 之后并受跨目录引用集保护。
     let startup_operations = match crate::records::list(&directory.join("operations")) {
         Ok(paths) => paths,
         Err(_) => {
@@ -1033,6 +919,12 @@ async fn run_local_mode_inner(
                 continue;
             }
         };
+        if !record.settled()
+            && let Some(id) = record.receipt["requestId"].as_str()
+            && path == wire::operation_path(&host.home, id)
+        {
+            host.recovery.remember(id);
+        }
         if host.schedules.store().is_err()
             && (record.evidence["schedulingIntentPending"] == true
                 || record.evidence["origin"] == "schedule")
@@ -1040,25 +932,7 @@ async fn run_local_mode_inner(
             continue;
         }
         if record.evidence["schedulingIntentPending"] == true {
-            host.apply_scheduling_intent(
-                record.receipt["requestId"]
-                    .as_str()
-                    .context("missing scheduling request identity")?,
-            )?;
-        }
-        if record.receipt["method"] == "project.ensure"
-            && !record.settled()
-            && let Some(id) = record.receipt["requestId"].as_str()
-            && wire::operation_path(&host.home, id) == path
-            && host.reconcile(id).await.is_err()
-        {
-            crate::fault_events::record_and_log(
-                "activationRecoveryUnavailable",
-                "host.startup",
-                "operation",
-                id,
-                true,
-            );
+            host.recover_scheduling_intent(&path, &record)?;
         }
     }
     host.subscriptions.restoring.set(true);
@@ -1105,19 +979,6 @@ async fn run_local_mode_inner(
         .and_then(|receipt| receipt["requestId"].as_str())
         .map(str::to_owned);
     prune_expired_operations(&host.home, active_stop_id.as_deref())?;
-    if host
-        .rebuild_recovery()
-        .and_then(|()| host.check_foreign_stops())
-        .is_err()
-    {
-        crate::fault_events::record_and_log(
-            "operationReceiptCorrupt",
-            "host.startup",
-            "operation",
-            "operations",
-            true,
-        );
-    }
     #[cfg(test)]
     let _ = PUBLISHED.try_with(|tx| tx.send(host.clone()));
     worktree_catalog::lifecycle::recover(&host).await?;
@@ -2225,20 +2086,25 @@ impl Host {
             _ => Err(error("methodNotFound", "unknown Host client-state method")),
         }
     }
-    fn apply_scheduling_intent(&self, id: &str) -> Result<()> {
-        let mut record = self.receipt(id)?.context("missing scheduling operation")?;
-        if record.evidence["schedulingIntentPending"] != true {
-            return Ok(());
+    fn recover_scheduling_intent(&self, path: &std::path::Path, record: &Operation) -> Result<()> {
+        let receipt = &record.receipt;
+        if let (Some(id), Some(project)) =
+            (receipt["requestId"].as_str(), receipt["projectId"].as_str())
+            && wire::request_id(id).is_ok()
+            && path == wire::operation_path(&self.home, id)
+            && receipt["hostId"] == self.identity.host_id
+            && self.slots.borrow().contains_key(project)
+            && matches!(
+                (
+                    receipt["method"].as_str(),
+                    record.evidence["scheduleActivationSuppressed"].as_bool()
+                ),
+                (Some("project.stop"), Some(true)) | (Some("project.ensure"), Some(false))
+            )
+        {
+            self.schedules.recover_control(project, id)?;
         }
-        let project = record.receipt["projectId"]
-            .as_str()
-            .context("missing scheduling project")?;
-        let suppressed = record.evidence["scheduleActivationSuppressed"]
-            .as_bool()
-            .context("missing scheduling intent")?;
-        self.schedules.suppress(project, suppressed)?;
-        record.evidence["schedulingIntentPending"] = json!(false);
-        self.write_operation(id, &record)
+        Ok(())
     }
     fn restore_after_credential_migration(&self) -> impl Future<Output = Result<()>> + '_ {
         // Capture the old IDs before admission. Only poll storage I/O in the published Host loop.
@@ -2276,6 +2142,10 @@ impl Host {
             return Err(error("generationMismatch", "Host generation changed"));
         }
         Ok(())
+    }
+    fn execution(&self) -> Result<Rc<()>> {
+        self.admission()?;
+        Ok(self.stop_admission.executions.clone())
     }
     fn admission(&self) -> Result<()> {
         if self.stop_admission.stopping.get()
@@ -2378,7 +2248,7 @@ impl Host {
                 && serde_json::to_value(params)?["resumeScheduling"] == true)
         {
             self.schedules.store()?;
-            json!({"schedulingIntentPending":true,"scheduleActivationSuppressed":method=="project.stop"})
+            json!({"schedulingIntentPending":false,"scheduleActivationSuppressed":method=="project.stop"})
         } else {
             Value::Null
         };
@@ -2386,14 +2256,22 @@ impl Host {
             evidence["stage"] = json!("preparing");
             evidence["origin"] = json!(origin);
         }
-        self.write_operation(
-            id,
-            &Operation {
-                digest: digest.clone(),
-                receipt,
-                evidence,
-            },
-        )?;
+        let op = Operation {
+            digest: digest.clone(),
+            receipt,
+            evidence,
+        };
+        if let Some(suppressed) = op.evidence["scheduleActivationSuppressed"].as_bool() {
+            self.schedules.accept_control(
+                &wire::operation_path(&self.home, id),
+                project_id,
+                suppressed,
+                &op,
+            )?;
+            self.recovery.remember(id);
+        } else {
+            self.write_operation(id, &op)?;
+        }
         Ok((digest, None))
     }
     async fn status(&self) -> HostStatus {
@@ -3011,13 +2889,26 @@ impl Host {
             "host.operation" => {
                 let query: OperationQuery = serde_json::from_value(params)?;
                 wire::request_id(&query.request_id)?;
-                if self
-                    .receipt(&query.request_id)?
-                    .is_some_and(|record| record.receipt["method"] == "host.update")
-                {
-                    return Ok(
-                        json!({"operation":self.reconcile_update(&query.request_id).await?}),
-                    );
+                if let Some(record) = self.receipt(&query.request_id)? {
+                    if record.receipt["method"] == "host.update" {
+                        return Ok(
+                            json!({"operation":self.reconcile_update(&query.request_id).await?}),
+                        );
+                    }
+                    // A status read must never stop workers or the Relay, even if
+                    // the original executor exited after stopping its projects.
+                    if record.receipt["method"] == "host.stop"
+                        || record.receipt["projects"].is_array()
+                    {
+                        let mut receipt = record.receipt;
+                        if receipt["generation"] != self.identity.generation
+                            && receipt["hostId"] == self.identity.host_id
+                            && record.evidence.get("retirementPending").is_none()
+                        {
+                            observe_stop_children(&self.home, &mut receipt)?;
+                        }
+                        return Ok(json!({"operation":receipt}));
+                    }
                 }
                 if let Some(operation) = self.registry.operation(&query.request_id)? {
                     return Ok(json!({"operation":operation}));
@@ -3069,8 +2960,8 @@ impl Host {
     }
 
     async fn register(&self, mut input: Register) -> Result<Value> {
+        let _execution = self.execution()?;
         self.generation(&input.expected_generation)?;
-        self.admission()?;
         wire::request_id(&input.request_id)?;
         let r = &mut input.registration;
         ensure!(
@@ -3224,6 +3115,7 @@ impl Host {
         }
     }
     async fn ensure(&self, input: Ensure) -> Result<Value> {
+        let _execution = self.execution()?;
         let id = input.project_id.clone();
         let explicit = input.launch_inputs.is_some();
         let result = self.ensure_cause(input, false).await?;
@@ -3433,6 +3325,7 @@ impl Host {
         id: &str,
         deadline: tokio::time::Instant,
     ) -> Result<ActivationOutcome> {
+        let _execution = self.execution()?;
         worktree_catalog::lifecycle::allow_activation(self, id)?;
         const MAX_ROUNDS: usize = 4;
         for _ in 0..MAX_ROUNDS {
@@ -3514,21 +3407,6 @@ impl Host {
                     reason: "activationIncomplete",
                 });
             }
-            // 启动是 Host 拥有的幂等资源操作。崩溃遗留或无活跃任务的未决回执只核对原 ensure，不重放未知启动。
-            for (_, record) in self.pending_operations(id)? {
-                if record.receipt["method"] == "project.ensure"
-                    && record.receipt["projectId"] == id
-                    && !record.settled()
-                {
-                    let request = record.receipt["requestId"]
-                        .as_str()
-                        .context("CORE_UNAVAILABLE")?;
-                    let receipt = self.reconcile(request).await?.context("CORE_UNAVAILABLE")?;
-                    return self
-                        .finish_activation_receipt(id, request, &receipt, deadline)
-                        .await;
-                }
-            }
             // 单线程 LocalSet 内同步登记活跃启动，覆盖“等待准入”与“已准入执行”两个阶段，避免并发重复受理。
             let activation = uuid::Uuid::new_v4().to_string();
             let live_guard = self.install_live_ensure(id, &activation)?;
@@ -3574,6 +3452,7 @@ impl Host {
         input: Ensure,
         live: Option<LiveEnsureGuard>,
     ) -> Result<Value> {
+        let execution = self.execution()?;
         let live = match live {
             Some(guard) => Some(guard),
             None => self
@@ -3590,6 +3469,7 @@ impl Host {
         let host = self.clone();
         tokio::task::spawn_local(async move {
             let _guard = guard;
+            let _execution = execution;
             let _live = live;
             host.finish_ensure(&input, false, &digest).await
         })
@@ -3602,6 +3482,7 @@ impl Host {
         scheduled: bool,
         service_generation: Option<&str>,
     ) -> Result<Value> {
+        let _execution = self.execution()?;
         let (_guard, digest, previous) = self
             .admit_ensure(&input, scheduled, service_generation, None)
             .await?;
@@ -3623,6 +3504,19 @@ impl Host {
         let guard = self.gate(&input.project_id)?.write_owned().await;
         self.admission()?;
         worktree_catalog::lifecycle::allow_activation(self, &input.project_id)?;
+        {
+            let slots = self.slots.borrow();
+            let target = &slots[&input.project_id].registration;
+            ensure!(
+                !slots.iter().any(|(id, s)| id != &input.project_id
+                    && s.registration.data_dir == target.data_dir
+                    && (s.live_ensure.is_some()
+                        || s.live_idle_stop.is_some()
+                        || s.writer.is_some()
+                        || s.migration.is_some())),
+                error("admissionUnknown", "project alias has a live owner")
+            );
+        }
         if let Some(generation) = service_generation {
             let instance = Self::service_id(&self.slots.borrow()[&input.project_id].registration);
             let service = areal_local_service::status(&self.home, &instance).await?;
@@ -3652,19 +3546,7 @@ impl Host {
                 &self.slots.borrow()[&input.project_id].registration,
             )?;
         }
-        if self.receipt(&input.request_id)?.is_none() {
-            self.reconcile_related_idle_locked(&input.project_id, &input.request_id)
-                .await?;
-            self.reconcile_pending_blockers_locked(&input.project_id, &input.request_id)
-                .await?;
-            self.check_pending(
-                &input.project_id,
-                &input.request_id,
-                PendingIntent::Activate,
-            )
-            .await?;
-            self.admission()?;
-        }
+        self.admission()?;
         let origin = if live.is_some() {
             "activation"
         } else if scheduled {
@@ -3684,7 +3566,6 @@ impl Host {
         if let Some(live) = live {
             live.admitted.set(true);
         }
-        self.apply_scheduling_intent(&input.request_id)?;
         // 先核对原请求摘要。相同参数才允许在已持有的项目锁内重读和结算。
         let previous = if previous.is_some() {
             let mut op = self
@@ -4541,332 +4422,6 @@ impl Host {
             "original generation has no confirmed Runtime cleanup receipt",
         ))
     }
-    async fn stop_target_superseded(
-        &self,
-        project_id: &str,
-        service_id: &Value,
-        generation: Option<&str>,
-        allow_stopped: bool,
-    ) -> Result<bool> {
-        let Some(generation) = generation.filter(|g| uuid::Uuid::parse_str(g).is_ok()) else {
-            return Ok(false);
-        };
-        let Some(registration) = self
-            .slots
-            .borrow()
-            .get(project_id)
-            .map(|slot| slot.registration.clone())
-        else {
-            return Ok(false);
-        };
-        let instance = Self::service_id(&registration);
-        if service_id != &instance {
-            return Ok(false);
-        }
-        let directory = storage::registry(&self.home, &instance)?;
-        let service_path = directory.join("service.json");
-        if !service_path.try_exists()? {
-            return Ok(false);
-        }
-        let service: Service = storage::read(&service_path)?;
-        Ok(service.identity.service_id == instance
-            && service.identity.data_dir == registration.data_dir
-            && service.identity.workspace == registration.workspace
-            && matches!(&service.owner, Some(Owner::Host { host_id, .. }) if host_id == &self.identity.host_id)
-            && (service.identity.generation != generation
-                || allow_stopped
-                    && areal_local_service::activation_status(&self.home, &service, &self.owner())
-                        .await?
-                        .state
-                        == State::Stopped))
-    }
-    async fn find_pending_blocker(
-        &self,
-        project_id: &str,
-        current: &str,
-        intent: PendingIntent<'_>,
-    ) -> Result<Option<Value>> {
-        for (_, record) in self.pending_operations(project_id)? {
-            if matches!(intent, PendingIntent::HostStopLocked(..))
-                && (self.retired_global(&record) || self.retired(project_id, &record))
-            {
-                continue;
-            }
-            if record.receipt["requestId"] != current
-                && let Some(targets) = record.receipt["projects"].as_array()
-            {
-                if record.receipt["method"] != "host.stop"
-                    && !matches!(
-                        record.receipt["strategy"].as_str(),
-                        Some("ifIdle" | "cancel")
-                    )
-                {
-                    return Ok(Some(
-                        json!({"projectId":project_id,"requestId":record.receipt["requestId"],"reason":"unresolved composite operation"}),
-                    ));
-                }
-                for target in targets {
-                    if !self.related_target(project_id, target)
-                        || ReceiptState::settled(ReceiptState::of(&target["receipt"]))
-                    {
-                        continue;
-                    }
-                    if matches!(intent, PendingIntent::Activate)
-                        && self
-                            .stop_target_superseded(
-                                project_id,
-                                &target["serviceId"],
-                                target["serviceGeneration"].as_str(),
-                                true,
-                            )
-                            .await?
-                    {
-                        continue;
-                    }
-                    return Ok(Some(json!({
-                        "projectId": project_id,
-                        "requestId": record.receipt["requestId"],
-                        "state": record.receipt["state"],
-                        "reason": "an earlier Host stop target must be reconciled before changing project lifecycle",
-                    })));
-                }
-            }
-            if record.receipt["requestId"] == current || record.receipt["projects"].is_array() {
-                continue;
-            }
-            if record.receipt["projectId"] != project_id
-                || record.evidence["schedulingIntentPending"] == true
-                || ReceiptState::of(&record.receipt).is_none()
-            {
-                return Ok(Some(
-                    json!({"projectId":project_id,"requestId":record.receipt["requestId"],"reason":"unresolved resource owner or scheduling intent"}),
-                ));
-            }
-            if matches!(
-                ReceiptState::of(&record.receipt),
-                Some(
-                    ReceiptState::AcceptedPending
-                        | ReceiptState::AdmissionUnknown
-                        | ReceiptState::SettlementIncomplete
-                )
-            ) {
-                if let PendingIntent::HostStopLocked(_, guards) = intent {
-                    match self
-                        .inactive_ensure(project_id, &record, current, guards)
-                        .await?
-                    {
-                        retirement::Retirement::Verified => continue,
-                        retirement::Retirement::Unconfirmed => {
-                            return Ok(Some(
-                                json!({"projectId":project_id,"requestId":record.receipt["requestId"],"missingProofCategory":"cleanupUnconfirmed"}),
-                            ));
-                        }
-                        retirement::Retirement::Blocked => {}
-                    }
-                }
-                // 显式取消可接管未决轮换。旧轮换仅约束原服务，历史回执留作审计。
-                let drain = record.receipt["method"] == "project.runtimeDrain";
-                if drain
-                    && matches!(
-                        intent,
-                        PendingIntent::Stop(StopStrategy::Cancel)
-                            | PendingIntent::HostStopLocked(StopStrategy::Cancel, _)
-                    )
-                {
-                    continue;
-                }
-                // A new stop may target a verified successor. Keep the old
-                // generation's UNKNOWN receipt and never replay its request.
-                let allow_stopped = matches!(intent, PendingIntent::Activate) || drain;
-                if (allow_stopped
-                    || record
-                        .receipt
-                        .get("method")
-                        .is_none_or(|m| m == "project.stop"))
-                    && record.receipt["version"] == VERSION
-                    && serde_json::from_value::<StopStrategy>(record.receipt["strategy"].clone())
-                        .is_ok()
-                    && self
-                        .stop_target_superseded(
-                            project_id,
-                            &record.receipt["serviceId"],
-                            record.receipt["serviceGeneration"].as_str(),
-                            allow_stopped,
-                        )
-                        .await?
-                {
-                    continue;
-                }
-                return Ok(Some(json!({
-                    "projectId": project_id,
-                    "requestId": record.receipt["requestId"],
-                    "state": record.receipt["state"],
-                    "serviceId": record.receipt["serviceId"],
-                    "serviceGeneration": record.receipt["serviceGeneration"],
-                    "reason": "an earlier project operation must be reconciled before activation",
-                })));
-            }
-            if let Some(migration) = record.receipt.get("migration")
-                && migration["phase"] == "draining"
-            {
-                return Ok(Some(json!({
-                    "projectId": project_id,
-                    "requestId": record.receipt["requestId"],
-                    "state": "draining",
-                    "reason": "legacy drain must be reconciled before activation",
-                })));
-            }
-        }
-        Ok(None)
-    }
-
-    /// 关联项目只有在能够立即取得其写锁且没有活跃 ensure 时才允许结算。
-    /// 失败时保持原记录不变，由准入检查返回结构化 blocker。
-    async fn reconcile_related_idle_locked(&self, project_id: &str, current: &str) -> Result<()> {
-        for (path, mut record) in self.pending_operations(project_id)? {
-            if record.settled()
-                || record.receipt["requestId"] == current
-                || record.receipt["method"] != "project.ensure"
-            {
-                continue;
-            }
-            let Some(target) = record.receipt["projectId"].as_str().map(str::to_owned) else {
-                continue;
-            };
-            let Some(id) = record.receipt["requestId"].as_str().map(str::to_owned) else {
-                continue;
-            };
-            if target == project_id || wire::operation_path(&self.home, &id) != path {
-                continue;
-            }
-            let Ok(gate) = self.gate(&target) else {
-                continue;
-            };
-            let Ok(_guard) = gate.try_write_owned() else {
-                continue;
-            };
-            if self
-                .slots
-                .borrow()
-                .get(&target)
-                .is_none_or(|slot| slot.live_ensure.is_some())
-            {
-                continue;
-            }
-            self.reconcile_ensure_locked(&id, &mut record).await?;
-        }
-        Ok(())
-    }
-
-    async fn reconcile_pending_blockers_all_locked(
-        &self,
-        projects: &[String],
-        current: &str,
-    ) -> Result<()> {
-        let mut seen = std::collections::BTreeSet::new();
-        for project in projects {
-            for (path, mut record) in self.pending_operations(project)? {
-                let Some(id) = record.receipt["requestId"].as_str().map(str::to_owned) else {
-                    continue;
-                };
-                let target = record.receipt["projectId"].as_str();
-                if !seen.insert(id.clone())
-                    || id == current
-                    || record.settled()
-                    || record.receipt["method"] != "project.ensure"
-                    || target.is_none_or(|id| !projects.iter().any(|project| project == id))
-                    || wire::operation_path(&self.home, &id) != path
-                {
-                    continue;
-                }
-                self.reconcile_ensure_locked(&id, &mut record).await?;
-            }
-        }
-        Ok(())
-    }
-    /// 调用方已持有项目写锁，复用原启动和停止的权威证据，不再次获取项目锁。
-    async fn reconcile_pending_blockers_locked(
-        &self,
-        project_id: &str,
-        current: &str,
-    ) -> Result<()> {
-        for (path, mut record) in self.pending_operations(project_id)? {
-            if record.settled() || record.receipt["requestId"] == current {
-                continue;
-            }
-            if record.receipt["projects"].is_array() || record.receipt["projectId"] != project_id {
-                continue;
-            }
-            if record.receipt["method"] == "project.runtimeDrain" {
-                self.drain_result(record)?;
-                continue;
-            }
-            if record.receipt["method"] == "project.ensure" {
-                if let Some(id) = record.receipt["requestId"].as_str().map(str::to_owned)
-                    && wire::operation_path(&self.home, &id) == path
-                {
-                    self.reconcile_ensure_locked(&id, &mut record).await?;
-                }
-                continue;
-            }
-            if !matches!(
-                ReceiptState::of(&record.receipt),
-                Some(
-                    ReceiptState::AcceptedPending
-                        | ReceiptState::AdmissionUnknown
-                        | ReceiptState::SettlementIncomplete
-                )
-            ) {
-                continue;
-            }
-            let (Some(req_id), Some(instance), Some(generation)) = (
-                record.receipt["requestId"].as_str().map(str::to_owned),
-                record.receipt["serviceId"].as_str().map(str::to_owned),
-                record.receipt["serviceGeneration"]
-                    .as_str()
-                    .map(str::to_owned),
-            ) else {
-                continue;
-            };
-            let Ok(strategy) =
-                serde_json::from_value::<StopStrategy>(record.receipt["strategy"].clone())
-            else {
-                continue;
-            };
-            if let Some(op) =
-                areal_local_service::operation(&self.home, &instance, &generation, &req_id).await?
-                && op.request_id == req_id
-                && op.service_id == instance
-                && op.generation == generation
-                && op.cancel == strategy.cancel()
-            {
-                record.receipt = stop_receipt(project_id, strategy, &op);
-                self.save(&req_id, &record.digest, &record.receipt)?;
-            }
-        }
-        Ok(())
-    }
-    async fn check_pending(
-        &self,
-        project_id: &str,
-        current: &str,
-        intent: PendingIntent<'_>,
-    ) -> Result<()> {
-        if let Some(blocker) = self
-            .find_pending_blocker(project_id, current, intent)
-            .await?
-        {
-            let reason = blocker["reason"]
-                .as_str()
-                .unwrap_or("an earlier project operation must be reconciled before activation");
-            let req = blocker["requestId"].as_str().unwrap_or("unknown");
-            return Err(error(
-                "admissionUnknown",
-                format!("{reason} (project {project_id}, requestId {req})"),
-            ));
-        }
-        Ok(())
-    }
     async fn wait_stop(
         &self,
         id: &str,
@@ -4965,11 +4520,11 @@ impl Host {
             .project_id
             .as_deref()
             .ok_or_else(|| error("invalidRequest", "projectId required"))?;
+        let _execution = self.execution()?;
         let gate = self.gate(id)?;
         let _guard = gate.write().await;
         if self.receipt(&input.request_id)?.is_some() {
             self.accepted(&input.request_id, "project.stop", &input, id)?;
-            self.apply_scheduling_intent(&input.request_id)?;
             drop(_guard);
             return self
                 .reconcile(&input.request_id)
@@ -4977,10 +4532,6 @@ impl Host {
                 .context("missing operation");
         }
         self.admission()?;
-        self.reconcile_pending_blockers_locked(id, &input.request_id)
-            .await?;
-        self.check_pending(id, &input.request_id, PendingIntent::Stop(input.strategy))
-            .await?;
         let instance = Self::service_id(&self.slots.borrow()[id].registration);
         let service = areal_local_service::status(&self.home, &instance).await?;
         if input.service_generation.as_deref() != Some(&service.identity.generation) {
@@ -5011,7 +4562,6 @@ impl Host {
             return Err(error("policyWithdrawn", "automatic release withdrawn"));
         }
         let (digest, _) = self.accepted(&input.request_id, "project.stop", &input, id)?;
-        self.apply_scheduling_intent(&input.request_id)?;
         if swarm_busy
             || self
                 .journal
@@ -5117,34 +4667,13 @@ impl Host {
         self.stop_host_new(input).await
     }
     async fn stop_host_new(&self, input: Stop) -> Result<Value> {
-        self.verify_stop_coverage()?;
-        self.preflight_fences()?;
-        self.isolate_deleted()?;
-        let projects: Vec<_> = self.slots.borrow().keys().cloned().collect();
-        for id in &projects {
-            if let Some(blocker) = self
-                .find_pending_blocker(id, &input.request_id, PendingIntent::Stop(input.strategy))
-                .await?
-            {
-                let confirmed_cleanup = blocker["requestId"]
-                    .as_str()
-                    .and_then(|request| self.receipt(request).ok().flatten())
-                    .and_then(|record| {
-                        let project = record.receipt["projectId"].as_str()?;
-                        self.verified_startup_cleanup(&record, project).ok()
-                    })
-                    .unwrap_or(false);
-                if !confirmed_cleanup {
-                    // 活跃的激活操作也先记 pending；等原操作释放锁后再区分完成与遗留 UNKNOWN。
-                    let _guard = self.gate(id)?.write_owned().await;
-                    if let Some(rejection) =
-                        self.reject_unsafe_stop_locked(id, &input, None).await?
-                    {
-                        return Ok(rejection);
-                    }
-                }
-            }
+        self.verify_epoch()?;
+        // A current executor may itself be holding start.lock. IfIdle rejects it
+        // below and cancel waits for the project gates before checking locks.
+        if !self.stop_admission.busy() {
+            self.preflight_fences()?;
         }
+        self.isolate_deleted()?;
         // 查询失败必须留在准入之前，否则未结算的停机回执会阻断后续请求。
         let swarm_busy =
             matches!(input.strategy, StopStrategy::IfIdle) && self.swarm_blocks_host_stop()?;
@@ -5155,13 +4684,20 @@ impl Host {
         let deferred_busy = self
             .journal
             .deferred_blocks_stop(None, input.strategy.cancel());
-        if swarm_busy || schedule_busy || deferred_busy {
+        let executing = matches!(input.strategy, StopStrategy::IfIdle)
+            && (self.stop_admission.busy()
+                || self.slots.borrow().values().any(|s| {
+                    s.live_ensure.is_some() || s.live_idle_stop.is_some() || s.migration.is_some()
+                }));
+        if swarm_busy || schedule_busy || deferred_busy || executing {
             receipt["state"] = json!(ReceiptState::Blocked);
             receipt["hostBlocked"] = json!(true);
             receipt["message"] = json!(if swarm_busy {
                 "Host has active Swarm work"
             } else if deferred_busy {
                 "Host has pending deferred sends"
+            } else if executing {
+                "Host has in-flight work"
             } else if self.schedules.store().is_err() {
                 "Host cannot verify idle state while schedules are unavailable"
             } else {
@@ -5228,29 +4764,22 @@ impl Host {
             eprintln!("Host stop preparation: acquiring project gate {id}");
             guards.push(self.gate(id)?.write_owned().await);
         }
-        self.verify_stop_coverage()?;
-        let retirement_guards = retirement::Guards::default();
-        eprintln!("Host stop preparation: project gates acquired");
-        self.reconcile_pending_blockers_all_locked(&ids, &input.request_id)
-            .await?;
-        for id in &ids {
-            if let Some(rejection) = self
-                .reject_unsafe_stop_locked(id, &input, Some(&retirement_guards))
-                .await?
-            {
-                return Ok(rejection);
-            }
+        if let Err(cause) = self.preflight_fences() {
+            receipt
+                .as_object_mut()
+                .unwrap()
+                .remove("preparationPending");
+            receipt["state"] = json!(ReceiptState::Blocked);
+            receipt["hostBlocked"] = json!(true);
+            receipt["message"] = json!("Host cannot verify exclusive resource ownership");
+            self.save_host_refusal(&input.request_id, &digest, &receipt, Value::Null)?;
+            return Err(cause);
         }
         let mut services = Vec::new();
         for id in ids {
             eprintln!("Host stop preparation: reading service {id}");
             let instance = Self::service_id(&self.slots.borrow()[&id].registration);
             let path = storage::registry(&self.home, &instance)?.join("service.json");
-            // 已持有退役目标的三把锁，不能再通过 status 重入 start.lock。
-            if let Some(held) = retirement_guards.locks.borrow().get(&id) {
-                held.verify()?;
-                continue;
-            }
             if self.offline_project(&id).is_some() {
                 continue;
             }
@@ -5261,6 +4790,11 @@ impl Host {
             };
             eprintln!("Host stop preparation: service read {id}");
             if let Some(service) = service {
+                if service.state == State::Stopped && self.slots.borrow()[&id].writer.is_some() {
+                    receipt["state"] = json!(ReceiptState::SettlementIncomplete);
+                    self.save_host_stop(&input.request_id, &digest, &receipt)?;
+                    return Ok(receipt);
+                }
                 if service.state != State::Stopped {
                     receipt["projects"].as_array_mut().unwrap().push(json!({"projectId":id,"serviceId":instance,"serviceGeneration":service.identity.generation,"requestId":uuid::Uuid::new_v4().to_string(),"dispatch":"notStarted"}));
                     services.push(service);
@@ -5271,38 +4805,44 @@ impl Host {
                 return Ok(receipt);
             }
         }
-        // 所有项目和写者均已检查。若还要派发服务停止，保留未审计标记，
-        // 防止中途失败后的回执查询绕过退役证明直接完成停机。
-        let retirement = retirement_guards.first();
-        if let Some(audit) = &retirement {
-            if services.is_empty() {
-                if let Err(cause) = retirement_guards.commit(self) {
-                    if cause.downcast_ref::<wire::Error>().is_some() {
-                        return Err(cause);
-                    }
-                    return self.refuse_blocker(
-                        audit["registration"]["projectId"]
-                            .as_str()
-                            .context("missing retirement project")?,
-                        &input,
-                        audit,
-                    );
-                }
-            } else {
-                self.write_operation(
-                    &input.request_id,
-                    &Operation {
-                        digest: digest.clone(),
-                        receipt: receipt.clone(),
-                        evidence: json!({"retirementPending":retirement_guards.references()}),
-                    },
-                )?;
-            }
-        }
         receipt
             .as_object_mut()
             .unwrap()
             .remove("preparationPending");
+        // A single target makes its own atomic idle decision. With multiple
+        // services, check every target before the first service can be stopped.
+        if services.len() > 1 && matches!(input.strategy, StopStrategy::IfIdle) {
+            for (i, service) in services.iter().enumerate() {
+                let id = receipt["projects"][i]["projectId"].as_str().unwrap();
+                let (registration, supervised) = {
+                    let slots = self.slots.borrow();
+                    (slots[id].registration.clone(), slots[id].writer.is_some())
+                };
+                let observed = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    crate::activity::observe(
+                        &self.home,
+                        &registration,
+                        &self.owner(),
+                        supervised,
+                        Some(service),
+                    ),
+                )
+                .await;
+                if !matches!(observed, Ok(Ok(ref activity)) if crate::activity::idle_allowed(activity))
+                {
+                    receipt["state"] = json!(ReceiptState::Blocked);
+                    for target in receipt["projects"].as_array_mut().unwrap() {
+                        target["receipt"] = json!({"version":VERSION,"requestId":target["requestId"],
+                            "projectId":target["projectId"],"serviceId":target["serviceId"],
+                            "serviceGeneration":target["serviceGeneration"],"strategy":input.strategy,
+                            "state":"blocked","message":"Host could not confirm all projects were idle"});
+                    }
+                    self.save_host_refusal(&input.request_id, &digest, &receipt, Value::Null)?;
+                    return Ok(receipt);
+                }
+            }
+        }
         self.save_host_stop(&input.request_id, &digest, &receipt)?;
         for (i, service) in services.iter().enumerate() {
             receipt["projects"][i]["dispatch"] = json!("started");
@@ -5321,24 +4861,9 @@ impl Host {
             receipt["state"] = json!(aggregate(&receipt));
             self.save_host_stop(&input.request_id, &digest, &receipt)?;
         }
-        if retirement.is_some() && !services.is_empty() && all_projects_completed(&receipt) {
-            retirement_guards.commit(self)?;
-            self.write_operation(
-                &input.request_id,
-                &Operation {
-                    digest: digest.clone(),
-                    receipt: receipt.clone(),
-                    evidence: Value::Null,
-                },
-            )?;
-        }
         self.verify_epoch()?;
         self.settle_host_services(&mut receipt).await;
-        for held in retirement_guards.locks.borrow().values() {
-            held.verify()?;
-        }
         receipt["state"] = json!(aggregate(&receipt));
-        drop(retirement_guards);
         self.save_host_stop(&input.request_id, &digest, &receipt)?;
         // 仅在所有项目和 Relay 已退出，且本代持有全部独占锁时启动安装退出保护。
         if matches!(input.strategy, StopStrategy::IfIdle)
@@ -5489,6 +5014,14 @@ impl Host {
             } else {
                 None
             };
+        // Historical reads cannot drive the current Relay or a successor service.
+        if (record.receipt["projects"].is_array() || record.receipt["method"] == "host.stop")
+            && (record.receipt["generation"] != self.identity.generation
+                || record.receipt["hostId"] != self.identity.host_id
+                || record.evidence.get("retirementPending").is_some())
+        {
+            return Ok(Some(record.receipt));
+        }
         if record.receipt["preparationPending"] == true {
             // 已获得原停止锁且尚未派发任何目标，原准备已中断；拒绝原请求，不重放停止。
             let strategy = record.receipt["strategy"].clone();
@@ -5518,7 +5051,7 @@ impl Host {
             }
             return Ok(Some(record.receipt));
         }
-        let mut project_ids: std::collections::BTreeSet<_> = record.receipt["projectId"]
+        let project_ids: std::collections::BTreeSet<_> = record.receipt["projectId"]
             .as_str()
             .filter(|id| !id.is_empty())
             .into_iter()
@@ -5531,11 +5064,6 @@ impl Host {
             )
             .map(str::to_owned)
             .collect();
-        let pending_retirement = record.receipt["projects"].is_array()
-            && record.evidence.get("retirementPending").is_some();
-        if pending_retirement {
-            project_ids.extend(self.slots.borrow().keys().cloned());
-        }
         let mut guards = Vec::new();
         let mut observations = Vec::new();
         for project_id in project_ids {
@@ -5604,7 +5132,6 @@ impl Host {
             {
                 return Ok(Some(record.receipt));
             }
-            let historical = self.identity.previous_generation_stop(&record.receipt);
             for target in record.receipt["projects"].as_array_mut().unwrap() {
                 if target["dispatch"] == "started"
                     && !ReceiptState::settled(ReceiptState::of(&target["receipt"]))
@@ -5612,24 +5139,17 @@ impl Host {
                     let service = target["serviceId"]
                         .as_str()
                         .context("missing stop service ID")?;
-                    // An archived registry has no child receipt to consult. Keep the outcome
-                    // unknown without trying to create its start.lock during host.operation.
-                    let operation =
-                        if historical && !storage::registry(&self.home, service)?.try_exists()? {
-                            None
-                        } else {
-                            areal_local_service::operation(
-                                &self.home,
-                                service,
-                                target["serviceGeneration"]
-                                    .as_str()
-                                    .context("missing stop service generation")?,
-                                target["requestId"]
-                                    .as_str()
-                                    .context("missing stop request ID")?,
-                            )
-                            .await?
-                        };
+                    let operation = areal_local_service::operation(
+                        &self.home,
+                        service,
+                        target["serviceGeneration"]
+                            .as_str()
+                            .context("missing stop service generation")?,
+                        target["requestId"]
+                            .as_str()
+                            .context("missing stop request ID")?,
+                    )
+                    .await?;
                     if let Some(operation) = operation.filter(|op| {
                         op.cancel == strategy.cancel()
                             && target["serviceId"] == op.service_id
@@ -5653,20 +5173,13 @@ impl Host {
                     target["receipt"] = json!({"version":VERSION,"requestId":target["requestId"],"projectId":target["projectId"],"serviceId":target["serviceId"],"serviceGeneration":target["serviceGeneration"],"strategy":strategy,"state":"blocked","message":"Host stop interrupted before dispatching this project"});
                 }
             }
-            let plan = retirement::Guards::default();
-            if pending_retirement
-                && self
-                    .resume_retirements_locked(&record, id, strategy, &plan)
-                    .await?
+            if self
+                .stop
+                .borrow()
+                .as_ref()
+                .is_some_and(|s| s["requestId"] == id)
             {
-                record.evidence = Value::Null;
-                self.write_operation(id, &record)?;
-            }
-            if record.evidence.get("retirementPending").is_none() {
                 self.settle_host_services(&mut record.receipt).await;
-                for held in plan.locks.borrow().values() {
-                    held.verify()?;
-                }
             }
             if record.receipt["projects"].is_array() {
                 record.receipt["state"] = json!(aggregate(&record.receipt));
@@ -5730,6 +5243,91 @@ fn previous_result(receipt: Value) -> Result<Value> {
         "operation has no completed result; query host.operation with the original requestId",
     ))
 }
+// Inspect only durable replies for this stop. Never contact a successor,
+// create a registry, settle the Relay or rewrite the original tombstone.
+pub(crate) fn observe_stop_children(home: &std::path::Path, receipt: &mut Value) -> Result<()> {
+    if !valid_stop_pointer(receipt)
+        || receipt.get("method").is_some_and(|m| m != "host.stop")
+        || receipt["preparationPending"] == true
+        || completed_stop(receipt)
+        || settled_refusal(receipt)
+    {
+        return Ok(());
+    }
+    let strategy: StopStrategy = serde_json::from_value(receipt["strategy"].clone())?;
+    let mut changed = false;
+    for target in receipt["projects"].as_array_mut().unwrap() {
+        if target["dispatch"] != "started"
+            || ReceiptState::settled(ReceiptState::of(&target["receipt"]))
+        {
+            continue;
+        }
+        let service = target["serviceId"]
+            .as_str()
+            .context("missing stop service ID")?;
+        let child = target["requestId"]
+            .as_str()
+            .context("missing stop request ID")?;
+        let dir = storage::registry(home, service)?;
+        let Some(saved) = storage::read_stop_receipt(&dir, child)? else {
+            continue;
+        };
+        let mut op = saved.operation;
+        let identity = &saved.service.identity;
+        if op.version != VERSION
+            || op.request_id != child
+            || op.service_id != service
+            || op.generation != target["serviceGeneration"]
+            || op.cancel != strategy.cancel()
+            || identity.service_id != service
+            || identity.generation != op.generation
+        {
+            continue;
+        }
+        match op.state {
+            StopOperationState::Blocked => {}
+            StopOperationState::Completed if saved.cleanup_confirmed => {}
+            // An in-process Engine persists cleanup on its pending receipt.
+            // A matching stopped descriptor and free leases prove it exited.
+            StopOperationState::AcceptedPending if saved.cleanup_confirmed => {
+                let Some(current) = storage::read_optional::<Service>(&dir.join("service.json"))?
+                else {
+                    continue;
+                };
+                if current.identity != *identity
+                    || current.owner != saved.service.owner
+                    || current.state != State::Stopped
+                    || storage::project_locks(&identity.data_dir)? != storage::ProjectLocks::Free
+                {
+                    continue;
+                }
+                op.state = StopOperationState::Completed;
+            }
+            _ => continue,
+        }
+        target["receipt"] = stop_receipt(
+            target["projectId"]
+                .as_str()
+                .context("missing stop project ID")?,
+            strategy,
+            &op,
+        );
+        changed = true;
+    }
+    // A child can prove a refusal, never a clean exit of its parent Host.
+    if changed
+        && receipt["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| ReceiptState::settled(ReceiptState::of(&t["receipt"])))
+        && !all_projects_completed(receipt)
+    {
+        receipt["state"] = json!(aggregate(receipt));
+    }
+    Ok(())
+}
+
 fn stop_receipt(project: &str, strategy: StopStrategy, operation: &StopOperation) -> Value {
     let mut value = json!({"version":VERSION,"requestId":operation.request_id,"projectId":project,"serviceId":operation.service_id,"serviceGeneration":operation.generation,"strategy":strategy,"state":operation.state});
     if let Some(message) = &operation.message {

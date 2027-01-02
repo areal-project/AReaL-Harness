@@ -86,6 +86,25 @@ impl Host {
 
     pub(super) fn preflight_fences(&self) -> Result<()> {
         let Some(inv) = self.inventory()? else {
+            // Pre-cutover homes have no inventory pins. Probe the named locks
+            // without creating a registry for a project that has never run.
+            for slot in self
+                .slots
+                .borrow()
+                .values()
+                .filter(|s| s.writer.is_none() && s.live_ensure.is_none())
+            {
+                let reg = &slot.registration;
+                let start =
+                    storage::registry(&self.home, &Self::service_id(reg))?.join("start.lock");
+                ensure!(
+                    matches!(
+                        storage::project_locks(&reg.data_dir)?,
+                        storage::ProjectLocks::Free
+                    ) && (!start.try_exists()? || storage::available(&start)?),
+                    "unidentified project owner"
+                );
+            }
             return Ok(());
         };
         self.registry.vault.idle()?;
@@ -93,10 +112,23 @@ impl Host {
             inv.hold_relay().context("independent Relay writer")?;
         }
         for (id, slot) in self.slots.borrow().iter() {
-            let service = storage::registry(&self.home, &Self::service_id(&slot.registration))?
-                .join("service.json");
-            if !service.try_exists()? && slot.live_ensure.is_none() && slot.writer.is_none() {
-                inv.hold_project(id).context("unidentified project owner")?;
+            if slot.live_ensure.is_none()
+                && slot.writer.is_none()
+                && let Err(cause) = inv.hold_project(id)
+            {
+                // An external project service can belong to this Host without an
+                // in-process writer. Only its own service lease permits dispatch.
+                let dir = storage::registry(&self.home, &Self::service_id(&slot.registration))?;
+                if !cause
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
+                    || !storage::available(&dir.join("start.lock"))?
+                    || storage::project_locks(&slot.registration.data_dir)?
+                        != storage::ProjectLocks::ServiceOwned
+                    || !self.current_service_owner(slot)?
+                {
+                    return Err(cause).context("unidentified project owner");
+                }
             }
         }
         Ok(())
@@ -113,22 +145,25 @@ impl Host {
             if !inv.project_busy(id)? {
                 continue;
             }
-            let service_id = Self::service_id(&slot.registration);
-            let path = storage::registry(&self.home, &service_id)?.join("service.json");
-            let service = storage::read_optional::<Service>(&path)?;
             ensure!(
-                service
-                    .as_ref()
-                    .is_some_and(|s| s.owner.as_ref() == Some(&self.owner())
-                        && s.identity.service_id == service_id
-                        && s.identity.data_dir == slot.registration.data_dir
-                        && s.identity.workspace == slot.registration.workspace
-                        && s.state != State::Stopped)
-                    || (service.is_none() && slot.live_ensure.is_some()),
+                self.current_service_owner(slot)?,
                 "unidentified project owner"
             );
         }
         Ok(())
+    }
+
+    fn current_service_owner(&self, slot: &Slot) -> Result<bool> {
+        let service_id = Self::service_id(&slot.registration);
+        let path = storage::registry(&self.home, &service_id)?.join("service.json");
+        let service = storage::read_optional::<Service>(&path)?;
+        Ok(service.as_ref().is_some_and(|s| {
+            s.owner.as_ref() == Some(&self.owner())
+                && s.identity.service_id == service_id
+                && s.identity.data_dir == slot.registration.data_dir
+                && s.identity.workspace == slot.registration.workspace
+                && s.state != State::Stopped
+        }) || (service.is_none() && slot.live_ensure.is_some()))
     }
 
     pub(super) fn hold_exit(&self) -> Result<()> {
@@ -150,61 +185,6 @@ impl Host {
             return None;
         }
         inv.hold_project(project).ok()
-    }
-
-    // 空项目的旧 release 在写完 accepted 后也可能崩溃。只允许同一 Host 的已知、
-    // 不派发项目工作的请求越过新停机门，不忽略来历不明的全局记录。
-    pub(super) fn retired_global(&self, record: &Operation) -> bool {
-        let r = &record.receipt;
-        r["version"] == VERSION
-            && r["hostId"] == self.identity.host_id
-            && r["generation"]
-                .as_str()
-                .is_some_and(|g| g != self.identity.generation && uuid::Uuid::parse_str(g).is_ok())
-            && r["requestId"]
-                .as_str()
-                .is_some_and(|id| wire::request_id(id).is_ok())
-            && r["method"] == "host.release"
-            && r["projectId"] == ""
-            && r.get("projects").is_none()
-            && matches!(
-                r["state"].as_str(),
-                Some("admissionUnknown" | "acceptedPending")
-            )
-            && self.verify_live_owners().is_ok()
-    }
-
-    pub(super) fn retired(&self, project: &str, record: &Operation) -> bool {
-        self.historical_project(project, record) && self.offline_project(project).is_some()
-    }
-
-    fn historical_project(&self, project: &str, record: &Operation) -> bool {
-        let r = &record.receipt;
-        let slots = self.slots.borrow();
-        let Some(slot) = slots.get(project) else {
-            return false;
-        };
-        if record.evidence["schedulingIntentPending"] == true
-            || r["hostId"] != self.identity.host_id
-            || r["generation"]
-                .as_str()
-                .is_none_or(|g| g == self.identity.generation || uuid::Uuid::parse_str(g).is_err())
-        {
-            return false;
-        }
-        if r["method"] == "project.ensure" {
-            record
-                .historical_owner(&self.identity, &slot.registration)
-                .is_some()
-                && (record.evidence["continuousLaunch"] == true
-                    || record.evidence["launchHandoff"]["state"] != "granted")
-        } else {
-            matches!(
-                r["method"].as_str(),
-                Some("project.stop" | "project.runtimeDrain")
-            ) && r["projectId"] == project
-                && r["serviceId"] == Self::service_id(&slot.registration)
-        }
     }
 
     fn unavailable(&self, inv: &Inventory) -> Vec<String> {
@@ -246,7 +226,9 @@ impl Host {
             _ => return value,
         };
         let is_stop = matches!(method, "host.stop" | "host.operation");
-        let previous = is_stop && self.identity.previous_generation_stop(view);
+        let previous = is_stop
+            && (view["generation"] != self.identity.generation
+                || view["hostId"] != self.identity.host_id);
         let current = self.stop.borrow();
         let observed = if is_stop {
             Some(&*view)
@@ -255,7 +237,8 @@ impl Host {
         };
         let complete = observed.is_some_and(completed_stop);
         let refusal = observed.is_some_and(proven_refusal);
-        let dispatch = observed
+        let dispatch = current
+            .as_ref()
             .and_then(|s| s["projects"].as_array())
             .and_then(|targets| {
                 targets.iter().find(|t| {
@@ -293,43 +276,21 @@ impl Host {
             .as_ref()
             .map(|inv| self.unavailable(inv))
             .unwrap_or_default();
-        let blocked = survivor
+        let blocked = self.stop_admission.busy()
+            || survivor
             || pending
             || self.stop_admission.update_reserved.get()
             || self.registry.vault.idle().is_err()
             || domains.iter().any(|s| s == "inventoryUnverifiable");
-        let remote_reference =
-            storage::read_optional::<Value>(&self.home.join("host/remote-command-reference.json"));
-        let remote = remote_reference.is_err()
-            || remote_reference.ok().flatten().is_some_and(|r| {
-                !r["pending"].is_null()
-                    && r["pending"]["requestId"].as_str().is_none_or(|id| {
-                        !self
-                            .receipt(id)
-                            .is_ok_and(|op| op.is_some_and(|o| o.settled()))
-                    })
-            });
-        let project_write = !blocked
-            && !previous
-            && !is_stop
-            && unavailable.is_empty()
-            && inventory.is_some()
-            && self.slots.borrow().iter().any(|(id, slot)| {
-                slot.migration.is_none()
-                    && self.pending_operations(id).is_ok_and(|ops| {
-                        ops.iter().any(|(_, op)| {
-                            op.receipt["method"] == "project.ensure"
-                                && self.historical_project(id, op)
-                        })
-                    })
-            });
+        // A pending remote change affects only remote control. It cannot
+        // reserve Host shutdown or change the outcome of an original stop.
+        let remote = !is_stop && remote_commands::pending_host_reference(self).unwrap_or(true);
         let outcome = if complete {
             "completed"
         } else if refusal {
             "refused"
         } else if previous
             || remote
-            || project_write
             || !unavailable.is_empty()
             || (observed.is_some() && !self.stop_admission.stopping.get())
         {
@@ -341,7 +302,7 @@ impl Host {
             "partial_live"
         } else if pending {
             "draining"
-        } else if survivor {
+        } else if survivor || self.stop_admission.busy() {
             "running"
         } else {
             "idle"
@@ -353,11 +314,9 @@ impl Host {
         if !pending || previous || refusal {
             view["operationOutcome"] = json!(outcome);
         }
-        view["blocksLifecycle"] = json!(blocked || remote || project_write);
+        view["blocksLifecycle"] = json!(blocked || remote);
         view["blockScope"] = json!(if blocked {
             "host_shutdown"
-        } else if project_write {
-            "project_write"
         } else if remote {
             "remote_domain"
         } else {

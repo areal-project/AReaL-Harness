@@ -2507,9 +2507,6 @@ impl Session {
             self.authorize_browser_record(project, row)?;
             return Ok(Self::command_view(Some(row), command));
         }
-        if record.is_none() {
-            self.host.check_command_miss(&self.project_id(project)?)?;
-        }
         let mut view = self
             .command_result(project, record.as_ref(), command)
             .await?;

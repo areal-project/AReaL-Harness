@@ -36,7 +36,7 @@ fn service_id(registration: &ProjectRegistration) -> String {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn interrupted_activation_requires_evidence_and_blocks_new_stop_ids() {
+async fn interrupted_activation_requires_evidence_but_allows_independent_stops() {
     tokio::task::LocalSet::new().run_until(async {
         let root=tempfile::tempdir().unwrap();let home=root.path().canonicalize().unwrap().join("home");let workspace=root.path().join("workspace");std::fs::create_dir(&workspace).unwrap();
         let task=tokio::task::spawn_local(run(RunOptions {home:home.clone(),bin_dir:std::env::current_exe().unwrap().parent().unwrap().into()}));
@@ -46,12 +46,18 @@ async fn interrupted_activation_requires_evidence_and_blocks_new_stop_ids() {
         let request=uuid::Uuid::new_v4().to_string();let instance=service_id(&registration);let owner=Owner::Host {host_id:client.identity().host_id.clone(),generation:uuid::Uuid::new_v4().to_string()};
         let record=Operation {digest:"fixture".into(),receipt:json!({"version":1,"requestId":request,"method":"project.ensure","hostId":client.identity().host_id,"generation":client.identity().generation,"projectId":registration.project_id,"state":"acceptedPending"}),evidence:json!({"serviceId":instance,"fingerprint":"fixture","owner":owner,"registration":registration,"previousService":null})};operations::seed(&home,&request,&record).unwrap();
         assert_eq!(client.operation(&request).await.unwrap().unwrap()["state"],"acceptedPending");
-        let new_stop=uuid::Uuid::new_v4().to_string();let error=client.stop_project(&new_stop,&registration.project_id,"old",StopStrategy::Cancel).await.unwrap_err();assert!(format!("{error:#}").contains("admissionUnknown"));assert!(client.operation(&new_stop).await.unwrap().is_none());
-        let new_host_stop=uuid::Uuid::new_v4().to_string();assert!(client.stop(&new_host_stop,&client.identity().generation,StopStrategy::Cancel).await.is_err());assert!(client.operation(&new_host_stop).await.unwrap().is_none());
         let directory=storage::registry(&home,&instance).unwrap();storage::private_dir(&directory).unwrap();storage::private_dir(&registration.data_dir).unwrap();
         let service:Service=serde_json::from_value(json!({"protocolVersion":1,"serviceId":instance,"generation":uuid::Uuid::new_v4().to_string(),"workspace":registration.workspace,"dataDir":registration.data_dir,"configFingerprint":"fixture","owner":owner,"endpoint":"http://127.0.0.1:1","webUrl":"http://127.0.0.1:1","authFile":directory.join("auth.json"),"logFile":directory.join("host.log"),"hostPid":1,"corePid":1,"state":"stopped"})).unwrap();storage::write(&directory.join("service.json"),&service).unwrap();storage::write(&directory.join("crash.json"),&storage::CrashReceipt {version:1,unexpected_core_exit:true,identity:service.identity.clone(),owner:service.owner.clone(),components:BTreeMap::new(),cleanup_confirmed:true}).unwrap();
         let mut interrupted:Operation=operations::read(&home,&request).unwrap();interrupted.evidence["previousService"]=serde_json::to_value(&service).unwrap();operations::seed(&home,&request,&interrupted).unwrap();
         assert_eq!(client.operation(&request).await.unwrap().unwrap()["state"],"acceptedPending");
+        let new_stop = uuid::Uuid::new_v4().to_string();
+        let stale = client.stop_project(&new_stop, &registration.project_id, "old", StopStrategy::Cancel).await.unwrap_err();
+        assert!(format!("{stale:#}").contains("generationMismatch"));
+        assert!(client.operation(&new_stop).await.unwrap().is_none());
+        let stopped = client.stop_project(&new_stop, &registration.project_id, &service.identity.generation, StopStrategy::Cancel).await.unwrap();
+        assert_eq!(stopped["state"], "completed");
+        assert_eq!(stopped["requestId"], new_stop);
+        assert_eq!(client.operation(&request).await.unwrap().unwrap()["state"], "acceptedPending");
         let mut successor=service.clone();successor.identity.generation=uuid::Uuid::new_v4().to_string();storage::write(&directory.join("service.json"),&successor).unwrap();storage::write(&directory.join("crash.json"),&storage::CrashReceipt {version:1,unexpected_core_exit:true,identity:successor.identity.clone(),owner:successor.owner.clone(),components:BTreeMap::new(),cleanup_confirmed:true}).unwrap();
         assert_eq!(client.operation(&request).await.unwrap().unwrap()["state"],"blocked");
         let stop=client.stop(&uuid::Uuid::new_v4().to_string(),&client.identity().generation,StopStrategy::IfIdle).await.unwrap();assert_eq!(stop["state"],"completed");assert!(matches!(task.await.unwrap().unwrap(),HostExit::Stopped));
@@ -206,7 +212,7 @@ async fn interrupted_ready_activation_settles_only_after_exact_cleanup_and_lock_
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn startup_reconciles_interrupted_stop_preparation_before_accepting_clients() {
+async fn startup_preserves_interrupted_stop_preparation_without_closing_admission() {
     tokio::task::LocalSet::new()
         .run_until(async {
             for legacy_admission in [true, false] {
@@ -223,7 +229,10 @@ async fn startup_reconciles_interrupted_stop_preparation_before_accepting_client
                 if !legacy_admission {
                     snapshot["preparationPending"] = json!(true);
                 }
+                storage::write(&home.join("host/identity.json"), &admission["hostId"]).unwrap();
                 storage::write(&home.join("host/stop.json"), &snapshot).unwrap();
+                let mut expected = snapshot.clone();
+                expected["preparationPending"] = json!(true);
                 storage::write(&operation_path(&home, &request), &Operation {
                     digest: "fixture".into(),
                     receipt: if legacy_admission { admission } else { snapshot },
@@ -237,29 +246,30 @@ async fn startup_reconciles_interrupted_stop_preparation_before_accepting_client
                     tokio::task::yield_now().await;
                 };
                 let status = client.status().await.unwrap();
-                assert!(!status.stop_intent, "interrupted preparation must settle before the first status read");
+                assert!(!status.stop_intent);
                 assert_eq!(status.state, "running");
                 let original = client.operation(&request).await.unwrap().unwrap();
-                assert_eq!(original["state"], "blocked");
-                assert_eq!(original["preparationInterrupted"], true);
-                assert_eq!(original["requestId"], request);
-                assert_eq!(original["projects"], json!([]));
+                assert_eq!(original, expected);
                 assert_eq!(client.operation(&request).await.unwrap().unwrap(), original);
                 assert_eq!(storage::json_records(&home.join("host/operations"), true).unwrap().len(), 1);
-                task.abort();
-                assert!(task.await.is_err_and(|error| error.is_cancelled()));
+                let fresh = uuid::Uuid::new_v4().to_string();
+                let stop = client.stop(&fresh, &status.generation, StopStrategy::IfIdle).await.unwrap();
+                assert_eq!(stop["requestId"], fresh);
+                assert_eq!(stop["state"], "completed");
+                assert!(matches!(task.await.unwrap().unwrap(), HostExit::Stopped));
+                assert_eq!(operations::read::<Operation>(&home, &request).unwrap().receipt, original);
             }
         })
         .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn settled_refusals_release_admission_live_and_after_restart_but_unknown_does_not() {
+async fn historical_refusals_and_unknowns_do_not_reserve_admission_across_restarts() {
     tokio::task::LocalSet::new().run_until(async {
-        for (states,expected,released) in [
-            (vec![Some(StopOperationState::Blocked)],"blocked",true),
-            (vec![Some(StopOperationState::Completed),Some(StopOperationState::Blocked)],"partial",true),
-            (vec![Some(StopOperationState::Blocked),None],"admissionUnknown",false),
+        for (states,expected) in [
+            (vec![Some(StopOperationState::Blocked)],"blocked"),
+            (vec![Some(StopOperationState::Completed),Some(StopOperationState::Blocked)],"partial"),
+            (vec![Some(StopOperationState::Blocked),None],"admissionUnknown"),
         ] {
             let root=tempfile::tempdir().unwrap();let home=root.path().canonicalize().unwrap().join("home");
             storage::private_dir(&home).unwrap();storage::private_dir(&home.join("host/operations")).unwrap();
@@ -274,6 +284,7 @@ async fn settled_refusals_release_admission_live_and_after_restart_but_unknown_d
                 targets.push(json!({"projectId":format!("old-{index}"),"serviceId":instance,"serviceGeneration":generation,"requestId":child,"dispatch":"started","receipt":{"state":"admissionUnknown"}}));
             }
             let receipt=json!({"version":1,"requestId":request,"hostId":uuid::Uuid::new_v4().to_string(),"generation":uuid::Uuid::new_v4().to_string(),"strategy":"ifIdle","state":"admissionUnknown","projects":targets});
+            storage::write(&home.join("host/identity.json"),&receipt["hostId"]).unwrap();
             storage::write(&home.join("host/stop.json"),&receipt).unwrap();storage::write(&operation_path(&home,&request),&Operation {digest:"fixture".into(),receipt,evidence:Value::Null}).unwrap();
             let workspace=root.path().join("workspace");std::fs::create_dir(&workspace).unwrap();
             let registration=ProjectRegistration {project_id:"new-project".into(),workspace:workspace.canonicalize().unwrap(),data_dir:home.join("new-data"),source:ProjectSource::Cli,default_binding:false};
@@ -281,11 +292,13 @@ async fn settled_refusals_release_admission_live_and_after_restart_but_unknown_d
             let task=tokio::task::spawn_local(run(RunOptions {home:home.clone(),bin_dir:bin.clone()}));
             let client=loop {if let Ok(client)=Client::connect_at(home.clone()).await {break client;}
 if task.is_finished(){panic!("Host exited before connection: {:?}",task.await.unwrap().err());}tokio::task::yield_now().await;};
-            assert!(client.status().await.unwrap().stop_intent);
-            assert!(client.register(&uuid::Uuid::new_v4().to_string(),registration.clone()).await.is_err());
-            let observed=client.operation(&request).await.unwrap().unwrap();assert_eq!(observed["state"],expected);
-            assert_eq!(client.status().await.unwrap().stop_intent,!released);
-            assert_eq!(client.register(&uuid::Uuid::new_v4().to_string(),registration.clone()).await.is_ok(),released);
+            assert!(!client.status().await.unwrap().stop_intent);
+            client.register(&uuid::Uuid::new_v4().to_string(),registration.clone()).await.unwrap();
+            let bytes = operations::bytes(&home, &request).unwrap().unwrap();
+            let observed=client.operation(&request).await.unwrap().unwrap();
+            assert_eq!(observed["requestId"],request);
+            assert_eq!(observed["state"],expected);
+            assert!(!client.status().await.unwrap().stop_intent);
             task.abort();assert!(task.await.is_err_and(|error|error.is_cancelled()));
             // 并行用例的 fork 可能短暂继承 CLOEXEC 锁，重启前先证明锁已实际释放。
             let lock=storage::open_private(&home.join("host.lock"),false).unwrap();
@@ -303,11 +316,14 @@ if task.is_finished(){panic!("Host exited before connection: {:?}",task.await.un
             let task=tokio::task::spawn_local(run(RunOptions {home:home.clone(),bin_dir:bin}));
             let client=loop {if let Ok(client)=Client::connect_at(home.clone()).await {break client;}
 if task.is_finished(){panic!("Host exited before connection: {:?}",task.await.unwrap().err());}tokio::task::yield_now().await;};
-            assert_eq!(client.status().await.unwrap().stop_intent,!released);
-            assert_eq!(client.operation(&request).await.unwrap().unwrap()["state"],expected);
-            assert_eq!(client.register(&uuid::Uuid::new_v4().to_string(),registration).await.is_ok(),released);
-            assert_eq!(areal_host::operation_offline(&home,&request).unwrap().unwrap()["state"],expected);
-            task.abort();assert!(task.await.is_err_and(|error|error.is_cancelled()));
+            assert!(!client.status().await.unwrap().stop_intent);
+            assert_eq!(client.operation(&request).await.unwrap().unwrap(), observed);
+            client.register(&uuid::Uuid::new_v4().to_string(),registration).await.unwrap();
+            let stop = client.stop(&uuid::Uuid::new_v4().to_string(), &client.identity().generation, StopStrategy::IfIdle).await.unwrap();
+            assert_eq!(stop["state"],"completed");
+            assert!(matches!(task.await.unwrap().unwrap(), HostExit::Stopped));
+            assert_eq!(areal_host::operation_offline(&home,&request).unwrap().unwrap(),observed);
+            assert_eq!(operations::bytes(&home, &request).unwrap().unwrap(), bytes);
         }
     }).await;
 }
@@ -510,14 +526,14 @@ async fn fresh_host_preserves_orphan_stop() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn fresh_host_settles_undispatched_target() {
+async fn fresh_host_preserves_undispatched_target() {
     tokio::task::LocalSet::new()
         .run_until(check_fresh_host_stop(OldStop::NotStarted))
         .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn fresh_host_imports_blocked_target() {
+async fn fresh_host_observes_blocked_target_by_original_id() {
     tokio::task::LocalSet::new()
         .run_until(check_fresh_host_stop(OldStop::Blocked))
         .await;
@@ -650,94 +666,63 @@ async fn check_fresh_host_stop(case: OldStop) {
         tokio::task::yield_now().await;
     };
     let status = client.status().await.unwrap();
-    if case == OldStop::Orphan {
-        assert!(status.stop_intent);
-        assert_eq!(status.state, "stopping");
-        let next = uuid::Uuid::new_v4().to_string();
-        for error in [
-            client
-                .ensure(
-                    &uuid::Uuid::new_v4().to_string(),
-                    "project",
-                    None,
-                    BTreeMap::new(),
-                )
-                .await
-                .unwrap_err(),
-            client
-                .register(&uuid::Uuid::new_v4().to_string(), registration)
-                .await
-                .unwrap_err(),
-            client
-                .stop(&next, &status.generation, StopStrategy::Cancel)
-                .await
-                .unwrap_err(),
-        ] {
-            assert!(format!("{error:#}").contains("stopInProgress"));
-        }
-        assert_eq!(std::fs::read(home.join("host/stop.json")).unwrap(), pointer);
-        assert!(operations::bytes(&home, &next).unwrap().is_none());
-        task.abort();
-        assert!(matches!(task.await, Err(error) if error.is_cancelled()));
-        return;
-    }
     assert_eq!(status.state, "running");
     assert!(!status.stop_intent);
     assert_ne!(status.generation, snapshot["generation"]);
-    assert!(!home.join("host/stop.json").exists());
-    // 查询 host.operation 本身会结算回执，必须先直接检查启动时的持久结果。
-    let record: Operation = operations::read(&home, &request).unwrap();
-    let target = &record.receipt["projects"][0];
-    let settled = matches!(case, OldStop::NotStarted | OldStop::Blocked);
-    assert_eq!(
-        target["receipt"]["state"],
-        if settled {
-            "blocked"
+    let before = operations::bytes(&home, &request).unwrap();
+    if case == OldStop::Orphan {
+        assert!(before.is_none());
+        assert!(client.operation(&request).await.unwrap().is_none());
+        assert_eq!(client.list().await.unwrap(), vec![registration.clone()]);
+    } else {
+        let record: Operation = operations::read(&home, &request).unwrap();
+        assert_eq!(record.receipt, snapshot);
+        let historical = client.operation(&request).await.unwrap().unwrap();
+        if case == OldStop::Blocked {
+            let target = &historical["projects"][0];
+            assert_eq!(historical["state"], "blocked");
+            assert_eq!(historical["requestId"], request);
+            assert_eq!(target["receipt"]["state"], "blocked");
+            assert_eq!(target["receipt"]["requestId"], child);
+            assert_eq!(target["receipt"]["serviceGeneration"], service_generation);
+            assert_eq!(target["receipt"]["strategy"], "ifIdle");
         } else {
-            "admissionUnknown"
+            assert_eq!(historical, snapshot);
         }
-    );
-    let historical = client.operation(&request).await.unwrap().unwrap();
-    assert_eq!(historical["state"], record.receipt["state"]);
-    assert_eq!(
-        historical["projects"][0]["receipt"]["state"],
-        target["receipt"]["state"]
-    );
-    assert!(!home.join("host/stop.json").exists());
-    assert_eq!(record.receipt["state"], target["receipt"]["state"]);
-    assert_eq!(
-        record.receipt["localRelay"]["state"],
-        "settlementIncomplete"
-    );
+    }
+    assert_eq!(std::fs::read(home.join("host/stop.json")).unwrap(), pointer);
+    let service_lock = registration.data_dir.join("service.lock");
     client
         .register(&uuid::Uuid::new_v4().to_string(), registration)
         .await
         .unwrap();
+    // With the very same history, a live lease must still reject a new stop
+    // before admission. Releasing it makes the same request safe to submit.
+    let lease = storage::open_private(&service_lock, false).unwrap();
+    lease.try_lock_exclusive().unwrap();
+    let fresh = uuid::Uuid::new_v4().to_string();
+    let refusal = client
+        .stop(&fresh, &status.generation, StopStrategy::Cancel)
+        .await
+        .unwrap_err();
+    assert!(format!("{refusal:#}").contains("unidentified project owner"));
+    assert!(operations::bytes(&home, &fresh).unwrap().is_none());
+    assert!(!storage::available(&service_lock).unwrap());
+    assert!(!client.status().await.unwrap().stop_intent);
+    drop(lease);
     let result = client
         .with_stop_blockers()
-        .stop(
-            &uuid::Uuid::new_v4().to_string(),
-            &status.generation,
-            StopStrategy::Cancel,
-        )
+        .stop(&fresh, &status.generation, StopStrategy::Cancel)
         .await
         .unwrap();
-    if case == OldStop::WrongStrategy {
-        // The mismatched child cannot settle the old request or reserve the new Host.
-        let after: Operation = operations::read(&home, &request).unwrap();
-        assert_eq!(after.receipt["state"], "admissionUnknown");
-        assert_eq!(
-            after.receipt["projects"][0]["receipt"]["state"],
-            "admissionUnknown"
-        );
-        assert_eq!(after.receipt["generation"], generation);
-        assert_eq!(after.receipt["strategy"], "ifIdle");
-        assert_eq!(result["generation"], status.generation);
-        assert_ne!(result["requestId"], request);
-        assert!(result.get("blocker").is_none());
-    }
+    assert_eq!(result["generation"], status.generation);
+    assert_eq!(result["requestId"], fresh);
+    assert_ne!(result["requestId"], request);
+    assert!(result.get("blocker").is_none());
     assert_eq!(result["state"], "completed");
-    task.await.unwrap().unwrap();
+    assert!(matches!(task.await.unwrap().unwrap(), HostExit::Stopped));
+    assert_eq!(operations::bytes(&home, &request).unwrap(), before);
+    assert_eq!(std::fs::read(home.join("host/stop.json")).unwrap(), pointer);
 }
 
 #[tokio::test(flavor = "current_thread")]

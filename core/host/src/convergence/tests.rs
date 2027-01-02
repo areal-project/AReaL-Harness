@@ -529,7 +529,8 @@ async fn historical_cache_exclusions_preserve_profiles_and_both_roots() -> Resul
 }
 
 #[tokio::test]
-async fn live_current_dispatch_blocks_cutover_until_original_request_settles() -> Result<()> {
+async fn live_service_lock_blocks_cutover_but_a_current_generation_row_cannot_hold_it() -> Result<()>
+{
     let (_temp, roots, home) = fixture()?;
     let base = roots.default.parent().unwrap();
     let workspace = base.join("workspace");
@@ -553,31 +554,29 @@ async fn live_current_dispatch_blocks_cutover_until_original_request_settles() -
         let request = Uuid::new_v4().to_string();
         let id = client.identity();
         let path = crate::wire::operation_path(&home,&request);
-        let mut op = json!({"digest":"fixture",
+        let op = json!({"digest":"fixture",
             "receipt":{"version":1,"method":"project.ensure","projectId":"busy","state":"admissionUnknown",
                 "hostId":id.host_id,"generation":id.generation,"requestId":request},
             "evidence":{"stage":"dispatchStarted","owner":{"kind":"host","hostId":id.host_id,"generation":id.generation},
                 "registration":project,"serviceId":&storage::digest(project.data_dir.as_os_str().as_encoded_bytes())[..24],
                 "previousService":null,"fingerprint":"requested"}});
         crate::records::write(&path,&op)?;
+        let before=crate::records::fixture::read(&path);
+        let lock=project.data_dir.join("service.lock");
+        let external=storage::open_private(&lock,false)?;
+        external.try_lock_exclusive()?;
         assert!(roots.retire().await.is_err());
+        assert!(!storage::available(&lock)?);
         assert!(!home.join("host/stop.json").exists());
-        let mut refusals=vec![];
-        for path in crate::records::list(&home.join("host/operations"))? {
-            let op:Value=crate::records::read(&path)?;
-            if op["receipt"]["blocker"]["blockerRequestId"]==request {refusals.push(op["receipt"].clone());}
-        }
-        assert_eq!(refusals.len(),1);
-        let stop=&refusals[0];
-        assert_eq!(stop["state"],"blocked");
-        assert_eq!(stop["blocker"]["blockerRequestId"],request);
-        assert_eq!(stop["blocker"]["generation"],id.generation);
+        assert_eq!(client.operation(&request).await?.unwrap()["state"],"admissionUnknown");
+        assert_eq!(crate::records::fixture::read(&path),before);
         assert!(!roots.receipt().exists());
         assert_eq!(client.list().await?.len(),1);
-        op["receipt"]["state"] = json!("blocked");
-        crate::records::write(&path,&op)?;
+        drop(external);
+        assert!(storage::available(&lock)?);
         let final_stop = client.stop(&Uuid::new_v4().to_string(),&id.generation,StopStrategy::IfIdle).await?;
         assert_eq!(final_stop["state"],"completed");
+        assert_eq!(crate::records::fixture::read(&path),before);
         assert!(matches!(task.await??,crate::HostExit::Stopped));
         Ok(())
     }).await
