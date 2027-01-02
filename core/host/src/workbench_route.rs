@@ -742,7 +742,7 @@ pub(super) async fn backend_command_for(
             &params,
         )?;
     }
-    host.admission()?;
+    let _execution = host.execution()?;
     let source = params["sourceId"]
         .as_str()
         .context("INVALID_PARAMS")?

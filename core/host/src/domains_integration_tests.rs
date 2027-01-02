@@ -477,9 +477,14 @@ async fn domains_journal_enforces_readonly_conflict_reject_known_unknown_and_gra
                     required_grant: crate::domains::schema::DomainGrant::Submit,
                     execution_identity: json!({"hostId":fixture.host.identity.host_id,"hostGeneration":fixture.host.identity.generation,"surface":"nativeDesktopLoopback"}),
                 };
-                admit_domain_mutation(&fixture.host, false, &key, &binding)
+                assert!(!fixture.host.stop_admission.busy());
+                let admission = admit_domain_mutation(&fixture.host, false, &key, &binding)
                     .await
                     .unwrap();
+                tokio::task::yield_now().await;
+                assert!(fixture.host.stop_admission.busy());
+                drop(admission);
+                assert!(!fixture.host.stop_admission.busy());
             }
 
             // Simulate Host restart on the same home directory!
