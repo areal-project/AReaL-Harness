@@ -7,16 +7,32 @@ import {
 } from "../app-shell/RightWorkbenchTabBar";
 import { NAV_ICON_SPRING, hoverRevealStyle } from "../ui-kit/AnimatedNavIcon";
 
-test("right workbench width helpers default files to ~620px and allow resizing up to 960px", () => {
-  expect(RIGHT_WORKBENCH_WIDTHS.files).toBe(620);
+test("right workbench width helpers unify all tabs to 540px, preserve user drag width, and allow resizing up to 960px", () => {
+  expect(RIGHT_WORKBENCH_WIDTHS.default).toBe(540);
+  expect(RIGHT_WORKBENCH_WIDTHS.files).toBe(540);
+  expect(RIGHT_WORKBENCH_WIDTHS.changes).toBe(540);
+  expect(RIGHT_WORKBENCH_WIDTHS.terminal).toBe(540);
+  expect(RIGHT_WORKBENCH_WIDTHS.browser).toBe(540);
+  expect(RIGHT_WORKBENCH_WIDTHS.side).toBe(540);
+  expect(RIGHT_WORKBENCH_WIDTHS.swarm).toBe(540);
   expect(RIGHT_WORKBENCH_WIDTHS.max).toBe(960);
-  expect(
-    computeRightWorkbenchDefaultWidth({
-      mode: "files",
-      expanded: false,
-      windowWidth: 1440,
-    }),
-  ).toBe(620);
+  for (const mode of ["files", "changes", "terminal", "browser", "side", "swarm", "plugin:demo"] as const) {
+    expect(
+      computeRightWorkbenchDefaultWidth({
+        mode,
+        expanded: false,
+        windowWidth: 1440,
+      }),
+    ).toBe(540);
+    expect(
+      computeRightWorkbenchDefaultWidth({
+        mode,
+        expanded: false,
+        windowWidth: 1440,
+        preferredWidth: 480,
+      }),
+    ).toBe(480);
+  }
   expect(
     computeRightWorkbenchDefaultWidth({
       mode: "files",
@@ -54,7 +70,7 @@ test("right workbench width helpers default files to ~620px and allow resizing u
   ).toBe(260);
 });
 
-test("unified right-pane tab bar switches modes, opens files at ~620px, expands, and shows Swarm only when enabled", async () => {
+test("unified right-pane tab bar switches modes with zero width jump, opens at 540px, expands, and shows Swarm only when enabled", async () => {
   const app = await open("./RightPaneWorkbenchProbe.tsx", {
     platform: "macos",
     width: 1440,
@@ -75,7 +91,7 @@ test("unified right-pane tab bar switches modes, opens files at ~620px, expands,
   await app.waitFor("id:workbench.tabbar");
   await app.waitFor("id:files.pane");
 
-  // Default files mode opens wide (~620px), includes Terminal tab, and Swarm tab is absent when not negotiated.
+  // Default unified width opens at 540px, includes Terminal tab, and Swarm tab is absent when not negotiated.
   expect(app.count("id:workbench.tab.files")).toBe(1);
   expect(app.count("id:workbench.tab.changes")).toBe(1);
   expect(app.count("id:workbench.tab.terminal")).toBe(1);
@@ -84,7 +100,7 @@ test("unified right-pane tab bar switches modes, opens files at ~620px, expands,
   expect(app.count("id:workbench.tab.swarm")).toBe(0);
   expect(app.accessibility("id:workbench.tab.files")?.selected).toBe(true);
   const initialWidth = app.layout("id:inspector.root")!.width;
-  expect(initialWidth).toBe(620);
+  expect(initialWidth).toBe(540);
   // Opening Explorer at 1440pt must keep the left sidebar visible alongside chat + Explorer.
   expect(app.layout("id:sidebar.root")!.width).toBeGreaterThan(0);
 
@@ -95,7 +111,7 @@ test("unified right-pane tab bar switches modes, opens files at ~620px, expands,
   await app.press("id:workbench.expand");
   await app.waitUntil(() => {
     const w = app.layout("id:inspector.root")?.width ?? 0;
-    return w >= 615 && w <= 625;
+    return w >= 535 && w <= 545;
   });
 
   // Clicking tabs switches cleanly between Changes, Browser, Side Chat, and Explorer.
@@ -561,4 +577,62 @@ test("retained Explorer waits for Swarm member open before listing or reading Gi
   expect(app.texts().some(t => /Could not list|Git status unavailable/.test(t))).toBe(false);
   await app.press("id:files.refresh");
   await app.waitUntil(() => reads() === "Member reads: list,status,list,status");
+});
+
+test("switching across Explorer -> Changes -> Terminal -> Browser -> Side Chat keeps strictly identical right-pane width (0pt jump) and preserves manual drag-resize", async () => {
+  const app = await open("./RightPaneWorkbenchProbe.tsx", {
+    platform: "macos",
+    width: 1440,
+    height: 900,
+    storage: { swarm: "on" },
+  });
+  await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
+
+  await app.press("id:workbench.toggle");
+  await app.waitFor("id:files.pane");
+
+  const expectedDefault = RIGHT_WORKBENCH_WIDTHS.default;
+  expect(app.layout("id:inspector.root")!.width).toBe(expectedDefault);
+
+  // Explorer internal split adapts cleanly inside the unified width: compact tree (~200-220pt) + flexible preview (>= 320pt), zero overlap/clipping.
+  const explorerTree = app.layout("id:files.explorerPanel")!;
+  const explorerPreview = app.layout("id:files.previewPanel")!;
+  expect(explorerTree.width).toBeGreaterThanOrEqual(200);
+  expect(explorerTree.width).toBeLessThanOrEqual(220);
+  expect(explorerPreview.width).toBeGreaterThanOrEqual(320);
+  expect(explorerTree.x + explorerTree.width).toBeLessThanOrEqual(explorerPreview.x + 1);
+  expect(explorerTree.clipped).toBe(false);
+  expect(explorerPreview.clipped).toBe(false);
+
+  const tabs: ReadonlyArray<{ tab: string; ready: string }> = [
+    { tab: "id:workbench.tab.changes", ready: "id:review.pane" },
+    { tab: "id:workbench.tab.terminal", ready: "id:terminal.pane" },
+    { tab: "id:workbench.tab.browser", ready: "id:browser.pane" },
+    { tab: "id:workbench.tab.side", ready: "id:side.pane" },
+    { tab: "id:workbench.tab.swarm", ready: "id:swarm.sidecar" },
+    { tab: "id:workbench.tab.files", ready: "id:files.pane" },
+  ];
+
+  // Every tab switch must preserve the exact same right-pane width (0pt delta).
+  for (const step of tabs) {
+    await app.press(step.tab);
+    await app.waitFor(step.ready);
+    expect(app.layout("id:inspector.root")!.width).toBe(expectedDefault);
+  }
+
+  // Collapse left sidebar so only the Right Workbench resize handle is present, then manually drag-resize it.
+  await app.press("id:sidebar.collapse");
+  await app.waitFor("id:sidebar.expand");
+  expect(app.layout("id:inspector.root")!.width).toBe(expectedDefault);
+
+  await app.drag("label:Resize panel", { x: -100 });
+  const draggedWidth = app.layout("id:inspector.root")!.width;
+  expect(draggedWidth).toBeGreaterThan(expectedDefault);
+
+  // Switching across every right-pane tab preserves the manually dragged width with 0pt jump!
+  for (const step of tabs) {
+    await app.press(step.tab);
+    await app.waitFor(step.ready);
+    expect(app.layout("id:inspector.root")!.width).toBe(draggedWidth);
+  }
 });

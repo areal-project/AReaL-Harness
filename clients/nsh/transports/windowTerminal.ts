@@ -160,7 +160,17 @@ export function terminalWindow(
             receipt: Fields;
             admissionState: string;
             submissionUnknown: boolean;
+            code?: string;
+            reason?: string;
+            message?: string;
           }>(socket, "manage.command", params, commandId);
+          if (
+            result.commandId === commandId &&
+            result.admissionState === "rejected" &&
+            result.submissionUnknown === false
+          ) {
+            throw hostRpcError("manage.command", result);
+          }
           if (
             result.commandId !== commandId ||
             result.admissionState !== "accepted" ||
@@ -179,7 +189,13 @@ export function terminalWindow(
           if ((error as { rpcError?: boolean }).rpcError) throw error;
           disconnect();
           if (!closed && params.operation === "processStart") {
-            const proof = await read<{ confirmed: boolean; result?: Fields }>({
+            const proof = await read<{
+              confirmed: boolean;
+              admissionState?: string;
+              rejected?: boolean;
+              error?: Fields | string | null;
+              result?: Fields | null;
+            }>({
               projectId,
               threadId: params.threadId,
               requestId: commandId,
@@ -187,6 +203,24 @@ export function terminalWindow(
               operation: "processSubmission",
             });
             if (proof.confirmed && proof.result?.id) return proof.result;
+            const confirmedRejected =
+              proof.confirmed &&
+              proof.result?.closed !== false &&
+              (proof.admissionState === "rejected" ||
+                proof.rejected === true ||
+                (proof.error !== undefined && proof.error !== null) ||
+                proof.result === null);
+            if (confirmedRejected) {
+              const errorCode =
+                typeof proof.error === "object" && proof.error && typeof proof.error.code === "string"
+                  ? proof.error.code
+                  : "COMMAND_FAILED";
+              throw hostRpcError("manage.command", {
+                code: errorCode,
+                commandId,
+                submissionUnknown: false,
+              });
+            }
           }
           throw error;
         }

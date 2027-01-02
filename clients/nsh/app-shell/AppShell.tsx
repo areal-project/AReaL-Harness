@@ -2443,8 +2443,8 @@ export function AppShell(props: AppShellProps) {
     !draftTarget() &&
     (!swarmVisible() || swarmAvailable());
   const inspectorMeasuredWidth = signal<number | undefined>(undefined);
+  const inspectorPreferredWidth = signal<number | null>(null);
   effect(() => {
-    inspectorMode();
     inspectorExpanded();
     swarmPatchVisible();
     inspectorVisible();
@@ -2463,6 +2463,7 @@ export function AppShell(props: AppShellProps) {
       windowWidth: windowState()?.contentBounds.size.width ?? 1120,
       swarmWide: swarmPatchVisible(),
       demo: props.demo,
+      preferredWidth: inspectorPreferredWidth(),
     });
 
   const sidebarFitsWithInspector = () =>
@@ -4156,8 +4157,21 @@ export function AppShell(props: AppShellProps) {
         maxSize={inspectorMaxWidth()}
         visible={inspectorVisible()}
         onResize={(event) => {
-          if (inspectorVisible()) {
-            inspectorMeasuredWidth.set(Math.max(RIGHT_WORKBENCH_WIDTHS.min, Math.round(event.size)));
+          if (!inspectorVisible()) return;
+          const next = Math.max(
+            RIGHT_WORKBENCH_WIDTHS.min,
+            Math.min(RIGHT_WORKBENCH_WIDTHS.max, Math.round(event.size)),
+          );
+          inspectorMeasuredWidth.set(next);
+          if (props.demo || inspectorExpanded() || swarmPatchVisible()) return;
+          const currentTarget = Math.min(inspectorDefaultWidth(), inspectorMaxWidth());
+          const currentPreferred = inspectorPreferredWidth();
+          // 仅当不是受窄窗上限被动夹紧时记录用户拖拽宽度，切页签与放宽窗口时无缝保留。
+          if (next === currentTarget && currentPreferred !== null && currentPreferred > next) {
+            return;
+          }
+          if (next !== currentTarget || currentPreferred !== null) {
+            inspectorPreferredWidth.set(next);
           }
         }}
         style={
@@ -4191,7 +4205,9 @@ export function AppShell(props: AppShellProps) {
                 pinned={rightPanePinned}
                 expanded={inspectorExpanded}
                 swarmPatchVisible={swarmPatchVisible}
-                panelWidth={() => Math.min(inspectorDefaultWidth(), inspectorMaxWidth())}
+                panelWidth={() =>
+                  inspectorMeasuredWidth() ?? Math.min(inspectorDefaultWidth(), inspectorMaxWidth())
+                }
                 pluginTabs={resolvedPluginSlots.rightPaneTabs.map((tab) => ({
                   slotKey: tab.slotKey,
                   iconName: tab.iconName,

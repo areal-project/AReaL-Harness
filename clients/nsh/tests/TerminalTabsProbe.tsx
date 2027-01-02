@@ -4,6 +4,7 @@ import { Button } from "nsh-longbridge";
 import { Window } from "nsh/desktop";
 import { TerminalPane } from "../features/terminal/TerminalPane";
 import { WindowFocusGuard } from "../shared/focusGuard";
+import { hostRpcError } from "../shared/hostRpcError";
 
 mount(() => {
   const project = signal("p");
@@ -36,6 +37,22 @@ mount(() => {
     return {
       async call(operation: string, raw: string) {
         if (operation === "processSubmission") {
+          if (await Storage.getItem("checkResourceUnavailable")) {
+            record("checkUnavailable");
+            throw hostRpcError("manage.read", { code: "RESOURCE_UNAVAILABLE" });
+          }
+          if (await Storage.getItem("checkConfirmedRejected")) {
+            record("checkRejected");
+            return JSON.stringify({
+              confirmed: true,
+              admissionState: "rejected",
+              error: { code: "RESOURCE_UNAVAILABLE" },
+            });
+          }
+          if (await Storage.getItem("checkLive")) {
+            record("checkLive");
+            return '{"confirmed":true,"result":{"closed":false}}';
+          }
           if (await Storage.getItem("holdCheck") && checks++ === 1) {
             record("checking");
             await new Promise<void>(resolve => { releaseCheck = resolve; });
@@ -59,8 +76,15 @@ mount(() => {
         }
         if (operation === "processStart") {
           id = ++next;
-          if (id === 1) firstRequest = JSON.parse(raw).requestId;
-          record((JSON.parse(raw).projectId === "p" ? "start" : "other") + id);
+          const req = JSON.parse(raw);
+          if (id === 1) firstRequest = req.requestId;
+          record((req.projectId === "p" ? "start" : "other") + id);
+          if (id === 1 && await Storage.getItem("throwResourceUnavailable")) {
+            throw hostRpcError("manage.command", {
+              code: "RESOURCE_UNAVAILABLE",
+              commandId: req.requestId,
+            });
+          }
           if (id === 1 && await Storage.getItem("unknown")) return '{"startRejected":"SUBMISSION_UNKNOWN"}';
           if (id === 1 && await Storage.getItem("hold")) {
             await new Promise<void>(resolve => { firstReady = resolve; });
@@ -86,7 +110,7 @@ mount(() => {
       async close() {
         end?.();
         if (id === 1) {
-          if (await Storage.getItem("reject")) return;
+          if (await Storage.getItem("reject") || await Storage.getItem("throwResourceUnavailable")) return;
           if (await Storage.getItem("unknown")) {
             if (await Storage.getItem("retrySettle")) {
               record("pending");

@@ -663,6 +663,24 @@ test("terminal forwards settled service rejections and preserves uncertain start
   }
 });
 
+test("workbenchWrite classifies settled RESOURCE_UNAVAILABLE without submissionUnknown as definite rejection", async t => {
+  const ticket = { principal: "local-desktop", localCapabilities: ["nativeDesktopV2"] };
+  const handshake = { ...hello, writeMethods: [...hello.writeMethods, "manage.read"] };
+  const { host } = await transport(t, ticket, undefined, handshake,
+    frame => frame.method === "manage.command" && { code: "RESOURCE_UNAVAILABLE", commandId: frame.commandId });
+  let pending = null;
+  const store = {
+    async getItem() { return pending; },
+    async setItem(_, id) { pending = id; },
+    async removeItem() { pending = null; },
+  };
+  const session = new Session(store, "terminal", { projectId: "project", threadId: "t" },
+    () => windowChannel(host), () => {}, () => {});
+  t.after(() => session.stop());
+  await assert.rejects(session.start(), { code: "RESOURCE_UNAVAILABLE" });
+  assert.equal(pending, null);
+});
+
 for (const native of [false, true]) {
   test(`terminal profile denial and unknown start via ${native ? "nativeDesktop" : "workbenchWrite"}`, async t => {
     for (const submissionUnknown of [true, false]) {

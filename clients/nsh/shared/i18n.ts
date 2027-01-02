@@ -1963,6 +1963,7 @@ const zhCN = {
   "Clear search": "清空搜索",
   "Re-verify": "重新校验",
   "Retry starting terminal": "重试创建终端",
+  "Start new terminal": "启动新终端",
   "Work outside a project": "不在项目中工作",
   "Open a project (optional)": "打开项目（可选）",
   "Worktree settings": "工作树设置",

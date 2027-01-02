@@ -37,15 +37,18 @@ const PLUGIN_TAB_ICONS: Readonly<Record<string, string>> = {
   Users,
 };
 
+const RIGHT_WORKBENCH_DEFAULT_WIDTH = 540;
+
 export const RIGHT_WORKBENCH_WIDTHS = {
   // 三栏并排时为主对话保留 524pt（紧栏 12pt 内边距下输入卡恒 >= 500pt，确保权限与模型控件零重叠），由右侧工作台弹性让位而不挤掉左侧栏。
   minChat: 524,
-  files: 620,
-  changes: 460,
-  terminal: 460,
-  browser: 460,
-  side: 460,
-  swarm: 520,
+  default: RIGHT_WORKBENCH_DEFAULT_WIDTH,
+  files: RIGHT_WORKBENCH_DEFAULT_WIDTH,
+  changes: RIGHT_WORKBENCH_DEFAULT_WIDTH,
+  terminal: RIGHT_WORKBENCH_DEFAULT_WIDTH,
+  browser: RIGHT_WORKBENCH_DEFAULT_WIDTH,
+  side: RIGHT_WORKBENCH_DEFAULT_WIDTH,
+  swarm: RIGHT_WORKBENCH_DEFAULT_WIDTH,
   expanded: 820,
   min: 260,
   max: 960,
@@ -57,6 +60,7 @@ export function computeRightWorkbenchDefaultWidth(options: {
   windowWidth: number;
   swarmWide?: boolean;
   demo?: boolean;
+  preferredWidth?: number | null;
 }): number {
   if (options.demo) return 340;
   if (options.mode === "swarm" && options.swarmWide) {
@@ -68,10 +72,13 @@ export function computeRightWorkbenchDefaultWidth(options: {
       Math.min(RIGHT_WORKBENCH_WIDTHS.expanded, options.windowWidth - RIGHT_WORKBENCH_WIDTHS.minChat),
     );
   }
-  if (options.mode.startsWith("plugin:")) {
-    return RIGHT_WORKBENCH_WIDTHS.side;
+  if (typeof options.preferredWidth === "number" && Number.isFinite(options.preferredWidth)) {
+    return Math.max(
+      RIGHT_WORKBENCH_WIDTHS.min,
+      Math.min(RIGHT_WORKBENCH_WIDTHS.max, Math.round(options.preferredWidth)),
+    );
   }
-  return RIGHT_WORKBENCH_WIDTHS[options.mode as BuiltinRightWorkbenchMode];
+  return RIGHT_WORKBENCH_WIDTHS.default;
 }
 
 export function computeRightWorkbenchMaxWidth(options: {
@@ -177,7 +184,7 @@ export function RightWorkbenchTabBar(props: RightWorkbenchTabBarProps) {
   const measuredWidth = signal(0);
   const availableWidth = () => {
     const measured = measuredWidth();
-    return measured > 0 ? measured : (props.panelWidth?.() ?? RIGHT_WORKBENCH_WIDTHS.browser);
+    return measured > 0 ? measured : (props.panelWidth?.() ?? RIGHT_WORKBENCH_WIDTHS.default);
   };
   const isNarrow = () => availableWidth() < 304;
 

@@ -1,3 +1,5 @@
+import { settledReceiptError } from "../../shared/hostRpcError";
+
 type Target = { projectId: string; threadId: string };
 type Request = Target & { requestId: string };
 type RetrySettlement = () => Promise<void>;
@@ -163,6 +165,17 @@ function clearRequest(store: Store, key: string, requestId: string) {
   });
 }
 
+export function discardPendingRequest(store: Store, key: string): Promise<void> {
+  return update(key, async () => {
+    await store.removeItem(key);
+    terminalOwners.delete(key);
+  });
+}
+
+export function hasPendingOwnerSettlement(key: string): boolean {
+  return Boolean(terminalOwners.get(key)?.retry);
+}
+
 export async function reconcile(
   store: Store,
   key: string,
@@ -207,7 +220,18 @@ export async function reconcile(
       if (raw === null || signal?.aborted) break;
       const receipt = JSON.parse(raw);
       if (receipt.confirmed === true && receipt.result?.closed === false) onLive?.();
-      if (receipt.confirmed === true && receipt.result?.closed === true && receipt.result.cleanupConfirmed !== false)
+      const confirmedClosed =
+        receipt.confirmed === true &&
+        receipt.result?.closed === true &&
+        receipt.result.cleanupConfirmed !== false;
+      const confirmedNoProcess =
+        receipt.confirmed === true &&
+        receipt.result?.closed !== false &&
+        (receipt.admissionState === "rejected" ||
+          receipt.rejected === true ||
+          (receipt.error !== undefined && receipt.error !== null) ||
+          receipt.result === null);
+      if (confirmedClosed || confirmedNoProcess)
         return await clearRequest(store, key, requestId);
     }
     return false;
@@ -243,6 +267,20 @@ const rejectedCodes = new Map([
   ["COMMAND_FAILED", "Could not start terminal"],
   ["SUBMISSION_UNKNOWN", "Terminal result needs reconciliation"],
 ]);
+
+const unavailableStartCodes = new Set([
+  "RESOURCE_UNAVAILABLE",
+  "RESYNC_REQUIRED",
+  "CORE_EXPLICITLY_STOPPED",
+  "CORE_CONNECTION_TIMEOUT",
+]);
+
+export function settledStartRejectionCode(code?: string): string {
+  if (!code || code === "SUBMISSION_UNKNOWN") return "COMMAND_FAILED";
+  if (rejectedCodes.has(code)) return code;
+  if (unavailableStartCodes.has(code)) return "RESOURCE_UNAVAILABLE";
+  return "COMMAND_FAILED";
+}
 
 const diagnoses = new Map([
   ["SOCKET_UNAVAILABLE", "Cannot connect to the local Host"],
@@ -372,7 +410,26 @@ export class Session {
     const lease: Partial<Lease> & Record<string, unknown> = await this.rpc("processStart", {
       terminal: true,
       tty: true,
-    }).catch(() => ({ startRejected: "SUBMISSION_UNKNOWN" }));
+    }).catch((error) => {
+      if (error instanceof StartRejected) {
+        return { startRejected: error.code };
+      }
+      const failure = error as {
+        notDispatched?: boolean;
+        submissionUnknown?: boolean;
+        code?: string;
+      } | undefined;
+      if (failure?.notDispatched === true) {
+        return { startRejected: "NOT_SENT" };
+      }
+      if (
+        (failure?.submissionUnknown === false && failure.code !== "SUBMISSION_UNKNOWN") ||
+        settledReceiptError(error, requestId)
+      ) {
+        return { startRejected: settledStartRejectionCode(failure?.code) };
+      }
+      return { startRejected: "SUBMISSION_UNKNOWN" };
+    });
     if (lease?.startRejected !== undefined) {
       const error = rejection(lease);
       if (error.code !== "SUBMISSION_UNKNOWN") await clearRequest(this.store, this.key, requestId);
