@@ -33,6 +33,7 @@ export function StatusPill(props: { label: string; tone?: PillTone }) {
         paddingTop: tokens.spacing.xs,
         paddingBottom: tokens.spacing.xs,
         borderRadius: tokens.radius.sm,
+        borderCurve: tokens.cornerCurve,
         backgroundColor: pillColors(colorScheme(), props.tone ?? "neutral").bg,
         borderWidth: line().width,
         borderColor: pillColors(colorScheme(), props.tone ?? "neutral").border,
@@ -187,6 +188,7 @@ export function MetricRow(props: { label: string; value: string; hint?: string }
       style={{
         padding: tokens.spacing.sm,
         borderRadius: tokens.radius.sm,
+        borderCurve: tokens.cornerCurve,
         backgroundColor: surfacePalette(colorScheme()).surfaceElevated,
         borderWidth: line().width,
         borderColor: line().resting,

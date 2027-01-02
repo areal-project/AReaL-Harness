@@ -2,6 +2,7 @@ import { cleanup, mount, platform, signal } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { SessionBridge } from "areal-nsh-native";
 import { WINDOW_BACKDROP } from "./ui-kit/design";
+import { transparentNavigation } from "./ui-kit/material";
 import { MermaidProvider } from "./features/chat/MermaidProvider";
 import { DesktopShell } from "./app-shell/DesktopShell";
 import { createHostNoticeGate } from "./app-shell/notifications";
@@ -103,6 +104,7 @@ mount(() => {
       title="AReaL Harness"
       titleBar={{ style: "hidden", height: 46, controlsOffset: { x: 14, y: 15 } }}
       backdrop={WINDOW_BACKDROP}
+      transparent={transparentNavigation()}
       defaultSize={{ width: 1440, height: 900 }}
       minSize={{ width: 840, height: 620 }}
     >

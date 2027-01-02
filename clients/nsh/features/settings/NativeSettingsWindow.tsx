@@ -45,7 +45,7 @@ import {
   sidebarSurfaceTint,
 } from "../../ui-kit/design";
 import { layerStack } from "../../ui-kit/layerStack";
-import { materialPalette } from "../../ui-kit/material";
+import { materialPalette, transparentNavigation } from "../../ui-kit/material";
 import { hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import type { ShellHostAdapter } from "../chat/types";
 import type { ScopedAppearancePreference } from "./settingsController";
@@ -432,7 +432,7 @@ export function NativeSettingsView(props: NativeSettingsViewProps) {
   return (
     <View
       testID="native.settings.shell"
-      class="flex-1 flex-row bg-background"
+      class={transparentNavigation() ? "flex-1 flex-row" : "flex-1 flex-row bg-background"}
     >
       <View
         testID="settings.shell.nav"
@@ -895,6 +895,7 @@ export function NativeSettingsWindow(props: NativeSettingsWindowProps) {
       title={settingsCopy(uiLocale()).windowTitle}
       titleBar={NATIVE_SETTINGS_WINDOW_TITLE_BAR}
       backdrop={WINDOW_BACKDROP}
+      transparent={transparentNavigation()}
       defaultSize={{ width: 1080, height: 760 }}
       defaultPosition="center"
       minSize={NATIVE_SETTINGS_WINDOW_MIN_SIZE}

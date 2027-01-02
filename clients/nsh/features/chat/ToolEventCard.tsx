@@ -695,6 +695,7 @@ function ToolBodyContent(props: {
           <View
             style={{
               borderRadius: tokens.radius.sm,
+              borderCurve: tokens.cornerCurve,
               borderWidth: 1,
               borderColor: notice.border,
               backgroundColor: notice.bg,

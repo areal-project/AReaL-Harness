@@ -628,6 +628,7 @@ function ApprovalCardView(props: {
                   role="status"
                   style={{
                     borderRadius: tokens.radius.sm,
+                    borderCurve: tokens.cornerCurve,
                     borderWidth: 1,
                     borderColor: notice.border,
                     backgroundColor: notice.bg,
@@ -653,6 +654,7 @@ function ApprovalCardView(props: {
                 <View
                   style={{
                     borderRadius: tokens.radius.sm,
+                    borderCurve: tokens.cornerCurve,
                     borderWidth: 1,
                     borderColor: palette.border,
                     backgroundColor: palette.surfaceElevated,
@@ -675,6 +677,7 @@ function ApprovalCardView(props: {
                     <View
                       style={{
                         borderRadius: tokens.radius.sm,
+                        borderCurve: tokens.cornerCurve,
                         borderWidth: 1,
                         borderColor: palette.border,
                         backgroundColor: palette.surfaceElevated,
@@ -717,6 +720,7 @@ function ApprovalCardView(props: {
                 <View
                   style={{
                     borderRadius: tokens.radius.sm,
+                    borderCurve: tokens.cornerCurve,
                     borderWidth: 1,
                     borderColor: palette.border,
                     backgroundColor: palette.surfaceElevated,
@@ -763,6 +767,7 @@ function ApprovalCardView(props: {
                   <View
                     style={{
                       borderRadius: tokens.radius.sm,
+                      borderCurve: tokens.cornerCurve,
                       borderWidth: 1,
                       borderColor: palette.border,
                       backgroundColor: palette.bg,
@@ -922,6 +927,7 @@ function BrowserApprovalPreview(props: {
       testID="decision.approval.browserPreview"
       style={{
         borderRadius: tokens.radius.sm,
+        borderCurve: tokens.cornerCurve,
         borderWidth: 1,
         borderColor: palette.border,
         backgroundColor: palette.surfaceElevated,

@@ -64,43 +64,63 @@ export function materialPalette(
   };
 }
 
-/** Longbridge menus retain their own defaults unless the caller requests a specific finish. */
-type FloatingMaterial = "popover" | "opaquePopover" | "modal" | "elevated" | "outlined" | "native";
+/** Shared material finishes for unified floating overlays and popovers. */
+export type FloatingMaterial = "popover" | "opaquePopover" | "modal" | "elevated" | "outlined" | "native";
+
+/** NSH 0.12.0 Apple Liquid Glass material & pre-macOS 26 backdrop blur fallback. */
+export const FLOATING_GLASS_EFFECT = "regular" as const;
+export const FLOATING_BACKDROP_FILTER = "blur(24px)" as const;
 
 export function floatingMaterialStyle(
   scheme: "light" | "dark",
   material: FloatingMaterial = "popover",
 ): ViewStyle {
-  if (material === "native") return {};
   const palette = surfacePalette(scheme);
   const line = hairlineTokens(scheme);
   const shadows = surfaceShadows(scheme);
+  const glass: ViewStyle = transparentNavigation()
+    ? {
+        glassEffect: FLOATING_GLASS_EFFECT,
+        backdropFilter: FLOATING_BACKDROP_FILTER,
+      }
+    : {};
+  const translucent = (hex: string) =>
+    transparentNavigation() ? withHexAlpha(hex, MATERIAL_TOKENS.floatingAlpha) : hex;
+
   switch (material) {
-    case "outlined":
+    case "opaquePopover":
       return {
         backgroundColor: palette.popoverBg,
-        borderColor: palette.border,
-        borderWidth: tokens.border.standard,
-      };
-    case "elevated":
-      return {
-        backgroundColor: palette.surfaceElevated,
-        borderColor: palette.borderStrong,
-        borderWidth: tokens.border.standard,
+        borderCurve: tokens.cornerCurve,
+        borderWidth: line.width,
+        borderColor: line.strong,
+        boxShadow: [...shadows.popover],
       };
     case "modal":
       return {
-        backgroundColor: palette.modalBg,
+        ...glass,
+        backgroundColor: translucent(palette.modalBg),
+        borderCurve: tokens.cornerCurve,
         borderWidth: line.width,
         borderColor: line.strong,
         boxShadow: [...shadows.modal],
       };
-    case "opaquePopover":
+    case "elevated":
+      return {
+        ...glass,
+        backgroundColor: translucent(palette.surfaceElevated),
+        borderCurve: tokens.cornerCurve,
+        borderWidth: line.width,
+        borderColor: line.strong,
+        boxShadow: [...shadows.popover],
+      };
+    case "outlined":
+    case "native":
     case "popover":
       return {
-        backgroundColor: material === "popover" && transparentNavigation()
-          ? withHexAlpha(palette.popoverBg, MATERIAL_TOKENS.floatingAlpha)
-          : palette.popoverBg,
+        ...glass,
+        backgroundColor: translucent(palette.popoverBg),
+        borderCurve: tokens.cornerCurve,
         borderWidth: line.width,
         borderColor: line.strong,
         boxShadow: [...shadows.popover],

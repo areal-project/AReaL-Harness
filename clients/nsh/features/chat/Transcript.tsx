@@ -1198,7 +1198,7 @@ export function Transcript(props: {
         {...(props.advanced ? { header: () => props.snapshot().turns.length ? inheritedHeader() : null } : {})}
         initialScrollAtEnd
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 0 }}
-        fadingEdgeLength={{ start: EDGE_FADE.start, end: 0 }}
+        fadingEdgeLength={EDGE_FADE}
         onViewableItemsChange={(info) => {
           if (transport && !transport.getConnectionState().readOnly) {
             const visible = new Map<string, number>();
