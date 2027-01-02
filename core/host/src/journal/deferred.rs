@@ -106,6 +106,59 @@ pub(crate) struct Row {
     pub cancel_requested: bool,
     settled_at: Option<u64>,
 }
+// The V1 row is redacted on settlement. Keep the original envelope (including
+// attachment URLs and the request fence) only in the same private Host DB.
+pub(super) enum Protection {
+    Retain(Box<Row>),
+    Received(Key, String),
+}
+pub(super) fn protect(tx: &rusqlite::Connection, changes: &[Protection]) -> Result<()> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS deferred_protected_inputs(
+          project TEXT NOT NULL, principal TEXT NOT NULL, command_id TEXT NOT NULL,
+          semantic_digest TEXT NOT NULL, original BLOB NOT NULL, content_verified INTEGER NOT NULL,
+          PRIMARY KEY(project,principal,command_id)) STRICT;",
+    )?;
+    for change in changes {
+        match change {
+            Protection::Retain(row) => {
+                let k = &row.key;
+                // An older Host may already have erased the input. Record that
+                // gap without ever replacing an existing protected original.
+                let inserted = tx.execute(
+                    "INSERT INTO deferred_protected_inputs VALUES(?,?,?,?,?,?)
+                     ON CONFLICT(project,principal,command_id) DO NOTHING",
+                    rusqlite::params![
+                        k.execution_project_id,
+                        k.principal,
+                        k.command_id.to_string(),
+                        row.semantic_digest,
+                        serde_json::to_vec(row)?,
+                        row.input.is_some()
+                    ],
+                )?;
+                ensure!(inserted == 1 || row.input.is_none(), "COMMAND_CONFLICT");
+            }
+            Protection::Received(k, digest) => {
+                tx.execute(
+                    "DELETE FROM deferred_protected_inputs
+                    WHERE project=? AND principal=? AND command_id=? AND semantic_digest=?",
+                    rusqlite::params![
+                        k.execution_project_id,
+                        k.principal,
+                        k.command_id.to_string(),
+                        digest
+                    ],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) enum Action {
     Submit(Box<Input>),
     Read,
@@ -533,6 +586,7 @@ impl Store {
         );
         self.recover(&record)?;
         let mut changed = false;
+        let mut changes = Vec::new();
         for row in &mut record.deferred_send_v1 {
             ensure!(
                 row.key.execution_project_id == record.project_id
@@ -563,6 +617,9 @@ impl Store {
             if !row.pending() {
                 continue;
             }
+            if matches!(row.phase, Phase::Dispatching | Phase::Unknown) {
+                changes.push(Protection::Retain(Box::new(row.clone())));
+            }
             row.owner = self.epoch.clone();
             changed = true;
             match row.phase {
@@ -584,7 +641,7 @@ impl Store {
                 .revision
                 .checked_add(1)
                 .context("journal revision exhausted")?;
-            self.store_record_cold(path, &record)?;
+            write_record_with_stamp(path, &record, &changes)?;
         }
         self.demand.publish(
             &record.project_id,
@@ -653,6 +710,7 @@ impl Store {
             .checked_add(1)
             .context("journal revision exhausted")?;
         ensure!(revision <= MAX_COUNTER, "journal revision exhausted");
+        let mut changes = Vec::new();
         let row = if let Some(row) = record.deferred_send_v1.iter_mut().find(|r| {
             r.key.principal == key.principal
                 && r.key.execution_project_id == *project
@@ -679,7 +737,21 @@ impl Store {
                         self.epoch == row.owner || !row.pending(),
                         "COMMAND_CONFLICT"
                     );
-                    row.advance(action, now)?
+                    let original = row.clone();
+                    let changed = row.advance(action, now)?;
+                    match row.phase {
+                        Phase::Unknown | Phase::Rejected { .. } if original.input.is_some() => {
+                            changes.push(Protection::Retain(Box::new(original)))
+                        }
+                        Phase::Accepted { .. } if matches!(original.phase, Phase::Unknown) => {
+                            changes.push(Protection::Received(
+                                key.clone(),
+                                row.semantic_digest.clone(),
+                            ))
+                        }
+                        _ => {}
+                    }
+                    changed
                 }
             };
             if !changed {
@@ -739,7 +811,7 @@ impl Store {
         record.revision = revision;
         let demand = Demand::summary(&record);
         let routes = Route::collect(&record);
-        self.store_record_owned(&self.record_path(project)?, record)?;
+        self.store_record_with(&self.record_path(project)?, record, &changes)?;
         self.demand.publish(project, demand, routes);
         self.demand.notify(&row);
         Ok(row)

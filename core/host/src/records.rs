@@ -114,9 +114,17 @@ pub(crate) fn write(path: &Path, v: &impl Serialize) -> Result<()> {
     put(path, v).map(|_| ())
 }
 pub(crate) fn put(path: &Path, v: &impl Serialize) -> Result<i64> {
+    put_with(path, v, |_| Ok(()))
+}
+pub(crate) fn put_with(
+    path: &Path,
+    v: &impl Serialize,
+    before: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<i64> {
     let (db, kind, name) = key(path)?;
     let bytes = serde_json::to_vec(v)?;
     let tx = db.unchecked_transaction()?;
+    before(&tx)?;
     let modified = store(&tx, kind, name, &bytes, now())?;
     tx.commit()?;
     Ok(modified)

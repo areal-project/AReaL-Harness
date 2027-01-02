@@ -752,3 +752,132 @@ async fn deferred_sequence_survives_clock_rollback_and_receipt_updates() -> Resu
     assert_eq!(second.stored_at_ms, future + 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn deferred_private_original_survives_crash_and_atomic_write_failure() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let db = crate::host_db::open(&root.path().join("host"))?;
+    let k = key();
+    let Submit(mut input) = submit("unsent original") else {
+        unreachable!()
+    };
+    input.params.attachments = Some(serde_json::from_value(json!([
+        {"url":"areal://blob/keep-me","name":"original.txt","mimeType":"text/plain"}
+    ]))?);
+    let stored = journal.deferred(&k, Submit(input)).await?;
+    let claim = journal.deferred(&k, Claim(stored.receipt_sequence)).await?;
+    let binding = fence();
+    let token = binding.ownership_token;
+    let dispatch = journal
+        .deferred(&k, Dispatch(claim.receipt_sequence, binding))
+        .await?;
+    db.execute_batch(
+        "CREATE TRIGGER fail_redaction BEFORE UPDATE ON host_journal
+        WHEN NEW.kind='journals/records' BEGIN SELECT RAISE(ABORT,'redaction failed'); END;",
+    )?;
+    assert!(
+        journal
+            .deferred(&k, Finish(Completion::Dispatched(token), Phase::Unknown))
+            .await
+            .is_err()
+    );
+    let failed = Journal::new(root.path())?;
+    assert!(failed.deferred(&k, Read).await.is_err());
+    let original = journal.deferred(&k, Read).await?;
+    assert_eq!(json!(original), json!(dispatch));
+    db.execute_batch("DROP TRIGGER fail_redaction")?;
+    failed.native_revision("healthy").await?;
+    let restarted = Journal::new(root.path())?;
+    let unknown = restarted.deferred(&k, Read).await?;
+    assert!(unknown.input.is_none() && matches!(unknown.phase, Phase::Unknown));
+    let protected = || -> Result<Value> {
+        let bytes: Vec<u8> = db.query_row(
+            "SELECT original FROM deferred_protected_inputs WHERE command_id=? AND content_verified=1",
+            [k.command_id.to_string()], |r| r.get(0))?;
+        Ok(serde_json::from_slice(&bytes)?)
+    };
+    assert_eq!(protected()?, json!(dispatch));
+    restarted.deferred(&k, Cancel).await?;
+    let next = Journal::new(root.path())?;
+    assert_eq!(protected()?, json!(dispatch));
+    next.deferred(
+        &k,
+        Finish(
+            Completion::Dispatched(token),
+            Phase::Accepted {
+                target: Target::TurnId("received".into()),
+            },
+        ),
+    )
+    .await?;
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM deferred_protected_inputs", [], |r| {
+            r.get::<_, i64>(0)
+        })?,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn deferred_runtime_failure_retains_input_and_legacy_unknown_never_invents_it() -> Result<()>
+{
+    let root = tempfile::tempdir()?;
+    let journal = Journal::new(root.path())?;
+    let db = crate::host_db::open(&root.path().join("host"))?;
+    let k = key();
+    let stored = journal.deferred(&k, submit("keep")).await?;
+    journal
+        .deferred(
+            &k,
+            Finish(
+                Completion::BeforeDispatch(stored.receipt_sequence),
+                Phase::rejected("EXPIRED"),
+            ),
+        )
+        .await?;
+    let original: Vec<u8> =
+        db.query_row("SELECT original FROM deferred_protected_inputs", [], |r| {
+            r.get(0)
+        })?;
+    assert_eq!(serde_json::from_slice::<Value>(&original)?, json!(stored));
+    let k = key();
+    let stored = journal.deferred(&k, submit("lost in old version")).await?;
+    let claim = journal.deferred(&k, Claim(stored.receipt_sequence)).await?;
+    let binding = fence();
+    let token = binding.ownership_token;
+    let dispatch = journal
+        .deferred(&k, Dispatch(claim.receipt_sequence, binding))
+        .await?;
+    let unknown = journal
+        .deferred(&k, Finish(Completion::Dispatched(token), Phase::Unknown))
+        .await?;
+    let id = k.command_id.to_string();
+    let original: Vec<u8> = db.query_row(
+        "SELECT original FROM deferred_protected_inputs WHERE command_id=?",
+        [&id],
+        |r| r.get(0),
+    )?;
+    assert_eq!(serde_json::from_slice::<Value>(&original)?, json!(dispatch));
+    db.execute(
+        "DELETE FROM deferred_protected_inputs WHERE command_id=?",
+        [&id],
+    )?;
+    let reopened = Journal::new(root.path())?;
+    let legacy = reopened.deferred(&k, Read).await?;
+    assert!(matches!(legacy.phase, Phase::Unknown) && legacy.input.is_none());
+    let evidence: Vec<u8> = db.query_row(
+        "SELECT original FROM deferred_protected_inputs WHERE command_id=? AND content_verified=0",
+        [&id],
+        |r| r.get(0),
+    )?;
+    assert_eq!(serde_json::from_slice::<Value>(&evidence)?, json!(unknown));
+    assert!(
+        reopened
+            .deferred(&k, Claim(legacy.receipt_sequence))
+            .await
+            .is_err()
+    );
+    Ok(())
+}
