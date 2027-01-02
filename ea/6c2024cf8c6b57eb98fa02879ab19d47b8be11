@@ -1,0 +1,25 @@
+clients/nsh/features/diff/Review.tsx
+  s_508bdf38a1de81::t_df20a06717af5b 28,682,916
+clients/nsh/features/settings/pages/ChatGPTSubscriptionSection.tsx
+  s_508bdf38a1de81::t_8c2eb03a7179a1 28,256,322
+clients/nsh/features/settings/pages/ProviderConnectionEditor.tsx
+  s_508bdf38a1de81::t_a3082a74267ec0 42,412,480
+clients/nsh/ui-kit/SurfacePrimitives.tsx
+  s_508bdf38a1de81::t_23e5ef0890e6bb 4-5,157-161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ea6c2024cf8c6b57eb98fa02879ab19d47b8be11",
+  "prompts": {},
+  "sessions": {
+    "s_508bdf38a1de81": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d74b-6f57-7253-b117-dc88df711949",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
