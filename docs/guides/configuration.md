@@ -285,7 +285,7 @@ Goal 的共享预算与未知用量约束优先于重试配置。Goal 请求禁�
 | 桌面共享服务聚合投影 | 256 MiB 接收；发送前缓冲检查为 32 MiB | 多个大聊天仍可能超出聚合传输能力；64 MiB 单消息限制不保证整体内存有界 |
 | Core RPC / 桌面后台 RPC | 默认 30 秒 / 150 秒 | 等待失败不表示后台已停止。只读失败不标记提交结果未知；写入结果未知时查询原 requestId，不自动重发 |
 | 每条 Core 连接的观察订阅 | 128 个，聊天与 Task 共用 | 达限拒绝新订阅。已缓存聊天全部恢复时仍可能耗尽容量；不是磁盘历史数量上限 |
-| 连接测试 / 模型目录获取 | 30 秒，响应 1 MiB | 探测失败不等于 Core 退出。API 目录最多返回 64 个模型，ChatGPT 目录最多 256 个，当前没有截断提示 |
+| 连接测试 / 模型目录获取 | 30 秒，连接测试 1 MiB，模型发现 4 MiB | API 目录最多返回 512 个模型，每个供应商最多保存 64 个。ChatGPT 目录最多 256 个 |
 | ChatGPT 本地代理模型请求 | 16 MiB | 即使提高 `model.max_request_bytes`，此代理仍会拒绝更大的请求 |
 
 Core 发送队列为 256 条，聊天事件窗口为 128 条，单次 socket 写入限时 5 秒。队列过载或慢消费者会断开连接以防止不完整投影继续使用。桌面自动重连退避从 500 ms 增至最多 30 秒；明确的消息大小错误需要用户操作，不反复重连。
@@ -397,6 +397,8 @@ models = [
   { id = "two", enabled = false, parameters = {} },
 ]
 ```
+
+默认使用 Bearer 认证。Azure OpenAI 可在供应商表中设置 `api_key_header = "api-key"`，通过 `api_version = "2024-08-01-preview"` 单独指定版本。Host 和引擎会添加 `api-version` 查询参数。`endpoint` 填写完整请求路径，例如 `https://example.openai.azure.com/openai/deployments/my-deployment/chat/completions`。使用 `/openai/v1/responses` 时可按服务要求省略版本。JSON 对应字段为 `apiKeyHeader` 和 `apiVersion`。
 
 JSON 使用 camelCase（`apiKeyEnv`、`displayName`、`maxOutputTokens`、`reasoningEffort`、`serviceTier`），协议仍为 `chat-completions` / `responses`。最多 32 个供应商，每个最多 64 个模型。供应商与模型都支持启停、名称和参数；参数按显式会话、模型、供应商默认值叠加。全局 TOML／环境／CLI 参数仍遵循原优先级。文件默认引用必须指向启用的供应商与模型。旧单模型 TOML 无需立即改写，选中的名称作为目录项；首次共享保存会添加 `catalog_version = 1`。仅含原有字段的旧供应商表可以省略 endpoint，由环境变量或 CLI 补齐，仍遵循 CLI > 环境变量 > 文件的优先级。共享目录读写要求供应商在文件中提供完整 endpoint；未补齐时读取明确失败，不丢弃供应商，也不将临时覆盖写回文件。
 
