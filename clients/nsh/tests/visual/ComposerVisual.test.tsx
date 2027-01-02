@@ -39,8 +39,9 @@ for (const theme of ["light", "dark"] as const) {
     const track = app.layout("id:composer.effortGroup")!;
     const fast = app.layout("id:composer.fastSwitch")!;
     expect(effort.y + effort.height <= app.layout("id:composer.card")!.y).toBe(true);
-    expect(fast.x < effort.x + effort.width / 4 && fast.y + fast.height <= track.y).toBe(true);
-    expect(track.width >= effort.width - 32).toBe(true);
+    expect(fast.y >= track.y + track.height).toBe(true);
+    expect(fast.width >= effort.width - 24).toBe(true);
+    expect(track.width >= effort.width - 24).toBe(true);
     await app.screenshot(`${OUT}/composer-effort-${theme}.png`);
     await app.press("id:composer.fastSwitch");
     await app.waitUntil(() => app.accessibility("id:composer.fastSwitch")?.selected === true);
@@ -54,10 +55,15 @@ for (const theme of ["light", "dark"] as const) {
     expect(app.texts().some((t) => t.includes("42%"))).toBe(true);
     await app.screenshot(`${OUT}/composer-context-perm-${theme}.png`);
 
-    // 场景 (a3)：展开独立权限菜单展示三项双行说明与 fullAccess 不可用降级提示
+    // 场景 (a3)：展开独立权限菜单展示紧凑单行说明与 fullAccess 不可用降级提示（无冗余关闭键/常驻免责）
+    const permTrigger = app.layout("id:composer.permissionMenu")!;
+    expect(permTrigger.width).toBeLessThanOrEqual(32);
+    expect(permTrigger.height).toBeLessThanOrEqual(32);
     await app.press("id:composer.permissionMenu");
     await app.waitFor("id:composer.permissionPopover");
     await app.waitFor("id:composer.permissionNotice");
+    expect(app.count("id:composer.permissionLimits")).toBe(0);
+    expect(app.count("id:composer.permissionPopover.close")).toBe(0);
     await app.screenshot(`${OUT}/composer-permission-menu-${theme}.png`);
   });
 

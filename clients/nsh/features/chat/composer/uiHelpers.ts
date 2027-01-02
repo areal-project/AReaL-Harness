@@ -35,9 +35,9 @@ const PERMISSION_LABELS: Record<string, string> = {
 };
 
 const PERMISSION_DESCRIPTIONS: Record<string, string> = {
-  get "chat.permissions.askDescription"() { return tr("Ask before running commands or modifying files."); },
-  get "chat.permissions.autoReviewDescription"() { return tr("Approve routine steps automatically and ask before risky actions."); },
-  get "chat.permissions.fullAccessDescription"() { return tr("Run commands and edit files without pausing for approval."); },
+  get "chat.permissions.askDescription"() { return tr("Ask before running tools or edits"); },
+  get "chat.permissions.autoReviewDescription"() { return tr("Only risky actions ask"); },
+  get "chat.permissions.fullAccessDescription"() { return tr("Run without pausing for approval"); },
 };
 
 export function permissionLabelText(labelId: string, preset?: Permission): string {
@@ -56,7 +56,7 @@ export function permissionDescriptionText(
     options.permissionsSupported &&
     options.fullAccessAvailable === false
   ) {
-    return tr("Full access is unavailable in this project runtime.");
+    return tr("Unavailable in this runtime");
   }
   if (Object.hasOwn(PERMISSION_DESCRIPTIONS, descriptionId)) {
     return PERMISSION_DESCRIPTIONS[descriptionId];
@@ -79,6 +79,25 @@ const EFFORT_LABEL_MAP: Record<string, string> = {
 export function effortLabel(effort: Effort | "default" | undefined): string {
   if (!effort) return tr("Default");
   return Object.hasOwn(EFFORT_LABEL_MAP, effort) ? EFFORT_LABEL_MAP[effort] : effort;
+}
+
+const EFFORT_DESCRIPTION_MAP: Record<string, string> = {
+  get default() { return tr("Use the model default"); },
+  get none() { return tr("Disable extended thinking"); },
+  get minimal() { return tr("Fastest with minimal thinking"); },
+  get low() { return tr("Quick responses, minimal reasoning"); },
+  get medium() { return tr("Balanced speed and depth"); },
+  get high() { return tr("Deep reasoning for complex tasks"); },
+  get xhigh() { return tr("Extra high reasoning depth"); },
+  get max() { return tr("Maximum reasoning depth"); },
+  get ultra() { return tr("Maximum reasoning depth"); },
+};
+
+export function effortDescriptionText(effort: Effort | "default" | undefined): string {
+  if (!effort) return EFFORT_DESCRIPTION_MAP.default;
+  return Object.hasOwn(EFFORT_DESCRIPTION_MAP, effort)
+    ? EFFORT_DESCRIPTION_MAP[effort]
+    : EFFORT_DESCRIPTION_MAP.default;
 }
 
 const MODEL_UNAVAILABLE_LABELS: Record<string, string> = {

@@ -120,6 +120,8 @@ import {
 import { SurfaceButton, StatusPill } from "../../ui-kit/SurfacePrimitives";
 import {
   BREAKPOINTS,
+  SUBTLE_COLOR_TRANSITION,
+  SUBTLE_OPACITY_TRANSITION,
   calmNoticeColors,
   composerSurfaceColors,
   iconClassFor,
@@ -462,6 +464,12 @@ export function ChatFeature(props: ChatFeatureProps) {
   const bindContextAnchor = (node: ViewRef | undefined) => {
     queueMicrotask(() => {
       if (!disposed && contextAnchor() !== node) contextAnchor.set(node);
+    });
+  };
+  const permissionAnchor = signal<ViewRef | undefined>(undefined);
+  const bindPermissionAnchor = (node: ViewRef | undefined) => {
+    queueMicrotask(() => {
+      if (!disposed && permissionAnchor() !== node) permissionAnchor.set(node);
     });
   };
   const infoNotice = signal("");
@@ -3416,7 +3424,8 @@ export function ChatFeature(props: ChatFeatureProps) {
 
         <ComposerPermissionPanel
           open={() => openOverlay() === "permission"}
-          anchor={cardAnchor}
+          anchor={() => permissionAnchor() ?? cardAnchor()}
+          offset={Math.max(6, cardHeight() - COMPOSER_CLUSTER_GAPS.actionButtonSize)}
           value={pickerPermission}
           menu={() => {
             const cfg = effectiveConfig();
@@ -3714,6 +3723,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                       open={() => openOverlay() === "permission"}
                       disabled={() => Boolean((opening && !local()) || deferredBusy() || submissionPending())}
                       pending={configuring}
+                      anchorRef={bindPermissionAnchor}
                       onToggle={() => {
                         const next = openOverlay() === "permission" ? "none" : "permission";
                         openOverlay.set(next);
@@ -3843,7 +3853,6 @@ export function ChatFeature(props: ChatFeatureProps) {
                 {() => {
                   const turn = runningTurn();
                   const scheme = colorScheme();
-                  const palette = surfacePalette(scheme);
                   const resume = canContinue();
                   const hasDraft = Boolean(
                     composerState().draft.trim() ||
@@ -3855,6 +3864,7 @@ export function ChatFeature(props: ChatFeatureProps) {
                     Boolean((resume ? sendBlocked() : inputBlocked()) || composerState().isComposing);
                   const { showStop, showSend } = composerActions(Boolean(canStop()), hasDraft, Boolean(resume));
                   const sendVisuallyMuted = sendDisabled || (!hasDraft && !resume);
+                  const stopDisabled = (!workflow.actions() && !outbox?.canStop && !turns.opening) || stoppingTurn();
                   return (
                     <View class="flex-row items-center justify-end gap-1.5">
                       {/* 停止按钮仅在运行态挂载，空闲态不预留空位以免圆环与发送键之间出现 40pt 断层。 */}
@@ -3862,19 +3872,11 @@ export function ChatFeature(props: ChatFeatureProps) {
                         <BaseButton
                           testID="composer.interrupt"
                           accessibilityLabel={tr("Stop response")}
-                          disabled={(!workflow.actions() && !outbox?.canStop && !turns.opening) || stoppingTurn()}
+                          disabled={stopDisabled}
                           onPress={handleInterrupt}
-                          style={{
-                            width: COMPOSER_CLUSTER_GAPS.actionButtonSize,
-                            height: COMPOSER_CLUSTER_GAPS.actionButtonSize,
-                            borderRadius: tokens.radius.pill,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            borderWidth: 1,
-                            borderColor: actionHysteresis.visualRunning() ? palette.borderStrong : palette.border,
-                            backgroundColor: palette.surfaceElevated,
-                            opacity: (!workflow.actions() && !outbox?.canStop && !turns.opening) || stoppingTurn() ? 0.45 : 1,
-                          }}
+                          class={`w-7 h-7 rounded-full items-center justify-center border bg-surface-elevated hover:bg-nav-hover active:bg-nav-selected-hover disabled:opacity-45 disabled:hover:bg-surface-elevated ${
+                            actionHysteresis.visualRunning() ? "border-input" : "border-border"
+                          } ${SUBTLE_COLOR_TRANSITION}`}
                         >
                           <Icon icon={Square} size={12} class={iconClassFor(scheme, "default")} />
                         </BaseButton>
@@ -3891,15 +3893,11 @@ export function ChatFeature(props: ChatFeatureProps) {
                         }
                         disabled={sendDisabled}
                         onPress={() => resume ? continueExecution() : handleSend()}
-                        style={{
-                          width: COMPOSER_CLUSTER_GAPS.actionButtonSize,
-                          height: COMPOSER_CLUSTER_GAPS.actionButtonSize,
-                          borderRadius: tokens.radius.pill,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          backgroundColor: sendVisuallyMuted ? palette.pillBg : palette.accent,
-                          opacity: sendDisabled ? 0.55 : sendVisuallyMuted ? 0.72 : 1,
-                        }}
+                        class={`w-7 h-7 rounded-full items-center justify-center hover:opacity-90 active:opacity-80 disabled:opacity-55 disabled:hover:opacity-55 ${
+                          sendVisuallyMuted
+                            ? sendDisabled ? "bg-muted" : "bg-muted opacity-70"
+                            : "bg-primary"
+                        } ${SUBTLE_OPACITY_TRANSITION}`}
                       >
                         <Icon
                           icon={resume ? Play : ArrowUp}

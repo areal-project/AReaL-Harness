@@ -130,15 +130,32 @@ test("compact anchored model & effort popovers float without shifting transcript
   await app.keyboard.press("escape");
   await app.waitUntil(() => app.count("id:composer.modelPopover") === 0);
 
-  // 点击独立推理强度选择器 -> 浮层一键切换为 High，且同样不挤压聊天流
+  // 点击独立推理强度选择器 -> Alma 垂直选项列表一键切换为 High，且同样不挤压聊天流
   await app.press("id:composer.effortMenu");
   await app.waitFor("id:composer.effortPopover");
   const listAfterEffort = app.layout("id:chat.list")!;
   expect(listAfterEffort.height).toBe(listBefore.height);
+  expect(app.count("id:composer.effortOption.high")).toBe(1);
+  expect(app.count("id:composer.effortOption.default")).toBe(1);
+  expect(app.texts("id:composer.effortPopover").join("")).toContain("Reasoning");
 
-  await app.drag("id:composer.effortSlider >> role:adjustable", { x: 50 });
+  await app.press("id:composer.effortOption.high");
   await app.waitUntil(() => app.count("id:composer.effortPopover") === 0);
   await app.waitUntil(() => app.accessibility("id:composer.effortMenu")?.name.includes("High") === true);
+
+  // 权限触发器采用紧凑图标按钮（28×28），弹层无常驻免责声明与冗余关闭按钮
+  const permBtn = app.layout("id:composer.permissionMenu")!;
+  expect(permBtn.width).toBeLessThanOrEqual(32);
+  expect(permBtn.height).toBeLessThanOrEqual(32);
+  await app.press("id:composer.permissionMenu");
+  await app.waitFor("id:composer.permissionPopover");
+  const permPopover = app.layout("id:composer.permissionPopover")!;
+  expect(permPopover.width).toBeLessThanOrEqual(260);
+  expect(app.texts("id:composer.permissionPopover").join("")).toContain("Permission mode");
+  expect(app.count("id:composer.permissionLimits")).toBe(0);
+  expect(app.count("id:composer.permissionPopover.close")).toBe(0);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.count("id:composer.permissionPopover") === 0);
 });
 
 test("Fast belongs to the effort picker and preserves the selected effort across tier changes", async () => {
@@ -371,6 +388,8 @@ test("mode menu floats without shifting transcript, dismisses on Escape and outs
   const listAfter = app.layout("id:chat.list")!;
   expect(listAfter.y).toBe(listBefore.y);
   expect(listAfter.height).toBe(listBefore.height);
+  expect(app.count("id:composer.modePopover.close")).toBe(0);
+  expect(app.layout("id:composer.modePopover")!.width).toBeLessThanOrEqual(304);
 
   // Escape 关闭模式菜单
   await app.keyboard.press("escape");

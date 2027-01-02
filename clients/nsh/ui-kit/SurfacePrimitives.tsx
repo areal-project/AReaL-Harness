@@ -1,6 +1,7 @@
 import { Text, View, colorScheme } from "nsh";
 import { Icon } from "nsh-icon";
 import { Button } from "nsh/base";
+import { SUBTLE_COLOR_TRANSITION } from "./design";
 import { hairlineTokens, surfacePalette, surfaceShadows, tokens } from "./desktopTokens";
 
 export type PillTone = "neutral" | "accent" | "success" | "warning";
@@ -49,48 +50,29 @@ export function StatusPill(props: { label: string; tone?: PillTone }) {
 
 export type SurfaceButtonVariant = "secondary" | "primary" | "ghost" | "danger";
 
-function surfaceButtonStyle(
-  scheme: "light" | "dark",
+function surfaceButtonClass(
   variant: SurfaceButtonVariant,
   active: boolean,
-  disabled: boolean,
   compact: boolean,
-) {
-  const colors = surfacePalette(scheme);
-  const line = hairlineTokens(scheme);
-  const shadows = surfaceShadows(scheme);
+): string {
   const isPrimary = variant === "primary";
   const isGhost = variant === "ghost";
   const isDanger = variant === "danger";
-  return {
-    flexDirection: "row" as const,
-    alignItems: "center" as const,
-    justifyContent: isPrimary ? ("center" as const) : undefined,
-    minWidth: isPrimary ? 92 : undefined,
-    gap: tokens.spacing.xs,
-    paddingLeft: compact ? tokens.spacing.sm : isPrimary ? tokens.spacing.lg : tokens.spacing.md,
-    paddingRight: compact ? tokens.spacing.sm : isPrimary ? tokens.spacing.lg : tokens.spacing.md,
-    paddingTop: compact ? 2 : isPrimary ? 7 : 6,
-    paddingBottom: compact ? 2 : isPrimary ? 7 : 6,
-    borderRadius: tokens.radius.sm,
-    borderWidth: isGhost && !active ? 0 : line.width,
-    borderColor: isPrimary
-      ? colors.accent
-      : isDanger
-        ? colors.dangerText
-        : active
-          ? line.strong
-          : line.strong,
-    backgroundColor: isPrimary
-      ? colors.accent
+  const padding = compact
+    ? "px-2 py-0.5"
+    : isPrimary
+      ? "justify-center min-w-[92px] px-4 py-[7px]"
+      : "px-3 py-1.5";
+  const surface = isPrimary
+    ? "bg-primary border-primary hover:opacity-90 active:opacity-85"
+    : isDanger
+      ? "bg-surface-elevated border-destructive hover:opacity-90 active:opacity-85"
       : active
-        ? colors.userBubble
+        ? "bg-nav-selected border-input hover:bg-nav-selected-hover active:bg-nav-selected-hover"
         : isGhost
-          ? "transparent"
-          : colors.surfaceElevated,
-    boxShadow: isGhost ? undefined : [...shadows.button],
-    opacity: disabled ? 0.45 : 1,
-  };
+          ? "bg-transparent border-transparent hover:bg-nav-hover active:bg-nav-selected-hover"
+          : "bg-surface-elevated border-input hover:opacity-90 active:opacity-85";
+  return `flex-row items-center gap-1 rounded-(--radius-sm) border focus-visible:border-ring disabled:opacity-45 ${padding} ${surface} ${SUBTLE_COLOR_TRANSITION}`;
 }
 
 /** 统一语义按钮原语（替代已退役旧按钮），完全基于 `nsh/base` `Button` 与单一语义 Token。 */
@@ -105,42 +87,34 @@ export function SurfaceButton(props: {
   active?: boolean;
   compact?: boolean;
 }) {
+  const variant = props.variant ?? "secondary";
+  const active = Boolean(props.active);
+  const compact = Boolean(props.compact);
+  const textTone = variant === "primary"
+    ? "text-primary-foreground"
+    : variant === "danger"
+      ? "text-destructive"
+      : active
+        ? "text-foreground font-medium"
+        : compact && variant === "ghost"
+          ? "text-muted-foreground"
+          : "text-foreground";
   return (
     <Button
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
       disabled={props.disabled}
       onPress={props.onPress}
-      style={surfaceButtonStyle(
-        colorScheme(),
-        props.variant ?? "secondary",
-        Boolean(props.active),
-        Boolean(props.disabled),
-        Boolean(props.compact),
-      )}
+      class={surfaceButtonClass(variant, active, compact)}
     >
       {props.icon && (
         <Icon
           icon={props.icon}
           size={14}
-          class={props.variant === "primary" ? "text-primary-foreground" : "text-foreground"}
+          class={variant === "primary" ? "text-primary-foreground" : "text-foreground"}
         />
       )}
-      <Text
-        style={{
-          fontSize: props.compact ? tokens.typography.micro : tokens.typography.meta,
-          color:
-            props.variant === "primary"
-              ? surfacePalette(colorScheme()).accentText
-              : props.variant === "danger"
-                ? surfacePalette(colorScheme()).dangerText
-                : props.active
-                  ? surfacePalette(colorScheme()).accent
-                  : props.compact && props.variant === "ghost"
-                    ? surfacePalette(colorScheme()).muted
-                    : surfacePalette(colorScheme()).text,
-        }}
-      >
+      <Text class={`${compact ? "text-[11px]" : "text-[12px]"} ${textTone}`}>
         {props.label}
       </Text>
     </Button>
@@ -157,26 +131,17 @@ export function IconButton(props: {
   disabled?: boolean;
   onPress: () => void;
 }) {
-  const scheme = () => colorScheme();
-  const colors = () => surfacePalette(scheme());
-  const line = () => hairlineTokens(scheme());
   return (
     <Button
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
       disabled={props.disabled}
       onPress={props.onPress}
-      style={{
-        width: 28,
-        height: 28,
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: tokens.radius.sm,
-        borderWidth: props.active ? line().width : 0,
-        borderColor: line().strong,
-        backgroundColor: props.active ? colors().navSelected : "transparent",
-        opacity: props.disabled ? 0.45 : 1,
-      }}
+      class={`w-7 h-7 items-center justify-center rounded-(--radius-sm) border focus-visible:border-ring disabled:opacity-45 ${
+        props.active
+          ? "border-input bg-nav-selected hover:bg-nav-selected-hover active:bg-nav-selected-hover"
+          : "border-transparent bg-transparent hover:bg-nav-hover active:bg-nav-selected-hover"
+      } ${SUBTLE_COLOR_TRANSITION}`}
     >
       <Icon
         icon={props.icon}
