@@ -263,7 +263,7 @@ test("extractFailedHttpStatusCode and failedToolBadgeLabel surface HTTP 404/429/
   expect(failedToolBadgeLabel(fsRead404, "Failed", true)).toBe("Failed");
 });
 
-test("UserPromptEditPanel unlocks Save for attachment-only edits and collapsed ToolEventCard displays HTTP 404/429 badges", async () => {
+test("UserPromptEditPanel keeps Save disabled on blank text even with retained attachments and collapsed ToolEventCard displays HTTP 404/429 badges", async () => {
   const app = await open("./MicroPacingAndPopoverPolishProbe.tsx", {
     platform: "macos",
     width: 920,
@@ -272,12 +272,10 @@ test("UserPromptEditPanel unlocks Save for attachment-only edits and collapsed T
   });
   await app.waitFor("id:chat.edit.panel");
 
-  // Attachment-only empty text unlocks Save!
-  expect(app.accessibility("id:chat.edit.submit")?.disabled).toBe(false);
-  await app.press("id:chat.edit.submit");
-  await app.waitUntil(() => app.texts("id:probe.editSubmitted").join("") === "submitted=1");
+  // Host editMessage requires non-blank text even when attachments are retained.
+  expect(app.accessibility("id:chat.edit.submit")?.disabled).toBe(true);
 
-  // Without retained attachments, empty text disables Save.
+  // Without retained attachments, empty text also disables Save.
   await app.press("id:probe.toggleAttachment");
   await app.waitUntil(() => app.accessibility("id:chat.edit.submit")?.disabled === true);
 

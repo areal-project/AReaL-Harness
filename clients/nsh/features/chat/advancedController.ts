@@ -479,7 +479,7 @@ export function createAdvancedChat(
       const edit = state.edit,
         candidate = prompt(transcript);
       if (
-        !edit ||
+        !edit?.text.trim() ||
         !candidate ||
         candidate.disabled ||
         edit.itemId !== candidate.item.id ||
@@ -488,10 +488,7 @@ export function createAdvancedChat(
       )
         return false;
       const parts = retainedParts(candidate.item);
-      if (!parts) return false;
-      const hasRetained = parts.attachments.length > 0 || parts.mcpContent.length > 0;
-      if (!edit.text.trim() && !hasRetained) return false;
-      return send({ kind: "editMessage", ...edit, ...parts });
+      return !!parts && send({ kind: "editMessage", ...edit, ...parts });
     },
     async fork(turnId: string, boundary: "after" | "before" = "after") {
       const turn = transcript.turns.find((t) => t.id === turnId);
