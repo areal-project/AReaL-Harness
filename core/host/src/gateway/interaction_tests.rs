@@ -4652,3 +4652,25 @@ async fn check_swarm_navigation() -> Result<()> {
     assert_eq!(reading.await?.1?["page"]["complete"], true);
     Ok(())
 }
+
+#[tokio::test]
+async fn server_control_and_task_hold_execution_while_core_is_pending() {
+    tokio::task::LocalSet::new().run_until(async {
+        for (method, params) in [
+            ("task.pause", json!({"taskId":"task","expectedRunId":"run","expectedRevision":1})),
+            ("session.control", json!({"threadId":"thread","operation":"configure","expectedRevision":1,"values":{"model":{"providerId":"fixture","modelId":"fixture"}}})),
+        ] {
+            let mut f = Fixture::new().await;
+            f.grant("a", |grant| grant["capabilities"] = json!(["observe","submit","pauseTask"]));
+            let request = f.request(method, params, Some(&uuid::Uuid::new_v4().to_string()));
+            assert!(!f.host.stop_admission.busy());
+            let client = Fixture::dispatch(f.session("a"), request);
+            let held = f.call("areal/capabilities").await;
+            assert!(f.host.stop_admission.busy(), "{method}");
+            client.abort();
+            assert!(client.await.is_err());
+            assert!(!f.host.stop_admission.busy(), "{method}");
+            held.disconnect();
+        }
+    }).await
+}

@@ -1493,3 +1493,24 @@ async fn deferred_queued_update_rechecks_live_project_grant() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn deferred_executor_keeps_permit_after_request_disconnect() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.host.journal.native_revision("project").await.unwrap();
+            let req = send(&f, "hold this write");
+            assert!(!f.host.stop_admission.busy());
+            let (entered, release) = crate::journal::pause_next_write();
+            let caller = Fixture::dispatch(enabled(&f, "a"), req);
+            entered.await.unwrap();
+            caller.abort();
+            assert!(caller.await.is_err());
+            assert!(f.host.stop_admission.busy());
+            release.send(()).unwrap();
+            f.host.journal.native_revision("project").await.unwrap();
+            assert!(!f.host.journal.deferred_heads(None).is_empty());
+        })
+        .await
+}
