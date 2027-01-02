@@ -1040,11 +1040,7 @@ async fn run_local_mode_inner(
             continue;
         }
         if record.evidence["schedulingIntentPending"] == true {
-            host.apply_scheduling_intent(
-                record.receipt["requestId"]
-                    .as_str()
-                    .context("missing scheduling request identity")?,
-            )?;
+            host.recover_scheduling_intent(&path, &record)?;
         }
         if record.receipt["method"] == "project.ensure"
             && !record.settled()
@@ -2225,20 +2221,25 @@ impl Host {
             _ => Err(error("methodNotFound", "unknown Host client-state method")),
         }
     }
-    fn apply_scheduling_intent(&self, id: &str) -> Result<()> {
-        let mut record = self.receipt(id)?.context("missing scheduling operation")?;
-        if record.evidence["schedulingIntentPending"] != true {
-            return Ok(());
+    fn recover_scheduling_intent(&self, path: &std::path::Path, record: &Operation) -> Result<()> {
+        let receipt = &record.receipt;
+        if let (Some(id), Some(project)) =
+            (receipt["requestId"].as_str(), receipt["projectId"].as_str())
+            && wire::request_id(id).is_ok()
+            && path == wire::operation_path(&self.home, id)
+            && receipt["hostId"] == self.identity.host_id
+            && self.slots.borrow().contains_key(project)
+            && matches!(
+                (
+                    receipt["method"].as_str(),
+                    record.evidence["scheduleActivationSuppressed"].as_bool()
+                ),
+                (Some("project.stop"), Some(true)) | (Some("project.ensure"), Some(false))
+            )
+        {
+            self.schedules.recover_control(project, id)?;
         }
-        let project = record.receipt["projectId"]
-            .as_str()
-            .context("missing scheduling project")?;
-        let suppressed = record.evidence["scheduleActivationSuppressed"]
-            .as_bool()
-            .context("missing scheduling intent")?;
-        self.schedules.suppress(project, suppressed)?;
-        record.evidence["schedulingIntentPending"] = json!(false);
-        self.write_operation(id, &record)
+        Ok(())
     }
     fn changed(&self) {
         self.changes.send_modify(|sequence| *sequence += 1);
@@ -2363,7 +2364,7 @@ impl Host {
                 && serde_json::to_value(params)?["resumeScheduling"] == true)
         {
             self.schedules.store()?;
-            json!({"schedulingIntentPending":true,"scheduleActivationSuppressed":method=="project.stop"})
+            json!({"schedulingIntentPending":false,"scheduleActivationSuppressed":method=="project.stop"})
         } else {
             Value::Null
         };
@@ -2371,14 +2372,21 @@ impl Host {
             evidence["stage"] = json!("preparing");
             evidence["origin"] = json!(origin);
         }
-        self.write_operation(
-            id,
-            &Operation {
-                digest: digest.clone(),
-                receipt,
-                evidence,
-            },
-        )?;
+        let op = Operation {
+            digest: digest.clone(),
+            receipt,
+            evidence,
+        };
+        if let Some(suppressed) = op.evidence["scheduleActivationSuppressed"].as_bool() {
+            self.schedules.accept_control(
+                &wire::operation_path(&self.home, id),
+                project_id,
+                suppressed,
+                &op,
+            )?;
+        } else {
+            self.write_operation(id, &op)?;
+        }
         Ok((digest, None))
     }
     async fn status(&self) -> HostStatus {
@@ -3669,7 +3677,6 @@ impl Host {
         if let Some(live) = live {
             live.admitted.set(true);
         }
-        self.apply_scheduling_intent(&input.request_id)?;
         // 先核对原请求摘要。相同参数才允许在已持有的项目锁内重读和结算。
         let previous = if previous.is_some() {
             let mut op = self
@@ -4954,7 +4961,6 @@ impl Host {
         let _guard = gate.write().await;
         if self.receipt(&input.request_id)?.is_some() {
             self.accepted(&input.request_id, "project.stop", &input, id)?;
-            self.apply_scheduling_intent(&input.request_id)?;
             drop(_guard);
             return self
                 .reconcile(&input.request_id)
@@ -4996,7 +5002,6 @@ impl Host {
             return Err(error("policyWithdrawn", "automatic release withdrawn"));
         }
         let (digest, _) = self.accepted(&input.request_id, "project.stop", &input, id)?;
-        self.apply_scheduling_intent(&input.request_id)?;
         if swarm_busy
             || self
                 .journal

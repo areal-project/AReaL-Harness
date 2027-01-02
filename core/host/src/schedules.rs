@@ -167,6 +167,13 @@ impl Schedules {
             .ok_or_else(|| error("scheduleHostUnavailable", "schedule store unavailable"))
     }
     fn update(&self, change: impl FnOnce(&mut State)) -> Result<()> {
+        self.update_with(change, |_| Ok(()))
+    }
+    fn update_with(
+        &self,
+        change: impl FnOnce(&mut State),
+        persist: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<()>,
+    ) -> Result<()> {
         let mut state = self.state.borrow().clone();
         change(&mut state);
         let mut store = self.store()?.borrow_mut();
@@ -178,6 +185,7 @@ impl Schedules {
         for source in &state.imported_sources {
             tx.execute("INSERT INTO imported_suppression_sources VALUES(?,?) ON CONFLICT(source_id) DO NOTHING",params![source,now()])?;
         }
+        persist(&tx)?;
         commit(tx)?;
         self.wake.notify_one();
         *self.state.borrow_mut() = state;
@@ -229,12 +237,64 @@ impl Schedules {
         })
     }
     pub fn suppress(&self, id: &str, suppressed: bool) -> Result<()> {
-        self.update(|state| {
-            let project = state.projects.entry(id.into()).or_default();
-            project.suppressed = Some(suppressed);
-            project.import_blocked = false;
-            project.error = None;
+        self.control(id, suppressed, |_| Ok(()))
+    }
+    fn control(
+        &self,
+        id: &str,
+        suppressed: bool,
+        persist: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<()>,
+    ) -> Result<()> {
+        self.update_with(
+            |state| {
+                let project = state.projects.entry(id.into()).or_default();
+                project.suppressed = Some(suppressed);
+                project.import_blocked = false;
+                project.error = None;
+            },
+            persist,
+        )
+    }
+    pub(super) fn accept_control(
+        &self,
+        path: &Path,
+        project: &str,
+        suppressed: bool,
+        op: &Operation,
+    ) -> Result<()> {
+        let name = path
+            .file_name()
+            .and_then(|v| v.to_str())
+            .context("invalid operation path")?;
+        self.control(project, suppressed, |tx| {
+            crate::records::store(
+                tx,
+                "operations",
+                name,
+                &serde_json::to_vec(op)?,
+                crate::records::now(),
+            )?;
+            Ok(())
         })
+    }
+    // Legacy two-commit intents have no ordering token relative to controls. Fence
+    // this project once, retaining the raw receipt. A later explicit resume wins.
+    pub(super) fn recover_control(&self, project: &str, request: &str) -> Result<()> {
+        let key = format!("legacySchedulingIntent/{request}");
+        if self.store()?.borrow().db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM meta WHERE key=? AND value=?)",
+            params![key, project],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Ok(());
+        }
+        self.update_with(
+            |state| state.projects.entry(project.into()).or_default().suppressed = Some(true),
+            |tx| {
+                tx.execute("INSERT INTO meta VALUES(?,?)", params![key, project])?;
+                Ok(())
+            },
+        )
     }
     pub fn import(
         &self,
@@ -789,7 +849,6 @@ pub(super) mod tests {
             };
             host.accepted(&stop.request_id, "project.stop", &stop, "project")
                 .unwrap();
-            host.apply_scheduling_intent(&stop.request_id).unwrap();
             assert_eq!(
                 Schedules::load(&host.home).unwrap().suppressed("project"),
                 suppressed
@@ -798,7 +857,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn interrupted_scheduling_intent_is_recoverable_without_replaying_stop_or_activation() {
+    fn scheduling_control_commits_with_receipt_and_legacy_resume_cannot_override_pause() {
         let directory = tempfile::tempdir().unwrap();
         let host = fixture(directory.path());
         let stop = Stop {
@@ -811,15 +870,39 @@ pub(super) mod tests {
         };
         host.accepted(&stop.request_id, "project.stop", &stop, "project")
             .unwrap();
-        assert!(!host.schedules.suppressed("project"));
-        host.apply_scheduling_intent(&stop.request_id).unwrap();
+        assert!(host.schedules.suppressed("project"));
         assert!(Schedules::load(&host.home).unwrap().suppressed("project"));
         let resume = input(&host, true);
+        let db = host.schedules.store().unwrap();
+        db.borrow().db.execute_batch("CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON host_journal BEGIN SELECT RAISE(ABORT,'test'); END").unwrap();
+        assert!(
+            host.accepted(&resume.request_id, "project.ensure", &resume, "project")
+                .is_err()
+        );
+        assert!(host.receipt(&resume.request_id).unwrap().is_none());
+        assert!(host.schedules.suppressed("project"));
+        assert!(Schedules::load(&host.home).unwrap().suppressed("project"));
+        db.borrow()
+            .db
+            .execute_batch("DROP TRIGGER fail_receipt")
+            .unwrap();
+        let old = input(&host, true);
+        let old_id = &old.request_id;
+        let op = Operation {
+            digest: "legacy".into(),
+            receipt: json!({"requestId":old_id,"method":"project.ensure","projectId":"project","hostId":host.identity.host_id,"state":"acceptedPending"}),
+            evidence: json!({"scheduleActivationSuppressed":false,"schedulingIntentPending":true}),
+        };
+        host.write_operation(old_id, &op).unwrap();
+        host.recover_scheduling_intent(&wire::operation_path(&host.home, old_id), &op)
+            .unwrap();
+        assert!(Schedules::load(&host.home).unwrap().suppressed("project"));
         host.accepted(&resume.request_id, "project.ensure", &resume, "project")
             .unwrap();
-        host.apply_scheduling_intent(&resume.request_id).unwrap();
-        host.apply_scheduling_intent(&stop.request_id).unwrap();
-        assert!(!Schedules::load(&host.home).unwrap().suppressed("project"));
+        let restarted = Schedules::load(&host.home).unwrap();
+        restarted.recover_control("project", old_id).unwrap();
+        assert!(!restarted.suppressed("project"));
+        assert_eq!(host.receipt(old_id).unwrap().unwrap().evidence, op.evidence);
         let ordinary = input(&host, false);
         assert!(
             serde_json::to_value(ordinary)
