@@ -281,7 +281,7 @@ async fn connection(host: &Host, source: &str, request: &Value) -> Result<Connec
         ensure!(
             provider["models"].as_array().is_some_and(|models| models
                 .iter()
-                .any(|model| model["id"] == probe_model(request) && model["enabled"] != false)),
+                .any(|model| model["id"] == *probe_model(request) && model["enabled"] != false)),
             "INVALID_PARAMS"
         );
     }
