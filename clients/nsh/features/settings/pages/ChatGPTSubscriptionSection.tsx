@@ -12,7 +12,6 @@ import {
   AlertDialogTitle,
   Button,
   Input,
-  Popover,
   ScrollArea,
   Select,
   Separator,
@@ -26,6 +25,7 @@ import type {
 import { SettingsGroup, SettingsNotice, SettingsRow } from "../../../components/settings-kit";
 import { statusText, tr } from "../../../shared/i18n";
 import { iconClassFor } from "../../../ui-kit/design";
+import { FloatingPopover } from "../../../ui-kit/SurfacePrimitives";
 import { openExternalUrl, validateHttpUrl } from "../../../shared/urls";
 import {
   SettingsReader,
@@ -253,7 +253,7 @@ export function ChatGPTSubscriptionSection(props: {
           }
 
           return (
-            <Popover
+            <FloatingPopover
               open={probePopoverOpen()}
               placement="bottom"
               align="end"
@@ -319,7 +319,7 @@ export function ChatGPTSubscriptionSection(props: {
                   </View>
                 </ScrollArea>
               </View>
-            </Popover>
+            </FloatingPopover>
           );
         };
 

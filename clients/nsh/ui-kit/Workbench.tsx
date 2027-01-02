@@ -13,7 +13,7 @@ import {
 } from "nsh-longbridge";
 import { useLayerEntry } from "./layerStack";
 import { floatingMaterialStyle } from "./material";
-import { hairlineTokens, surfacePalette, surfaceShadows, tokens } from "./desktopTokens";
+import { surfacePalette, tokens } from "./desktopTokens";
 
 export function Palette(props: {
   open: boolean;
@@ -41,10 +41,7 @@ export function Palette(props: {
       accessibilityLabel={tr("Search conversations and commands")}
       style={{
         width: 480,
-        backgroundColor: surfacePalette(colorScheme()).modalBg,
-        borderWidth: hairlineTokens(colorScheme()).width,
-        borderColor: hairlineTokens(colorScheme()).strong,
-        boxShadow: [...surfaceShadows(colorScheme()).modal],
+        ...floatingMaterialStyle(colorScheme(), "modal"),
       }}
     >
       <Command
@@ -60,8 +57,8 @@ export function Palette(props: {
         searchStyle={{ color: surfacePalette(colorScheme()).text }}
         labelStyle={{ color: surfacePalette(colorScheme()).text }}
         empty={
-          <View style={{ padding: tokens.spacing.md }}>
-            <Text style={{ color: surfacePalette(colorScheme()).muted }}>
+          <View class="p-3">
+            <Text class="text-muted-foreground">
               {tr("No conversations match")}
             </Text>
           </View>
@@ -114,7 +111,7 @@ export function Notices(props?: {
             onDismissRequest={dismiss} style={{ ...floatingMaterialStyle(colorScheme()),
               borderRadius: tokens.radius.sm, padding: tokens.spacing.md, flexDirection: "row",
               alignItems: "center", gap: tokens.spacing.sm }}>
-            <Text style={{ flex: 1, color: surfacePalette(colorScheme()).text }}>{text}</Text>
+            <Text class="flex-1 text-foreground">{text}</Text>
             <SurfaceButton testID={prefix + ".notice.close"} label={tr("Close")} accessibilityLabel={tr("Close")}
               compact onPress={dismiss} />
           </Toast>

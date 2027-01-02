@@ -11,7 +11,7 @@ import {
 } from "nsh-icon-lucide";
 import { Alert, AlertAction, AlertDescription, AlertTitle, Badge, Button, Shimmer } from "nsh-longbridge";
 import { calmNoticeColors, iconClassFor } from "../../ui-kit/design";
-import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
+import { tokens } from "../../ui-kit/desktopTokens";
 import { formatDurationMs, type KeyedStore } from "./chatFormat";
 import { turnActivity, turnFailure } from "./projection";
 import type { TimelineTurn } from "./types";
@@ -33,10 +33,9 @@ export type TurnActivityLineProps = {
  */
 export function TurnActivityLine(props: TurnActivityLineProps) {
   return (
-    <View testID={`turn.activity.${props.rowKey}`} style={{ width: "100%", gap: 6 }}>
+    <View testID={`turn.activity.${props.rowKey}`} class="w-full gap-1.5">
       {() => {
         const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
         const notice = calmNoticeColors(scheme);
         const activity = props.turn ? turnActivity(props.turn) : undefined;
         const failure = props.failureOverride ?? activity?.failure;
@@ -55,16 +54,7 @@ export function TurnActivityLine(props: TurnActivityLineProps) {
             {hasLiveRow && activity ? (
               <View
                 role="status"
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: 6,
-                  paddingLeft: tokens.spacing.xs,
-                  paddingRight: tokens.spacing.xs,
-                  paddingTop: 2,
-                  paddingBottom: 2,
-                }}
+                class="flex-row items-center flex-wrap gap-1.5 px-1 py-0.5"
               >
                 {activity.liveCompaction ? (
                   props.reducedMotion ? (
@@ -115,15 +105,10 @@ export function TurnActivityLine(props: TurnActivityLineProps) {
             {hasMetaBadges && activity ? (
               <View
                 testID={`turn.meta.${props.turn?.id ?? props.rowKey}`}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: 6,
-                }}
+                class="flex-row items-center flex-wrap gap-1.5"
               >
                 {activity.compactions.length > 0 ? (
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <View class="flex-row items-center gap-1">
                     <Icon icon={Minimize2} size={12} class={iconClassFor(scheme, "muted")} />
                     <Badge variant="outline">
                       {activity.compactions.length === 1
@@ -142,7 +127,7 @@ export function TurnActivityLine(props: TurnActivityLineProps) {
 
             {/* 可展开终态失败卡片（summary / code / detail / raw） */}
             {failure ? (
-              <View style={{ gap: 6 }}>
+              <View class="gap-1.5">
                 <Alert variant="destructive" testID={`turn.failure.${props.turn?.id ?? props.rowKey}`}>
                   <AlertTitle>
                     {failure.code ? tr("Turn failed · {0}", statusText(failure.code)) : tr("Turn failed")}
@@ -179,39 +164,24 @@ export function TurnActivityLine(props: TurnActivityLineProps) {
                 {failureExpanded ? (
                   <View
                     testID={`turn.failure.details.${props.turn?.id ?? props.rowKey}`}
-                    style={{
-                      borderRadius: tokens.radius.sm,
-                      borderWidth: 1,
-                      borderColor: palette.borderStrong,
-                      backgroundColor: palette.surface,
-                      padding: tokens.spacing.sm,
-                      gap: 6,
-                    }}
+                    class="rounded-(--radius-sm) border border-input bg-surface p-2 gap-1.5"
                   >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <View class="flex-row items-center gap-1.5 flex-wrap">
                       <Icon icon={TriangleAlert} size={13} class={iconClassFor(scheme, "muted")} />
-                      <Text style={{ fontSize: tokens.typography.micro, fontWeight: "600", color: palette.text }}>
+                      <Text class="text-[11px] font-semibold text-foreground">
                         {tr("Failure diagnostics")}
                       </Text>
                       {failure.code ? <Badge variant="destructive">{statusText(failure.code)}</Badge> : null}
                     </View>
                     {failure.detail ? (
-                      <Text style={{ fontSize: tokens.typography.meta, color: palette.text }}>
+                      <Text class="text-[12px] text-foreground">
                         {statusText(failure.detail)}
                       </Text>
                     ) : null}
                     {failure.raw ? (
-                      <Scroll style={{ maxHeight: 160 }}>
-                        <View
-                          style={{
-                            borderRadius: tokens.radius.sm,
-                            borderWidth: 1,
-                            borderColor: palette.border,
-                            backgroundColor: palette.surfaceElevated,
-                            padding: tokens.spacing.xs,
-                          }}
-                        >
-                          <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                      <Scroll class="max-h-[160px]">
+                        <View class="rounded-(--radius-sm) border border-border bg-surface-elevated p-1">
+                          <Text class="text-[11px] text-muted-foreground">
                             {statusText(JSON.stringify(failure.raw, null, 2))}
                           </Text>
                         </View>

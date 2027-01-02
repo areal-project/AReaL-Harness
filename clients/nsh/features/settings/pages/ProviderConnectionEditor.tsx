@@ -25,7 +25,6 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
-  Popover,
   ScrollArea,
   Spinner,
   ToggleGroup,
@@ -40,6 +39,7 @@ import { SettingsGroup, SettingsNotice, SettingsRow } from "../../../components/
 import { tr } from "../../../shared/i18n";
 import { openExternalUrl, validateHttpUrl } from "../../../shared/urls";
 import { iconClassFor } from "../../../ui-kit/design";
+import { FloatingPopover } from "../../../ui-kit/SurfacePrimitives";
 import type { EditableModel, ProviderEditor } from "../settingsController";
 import type { SharedSettingsPageContext } from "./GeneralAndAppearancePages";
 
@@ -409,7 +409,7 @@ export function TestConnectionControl(props: {
         }
 
         return (
-          <Popover
+          <FloatingPopover
             open={open()}
             placement="bottom"
             align="end"
@@ -477,7 +477,7 @@ export function TestConnectionControl(props: {
                 </View>
               </ScrollArea>
             </View>
-          </Popover>
+          </FloatingPopover>
         );
       }}
     </View>

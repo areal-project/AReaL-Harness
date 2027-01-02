@@ -18,6 +18,7 @@ import {
 import { Button, ScrollArea, Tooltip } from "nsh-longbridge";
 import { createFeatureI18n } from "../../shared/featureI18n";
 import { tr } from "../../shared/i18n";
+import { FloatingSurface } from "../../ui-kit/SurfacePrimitives";
 import { iconClassFor } from "../../ui-kit/design";
 import type {
   OverviewBackgroundItem,
@@ -160,10 +161,10 @@ export function OverviewPanel(props: OverviewPanelProps) {
   );
 
   const renderPopoverCard = () => (
-    <View
+    <FloatingSurface
       testID="overview.popover"
       accessibilityLabel={tr("Overview")}
-      class="w-[320px] rounded-xl border border-border bg-popover flex-col overflow-hidden"
+      width={320}
     >
       <View
         testID="overview.header"
@@ -486,7 +487,7 @@ export function OverviewPanel(props: OverviewPanelProps) {
           }}
         </View>
       </ScrollArea>
-    </View>
+    </FloatingSurface>
   );
 
   if (props.inline) {

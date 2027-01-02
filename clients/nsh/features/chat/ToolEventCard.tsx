@@ -246,7 +246,7 @@ export function ToolEventCard(props: ToolEventCardProps) {
   return (
     <View
       testID={`tool.card.${props.tool.callId}`}
-      style={{ width: "100%" }}
+      class="w-full"
     >
       {() => {
         const scheme = colorScheme();
@@ -279,21 +279,14 @@ export function ToolEventCard(props: ToolEventCardProps) {
                 gap: tokens.spacing.xs,
               }}
             >
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: tokens.spacing.xs,
-                }}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+              <View class="flex-row items-center justify-between gap-1">
+                <View class="flex-row items-center gap-1.5 flex-1">
                   <Icon icon={ListChecks} size={14} class={iconClassFor(scheme, "default")} />
-                  <Text style={{ fontSize: tokens.typography.meta, fontWeight: "600", color: palette.text }}>
+                  <Text class="text-[12px] font-semibold text-foreground">
                     {tr("Plan updated")}
                   </Text>
                 </View>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <View class="flex-row items-center gap-1.5">
                   <Badge variant={status.variant}>{status.label}</Badge>
                   <Button
                     variant="ghost"
@@ -313,9 +306,9 @@ export function ToolEventCard(props: ToolEventCardProps) {
                 </View>
               </View>
               {steps.length > 0 ? (
-                <View style={{ gap: 4, paddingLeft: 4 }}>
+                <View class="gap-1 pl-1">
                   {steps.map((step, i) => (
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <View class="flex-row items-center gap-1.5">
                       <Badge
                         variant={
                           step.status === "completed" || step.status === "done"
@@ -327,14 +320,14 @@ export function ToolEventCard(props: ToolEventCardProps) {
                       >
                         {`${i + 1}`}
                       </Badge>
-                      <Text style={{ flex: 1, fontSize: tokens.typography.meta, color: palette.text }}>
+                      <Text class="flex-1 text-[12px] text-foreground">
                         {step.label}
                       </Text>
                     </View>
                   ))}
                 </View>
               ) : (
-                <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+                <Text class="text-[12px] text-muted-foreground">
                   {target || tr("Execution plan updated")}
                 </Text>
               )}
@@ -379,28 +372,15 @@ export function ToolEventCard(props: ToolEventCardProps) {
                 gap: tokens.spacing.xs,
               }}
             >
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: tokens.spacing.xs,
-                }}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+              <View class="flex-row items-center justify-between gap-1">
+                <View class="flex-row items-center gap-1.5 flex-1">
                   <Icon icon={Bot} size={14} class={iconClassFor(scheme, "default")} />
-                  <Text
-                    style={{
-                      fontSize: tokens.typography.meta,
-                      fontWeight: "600",
-                      color: palette.text,
-                    }}
-                  >
+                  <Text class="text-[12px] font-semibold text-foreground">
                     {agentLabel}
                   </Text>
                   <Badge variant={status.variant}>{status.label}</Badge>
                   {duration ? (
-                    <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                    <Text class="text-[11px] text-muted-foreground">
                       {duration}
                     </Text>
                   ) : null}
@@ -644,10 +624,10 @@ function ToolBodyContent(props: {
     return (
       <View
         testID={`tool.loading.${props.tool.callId}`}
-        style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 4, paddingBottom: 4 }}
+        class="flex-row items-center gap-1.5 py-1"
       >
         <Spinner size="xs" />
-        <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+        <Text class="text-[12px] text-muted-foreground">
           {tr("Loading tool details…")}
         </Text>
       </View>
@@ -693,11 +673,11 @@ function ToolBodyContent(props: {
     const resultText = formatToolResultText(props.tool);
 
     return (
-      <View style={{ gap: tokens.spacing.xs, paddingTop: 4 }}>
+      <View class="gap-1 pt-1">
         {diff?.kind === "loading" ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View class="flex-row items-center gap-1.5">
             <Spinner size="xs" />
-            <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+            <Text class="text-[12px] text-muted-foreground">
               {tr("Loading file diff…")}
             </Text>
           </View>
@@ -726,18 +706,11 @@ function ToolBodyContent(props: {
             </Text>
           </View>
         ) : diff?.kind === "ready" && diff.value.state === "available" ? (
-          <View style={{ gap: tokens.spacing.xs }}>
+          <View class="gap-1">
             {diff.value.files.map((file, fileIdx) => {
               const patch = changedFileToPatch(file);
               return (
-                <View
-                  style={{
-                    borderRadius: tokens.radius.sm,
-                    borderWidth: 1,
-                    borderColor: palette.border,
-                    overflow: "hidden",
-                  }}
-                >
+                <View class="rounded-(--radius-sm) border border-border overflow-hidden">
                   <View
                     style={{
                       flexDirection: "row",
@@ -764,25 +737,16 @@ function ToolBodyContent(props: {
                         </Text>
                       </BaseButton>
                     ) : (
-                      <Text
-                        style={{
-                          flex: 1,
-                          fontSize: tokens.typography.micro,
-                          fontWeight: "600",
-                          color: palette.text,
-                          numberOfLines: 1,
-                          textOverflow: "ellipsis",
-                        }}
-                      >
+                      <Text class="flex-1 text-[11px] font-semibold text-foreground line-clamp-1 text-ellipsis">
                         {file.path}
                       </Text>
                     )}
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <View class="flex-row items-center gap-1.5">
                       <Badge variant="outline">{tr("changed")}</Badge>
-                      <Text style={{ fontSize: tokens.typography.micro, color: palette.successText }}>
+                      <Text class="text-[11px] text-success">
                         {`+${file.additions}`}
                       </Text>
-                      <Text style={{ fontSize: tokens.typography.micro, color: palette.warningText }}>
+                      <Text class="text-[11px] text-warning">
                         {`−${file.deletions}`}
                       </Text>
                     </View>
@@ -802,14 +766,7 @@ function ToolBodyContent(props: {
             })}
           </View>
         ) : inlinePatch ? (
-          <View
-            style={{
-              borderRadius: tokens.radius.sm,
-              borderWidth: 1,
-              borderColor: palette.border,
-              overflow: "hidden",
-            }}
-          >
+          <View class="rounded-(--radius-sm) border border-border overflow-hidden">
             <DiffView
               testID={`tool.diff.${props.tool.callId}`}
               layout="unified"
@@ -821,17 +778,9 @@ function ToolBodyContent(props: {
         ) : null}
 
         {resultText ? (
-          <Scroll style={{ maxHeight: 140 }}>
-            <View
-              style={{
-                borderRadius: tokens.radius.sm,
-                borderWidth: 1,
-                borderColor: palette.border,
-                backgroundColor: palette.surfaceElevated,
-                padding: tokens.spacing.xs,
-              }}
-            >
-              <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+          <Scroll class="max-h-[140px]">
+            <View class="rounded-(--radius-sm) border border-border bg-surface-elevated p-1">
+              <Text class="text-[11px] text-muted-foreground">
                 {resultText}
               </Text>
             </View>
@@ -851,7 +800,7 @@ function ToolBodyContent(props: {
   const argsLang = props.tool.category === "command" ? "bash" : "json";
 
   return (
-    <View style={{ gap: tokens.spacing.xs, paddingTop: 4 }}>
+    <View class="gap-1 pt-1">
       {argKeys.length > 0 || props.tool.unparsedArguments ? (
         <View
           style={{
@@ -864,10 +813,10 @@ function ToolBodyContent(props: {
             gap: 3,
           }}
         >
-          <Text style={{ fontSize: tokens.typography.micro, fontWeight: "600", color: palette.muted }}>
+          <Text class="text-[11px] font-semibold text-muted-foreground">
             {tr("Arguments")}
           </Text>
-          <Scroll style={{ maxHeight: 160 }}>
+          <Scroll class="max-h-[160px]">
             <TextView
               testID={`tool.args.${props.tool.callId}`}
               document={fencedBlockDocument(argsLang, argsCode)}
@@ -891,11 +840,11 @@ function ToolBodyContent(props: {
             gap: 3,
           }}
         >
-          <Text style={{ fontSize: tokens.typography.micro, fontWeight: "600", color: palette.muted }}>
+          <Text class="text-[11px] font-semibold text-muted-foreground">
             {tr("Result")}
           </Text>
-          <Scroll style={{ maxHeight: 180 }}>
-            <Text style={{ fontSize: tokens.typography.micro, color: palette.text }}>
+          <Scroll class="max-h-[180px]">
+            <Text class="text-[11px] text-foreground">
               {resultText}
             </Text>
           </Scroll>

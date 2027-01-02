@@ -322,10 +322,10 @@ export function ComposerQueueBar(props: {
                 <View
                   testID={`composer.queue.item.${item.id}`}
                   style={{
-                    paddingLeft: 8,
-                    paddingRight: 4,
-                    paddingTop: 4,
-                    paddingBottom: 4,
+                    paddingLeft: tokens.spacing.sm,
+                    paddingRight: tokens.spacing.xs,
+                    paddingTop: tokens.spacing.xs,
+                    paddingBottom: tokens.spacing.xs,
                     borderRadius: tokens.radius.sm,
                     borderCurve: "continuous",
                     borderWidth: line.width,

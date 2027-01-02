@@ -1,6 +1,8 @@
-import { Text, View, colorScheme } from "nsh";
+import { Text, View, colorScheme, type ViewProps } from "nsh";
 import { Icon } from "nsh-icon";
 import { Button } from "nsh/base";
+import { Popover, type PopoverProps } from "nsh-longbridge";
+import { floatingMaterialStyle } from "./material";
 import { SUBTLE_COLOR_TRANSITION } from "./design";
 import { hairlineTokens, surfacePalette, surfaceShadows, tokens } from "./desktopTokens";
 
@@ -152,27 +154,29 @@ export function IconButton(props: {
   );
 }
 
-/** 菜单/浮层触发原语，提供统一的展开无障碍语义与语义按钮样式。 */
-export function MenuTrigger(props: {
-  label: string;
-  expanded?: boolean;
-  icon?: string;
-  testID?: string;
-  disabled?: boolean;
-  compact?: boolean;
-  onPress: () => void;
+/** Keep Longbridge's trigger, focus handling and default panel decoration. */
+export function FloatingPopover(props: Omit<PopoverProps, "style">) {
+  return <Popover {...props} style={floatingMaterialStyle(colorScheme(), "native")} />;
+}
+
+/** A clipped floating card. Positioning, dismissal and focus stay with the overlay owner. */
+export function FloatingSurface(props: Pick<ViewProps, "testID" | "accessibilityLabel" | "children"> & {
+  width: number;
 }) {
   return (
-    <SurfaceButton
+    <View
       testID={props.testID}
-      label={props.label}
-      icon={props.icon}
-      variant="ghost"
-      active={Boolean(props.expanded)}
-      compact={props.compact}
-      disabled={props.disabled}
-      onPress={props.onPress}
-    />
+      accessibilityLabel={props.accessibilityLabel}
+      style={{
+        ...floatingMaterialStyle(colorScheme(), "outlined"),
+        width: props.width,
+        borderRadius: tokens.radius.md,
+        flexDirection: "column",
+        overflow: "hidden",
+      }}
+    >
+      {props.children}
+    </View>
   );
 }
 
@@ -190,29 +194,14 @@ export function MetricRow(props: { label: string; value: string; hint?: string }
         gap: 2,
       }}
     >
-      <Text
-        style={{
-          fontSize: tokens.typography.micro,
-          color: surfacePalette(colorScheme()).muted,
-        }}
-      >
+      <Text class="text-[11px] text-muted-foreground">
         {props.label}
       </Text>
-      <Text
-        style={{
-          fontSize: tokens.typography.body,
-          color: surfacePalette(colorScheme()).text,
-        }}
-      >
+      <Text class="text-[14px] text-foreground">
         {props.value}
       </Text>
       {props.hint ? (
-        <Text
-          style={{
-            fontSize: tokens.typography.micro,
-            color: surfacePalette(colorScheme()).muted,
-          }}
-        >
+        <Text class="text-[11px] text-muted-foreground">
           {props.hint}
         </Text>
       ) : null}

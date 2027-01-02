@@ -43,6 +43,7 @@ import { findScheduleProject } from "../../../client-ts/src/task-center-filter/i
 import type { SettingsLocale } from "../../components/settings-kit/types";
 import { CopyFeedbackController, type ClipboardWriter, type CopyFeedbackState } from "../chat/copy";
 import { iconClassFor, markdownViewStyles } from "../../ui-kit/design";
+import { floatingMaterialStyle } from "../../ui-kit/material";
 import { ScheduleRunHistory } from "./ScheduleRunHistory";
 import { ScheduleWarningsNotice } from "./ScheduleWarningsNotice";
 import { formatScheduleLabel, resolveProjectName, schedulesCopy } from "./schedulesCopy";
@@ -221,6 +222,7 @@ export function ScheduleInspectorPane(props: ScheduleInspectorPaneProps) {
                 {task && !props.readOnly && !task.deleteRequested ? (
                   <>
                     <DropdownMenu
+                      contentStyle={floatingMaterialStyle(scheme, "native")}
                       open={menuOpen()}
                       onOpenChange={(ev) => menuOpen.set(ev.open)}
                       align="end"
