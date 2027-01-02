@@ -190,6 +190,9 @@ pub(super) async fn saved_key(
             })?,
     )
 }
+fn probe_model(request: &Value) -> &Value {
+    request.get("modelId").unwrap_or(&request["model"])
+}
 struct Connection {
     endpoint: String,
     protocol: String,
@@ -211,6 +214,8 @@ async fn connection(host: &Host, source: &str, request: &Value) -> Result<Connec
             protocol,
         )?;
         let mut revision = None;
+        let mut header = input["apiKeyHeader"].clone();
+        let mut version = input["apiVersion"].clone();
         let secret = match input["credential"]["kind"].as_str() {
             Some("none") => String::new(),
             Some("draft") => credential(
@@ -241,6 +246,13 @@ async fn connection(host: &Host, source: &str, request: &Value) -> Result<Connec
                     provider["endpoint"] == endpoint && provider["protocol"] == protocol,
                     "TARGET_CHANGED"
                 );
+                ensure!(
+                    (header.is_null() || provider["apiKeyHeader"] == header)
+                        && (version.is_null() || provider["apiVersion"] == version),
+                    "TARGET_CHANGED"
+                );
+                header = provider["apiKeyHeader"].clone();
+                version = provider["apiVersion"].clone();
                 key(host, source, provider).await?
             }
             _ => bail!("INVALID_PARAMS"),
@@ -254,8 +266,8 @@ async fn connection(host: &Host, source: &str, request: &Value) -> Result<Connec
             protocol: protocol.into(),
             key: secret,
             revision,
-            api_key_header: input["apiKeyHeader"] == "api-key",
-            api_version: input["apiVersion"].as_str().map(str::to_owned),
+            api_key_header: header == "api-key",
+            api_version: version.as_str().map(str::to_owned),
         });
     }
     let saved = snapshot(host, source)?;
@@ -269,7 +281,7 @@ async fn connection(host: &Host, source: &str, request: &Value) -> Result<Connec
         ensure!(
             provider["models"].as_array().is_some_and(|models| models
                 .iter()
-                .any(|model| model["id"] == request["model"] && model["enabled"] != false)),
+                .any(|model| model["id"] == probe_model(request) && model["enabled"] != false)),
             "INVALID_PARAMS"
         );
     }
@@ -323,18 +335,8 @@ async fn execute(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value
             "TARGET_CHANGED"
         );
     }
-    let url = if request["operation"] == "discover" {
-        format!(
-            "{}/models",
-            super::provider_catalog::base_url(&connection.endpoint)
-        )
-    } else {
-        connection.endpoint.clone()
-    };
-    let mut url = url::Url::parse(&url).context("INVALID_PARAMS")?;
-    if let Some(version) = &connection.api_version {
-        url.query_pairs_mut().append_pair("api-version", version);
-    }
+    let discover = request["operation"] == "discover";
+    let mut url = url::Url::parse(&connection.endpoint).context("INVALID_PARAMS")?;
     ensure!(
         matches!(url.scheme(), "http" | "https")
             && url.host_str().is_some()
@@ -344,6 +346,23 @@ async fn execute(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value
             && url.fragment().is_none(),
         "INVALID_PARAMS"
     );
+    if discover {
+        let base = super::provider_catalog::base_url(url.path())
+            .trim_end_matches('/')
+            .to_owned();
+        // Azure lists models at resource scope, not below a deployment.
+        let base = base
+            .split_once("/openai/deployments/")
+            .map_or(base.clone(), |(prefix, _)| format!("{prefix}/openai"));
+        url.set_path(&format!("{base}/models"));
+    }
+    if let Some(version) = &connection.api_version {
+        ensure!(
+            areal_config::models::valid_api_version(version),
+            "INVALID_PARAMS"
+        );
+        url.query_pairs_mut().append_pair("api-version", version);
+    }
     let route = if areal_config::proxy::proxy_for_url(&url, &network.proxies).is_some() {
         "proxy"
     } else {
@@ -359,45 +378,41 @@ async fn execute(host: &Rc<Host>, source: &str, request: &Value) -> Result<Value
             "模型网络连接不可用，请检查代理和证书。".into(),
         )
     })?;
-    let started = Instant::now();
-    let mut upstream=if request["operation"]=="discover"{client.get(url.clone())}else{
-        let body=if connection.protocol=="responses"{json!({"model":request["model"],"input":[{"role":"user","content":"Reply with OK."}],"store":false,"stream":true})}
-            else{json!({"model":request["model"],"messages":[{"role":"user","content":"Reply with OK."}],"stream":true})};
-        client.post(url).json(&body)
-    }.header("content-type","application/json");
-    if !connection.key.is_empty() {
-        if connection.api_key_header {
-            upstream = upstream.header("api-key", &connection.key);
+    let started = std::time::Instant::now();
+    let send = |url| {
+        let upstream = if discover {
+            client.get(url)
         } else {
-            upstream = upstream.bearer_auth(&connection.key);
+            let model = probe_model(request);
+            let body = if connection.protocol == "responses" {
+                json!({"model":model,"input":[{"role":"user","content":"Reply with OK."}],"store":false,"stream":true})
+            } else {
+                json!({"model":model,"messages":[{"role":"user","content":"Reply with OK."}],"stream":true})
+            };
+            client.post(url).json(&body)
+        };
+        let upstream = areal_http::provider_auth(
+            upstream.header("content-type", "application/json"),
+            (!connection.key.is_empty()).then_some(connection.key.as_str()),
+            connection.api_key_header,
+        );
+        async move {
+            upstream?.send().await.map_err(|_| {
+                route_failure(
+                    "PROVIDER_CONNECTION_FAILED",
+                    "连接失败，请检查服务地址、网络代理和证书。".into(),
+                )
+            })
         }
-    }
-    let mut response = upstream.send().await.map_err(|_| {
-        route_failure(
-            "PROVIDER_CONNECTION_FAILED",
-            "连接失败，请检查服务地址、网络代理和证书。".into(),
-        )
-    })?;
-    if request["operation"] == "discover"
+    };
+    let mut response = send(url.clone()).await?;
+    if discover
         && response.status() == reqwest::StatusCode::NOT_FOUND
         && !url.path().contains("/v1/")
     {
-        let mut retry = url.clone();
-        retry.set_path(&format!("/v1{}", retry.path()));
-        let mut request = client.get(retry);
-        if !connection.key.is_empty() {
-            request = if connection.api_key_header {
-                request.header("api-key", &connection.key)
-            } else {
-                request.bearer_auth(&connection.key)
-            };
-        }
-        response = request.send().await.map_err(|_| {
-            route_failure(
-                "PROVIDER_CONNECTION_FAILED",
-                "连接失败，请检查服务地址、网络代理和证书。".into(),
-            )
-        })?;
+        let base = url.path().trim_end_matches("/models");
+        url.set_path(&format!("{base}/v1/models"));
+        response = send(url).await?;
     }
     if !response.status().is_success() {
         let status = response.status();

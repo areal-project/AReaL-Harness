@@ -355,6 +355,10 @@ pub(super) async fn write(
             } else {
                 endpoint(base, protocol)?
             };
+            // Legacy clients omit these options when editing an existing connection.
+            let prior = serde_json::to_value(previous.as_ref().filter(|p| p.endpoint == endpoint))?;
+            let header = raw.get("apiKeyHeader").unwrap_or(&prior["apiKeyHeader"]);
+            let version = raw.get("apiVersion").unwrap_or(&prior["apiVersion"]);
             let mut models = raw["models"].as_array().context("INVALID_PARAMS")?.clone();
             for model in &mut models {
                 model["id"] = json!(model["id"].as_str().context("INVALID_PARAMS")?.trim());
@@ -407,12 +411,12 @@ pub(super) async fn write(
             if auto_discover && previous.is_none() && raw["enabled"] != false && models.is_empty() {
                 let key = credential.as_ref().map(|(_, key)| key.clone());
                 let discovered = host.gateway.workbench.discover_provider(host,source,json!({"baseUrl":base,
-                    "protocol":raw["protocol"],"credential":match key {Some(key)=>json!({"kind":"draft","value":key}),None=>json!({"kind":"none"})}})).await?;
+                    "protocol":raw["protocol"],"apiKeyHeader":header,"apiVersion":version,"credential":match key {Some(key)=>json!({"kind":"draft","value":key}),None=>json!({"kind":"none"})}})).await?;
                 let ids = discovered["models"]
                     .as_array()
                     .filter(|ids| !ids.is_empty())
                     .context("INVALID_RESPONSE")?;
-                for id in ids {
+                for id in ids.iter().take(64) {
                     let id = id.as_str().context("INVALID_RESPONSE")?;
                     let mut model = json!({"id":id,"enabled":true,"parameters":{},"capabilities":{"tools":true,"vision":false,"reasoning":true}});
                     if let Some(window) =
@@ -425,7 +429,7 @@ pub(super) async fn write(
             }
             let mut provider = json!({"id":previous.as_ref().map(|value|value.id.clone()).unwrap_or_else(||format!("app_{}", command.replace('-', ""))),
                 "name":raw["name"].as_str().context("INVALID_PARAMS")?.trim(),
-                "endpoint":endpoint,"protocol":protocol,"enabled":raw["enabled"] != false,"models":models,
+                "endpoint":endpoint,"protocol":protocol,"apiKeyHeader":header,"apiVersion":version,"enabled":raw["enabled"] != false,"models":models,
                 "parameters":raw.get("parameters").cloned().unwrap_or_else(||json!({}))});
             if let Some(reference) = reference {
                 provider["apiKeyEnv"] = json!(reference);
