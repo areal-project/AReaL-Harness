@@ -119,7 +119,7 @@ export function UserPromptEditPanel(props: UserPromptEditPanelProps) {
         const wasRejected = op?.state === "settled" && Boolean(edit);
         const currentText = snap.optimisticText ?? edit?.text ?? "";
         const badges = retainedEditBadges(props.item);
-        const submitDisabled = snap.editDisabled || isLocked || !currentText.trim();
+        const submitDisabled = snap.editDisabled || isLocked || (!currentText.trim() && badges.length === 0);
 
         return (
           <Card

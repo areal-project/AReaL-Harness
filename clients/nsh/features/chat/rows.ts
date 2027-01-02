@@ -9,7 +9,7 @@ import {
   type RowView,
 } from "./projection";
 import { MarkdownDocument } from "../../shared/markdownRuntime";
-import { signal, type ReadonlyListSource, type Signal } from "nsh";
+import { reduceMotion, signal, type ReadonlyListSource, type Signal } from "nsh";
 import { createStreamSmoother } from "./streamSmoother";
 import { TextView, type TextViewDocument } from "nsh/base";
 import {
@@ -114,7 +114,7 @@ export class Row {
         const display = previous.display ?? signal(previous.document());
         this.display = display;
         this.streaming = previous.streaming ?? createStreamSmoother(
-          (part) => display.set(parser.append(part)), undefined, onStreamFrame,
+          (part) => display.set(parser.append(part)), undefined, onStreamFrame, { reduceMotion },
         );
         this.streaming.push(suffix);
       } else {
@@ -212,10 +212,6 @@ export class Rows implements ReadonlyListSource<Row> {
       const old = prior?.at(prior.index.get(key) ?? -1) ??
         (message && source && turn === this.tail ? prior?.promoted(snapshot, turn, source, text) : undefined);
       const reply = turn === this.tail && type === "agentMessage" && snapshot.freshness === "fresh";
-      if (reply && live && text && old?.text !== text) {
-        this.newReply = true;
-        this.newReplyKeys.push(key);
-      }
       const liveTail = reply && turn.status === "inProgress" && items.at(-1) === source;
       const pace = smooth && liveTail;
       this.index.set(key, this.rows.length);
@@ -235,27 +231,30 @@ export class Rows implements ReadonlyListSource<Row> {
           (type === "userMessage" && !source?.content && !old.source?.content) ||
           (attachTurn && old.turn === attachTurn) ||
           JSON.stringify(old.view) === JSON.stringify(view));
-      this.rows.push(
-        reusable
-          ? old
-          : new Row(
-              turn.id,
-              itemId,
-              type,
-              text,
-              key,
-              (old?.revision ?? 0) + 1,
-              view,
-              old,
-              source,
-              attachTurn,
-              pace,
-              message && !old ? "message:" + this.serial++ : undefined,
-              onStreamFrame,
-              liveTail,
-              final,
-            ),
-      );
+      const row = reusable
+        ? old
+        : new Row(
+            turn.id,
+            itemId,
+            type,
+            text,
+            key,
+            (old?.revision ?? 0) + 1,
+            view,
+            old,
+            source,
+            attachTurn,
+            pace,
+            message && !old ? "message:" + this.serial++ : undefined,
+            onStreamFrame,
+            liveTail,
+            final,
+          );
+      if (reply && live && text && old?.text !== text) {
+        this.newReply = true;
+        this.newReplyKeys.push(row.renderKey);
+      }
+      this.rows.push(row);
       if (pace) this.streaming = this.rows.at(-1)?.streaming;
     };
 

@@ -75,6 +75,19 @@ export function animatePanelLayout(
   return true;
 }
 
+/** 仅在可见性/展开态实际发生变化时触发一次局部布局弹簧，避免重复或无变化重排。 */
+export function setAnimatedToggle(
+  current: boolean,
+  next: boolean,
+  apply: (value: boolean) => void,
+  ref: Pick<ViewRef, "animateLayout"> | null | undefined,
+  reduced?: boolean,
+): boolean {
+  const animated = next !== current ? animatePanelLayout(ref, reduced) : false;
+  apply(next);
+  return animated;
+}
+
 /** 响应式窗口断点与阅读区约束（pt）。 */
 export const BREAKPOINTS = {
   compactWidth: 840,

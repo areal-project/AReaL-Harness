@@ -55,6 +55,7 @@ import {
 } from "nsh-icon-lucide";
 import { Badge, Button, Spinner, Tooltip } from "nsh-longbridge";
 import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
+import { ChatTranscriptSkeleton } from "../../ui-kit/Skeleton";
 import {
   BREAKPOINTS,
   EDGE_FADE,
@@ -161,6 +162,8 @@ export function Transcript(props: {
   advanced?: TranscriptAdvancedCallbacks;
   composerPopup?: () => boolean;
   horizontalPadding?: () => number;
+  coldLoading?: () => boolean;
+  coldLoadingTestID?: string;
 }) {
   const { chat, workflow } = props;
   const bridge = new ThreadIndex();
@@ -1263,6 +1266,20 @@ export function Transcript(props: {
       {() => inheritedOnly() ? (
         <Scroll class="flex-1">{inheritedHeader}</Scroll>
       ) : null}
+      {() => {
+        const isColdLoading = props.coldLoading
+          ? props.coldLoading()
+          : props.snapshot().freshness === "idle" && !chat.demo;
+        if (!isColdLoading || source().length > 0 || inheritedOnly()) return null;
+        return (
+          <View class="absolute inset-0 pointer-events-none justify-start">
+            <ChatTranscriptSkeleton
+              testID={props.coldLoadingTestID ?? "chat.skeleton"}
+              innerTestID={props.coldLoadingTestID ? "chat.skeleton" : "chat.skeleton.turns"}
+            />
+          </View>
+        );
+      }}
       <List
         testID="chat.list"
         role="list"
@@ -2245,7 +2262,7 @@ export function Transcript(props: {
               position: "absolute",
               bottom: tokens.spacing.sm,
               alignSelf: "center",
-              pointerEvents: "box-none",
+              pointerEvents: show ? "box-none" : "none",
               opacity: pillOpacity,
               transform: [{ translateY: pillTranslateY }],
             }}
@@ -2260,6 +2277,7 @@ export function Transcript(props: {
                 tooltip={<Tooltip>{label}</Tooltip>}
                 style={floatingPillStyle(scheme)}
                 onPress={() => {
+                  if (!isPillVisible()) return;
                   button.onPress();
                   bumpFollow();
                 }}

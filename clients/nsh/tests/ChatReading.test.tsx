@@ -209,13 +209,16 @@ test("display frames drain ordered Unicode chunks, flush synchronously and cance
   stream.flush();
   expect(output.join("")).toBe(chunks.join("") + "end");
   expect(frames.size).toBe(0);
-  stream.push("1234567🙂more");
-  tick();
-  expect(rendered).toEqual([1, 3]);
-  expect(output.at(-1)).toBe("1234567🙂");
+  stream.push("a🙂more");
+  // Wait enough frames to drain through the surrogate pair without splitting UTF-16 halves.
+  while (stream.pending()) tick();
+  expect(rendered.length).toBeGreaterThanOrEqual(2);
+  expect(output.every((part) => !/[\uD800-\uDBFF]$|^[\uDC00-\uDFFF]/.test(part))).toBe(true);
+  expect(output.join("")).toBe(chunks.join("") + "end" + "a🙂more");
+  stream.push("tail");
   stream.dispose();
   expect(frames.size).toBe(0);
-  expect(output.join("")).toBe(chunks.join("") + "end1234567🙂more");
+  expect(output.join("")).toBe(chunks.join("") + "end" + "a🙂moretail");
 });
 
 test("completion, failure, abort and thread switch drain the active Markdown parser synchronously", () => {

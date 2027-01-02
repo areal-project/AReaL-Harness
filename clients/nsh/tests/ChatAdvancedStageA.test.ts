@@ -176,6 +176,51 @@ test("rejected edit keeps draft and allows explicit retry only", async () => {
   expect(calls[0].id === calls[1].id).toBe(false);
   c.dispose();
 });
+test("edit allows empty text when retained attachments or MCP items exist and blocks empty text without them", async () => {
+  const { c, calls, mock } = setup("attachment-only-edit");
+  // Without retained parts, blank text is rejected.
+  c.beginEdit();
+  c.changeEdit("   ");
+  expect(await c.submitEdit()).toBe(false);
+  expect(calls.length).toBe(0);
+  c.cancelEdit();
+
+  // With a retained attachment, clearing text still submits with retained attachments and preserves UNKNOWN lock.
+  const withAttachment = {
+    ...fixtureTranscript,
+    turns: [
+      ...fixtureTranscript.turns.slice(0, -1),
+      {
+        ...fixtureTranscript.turns[fixtureTranscript.turns.length - 1],
+        items: [
+          {
+            id: "question",
+            type: "userMessage",
+            text: "Caption",
+            content: [
+              { type: "text", text: "Caption" },
+              { type: "image", url: "file:///tmp/screenshot.png", name: "screenshot.png", mimeType: "image/png" },
+            ],
+          },
+          fixtureTranscript.turns[fixtureTranscript.turns.length - 1].items[1],
+        ],
+      },
+    ],
+  };
+  c.update(withAttachment);
+  expect(c.beginEdit()).toBe(true);
+  c.changeEdit("");
+  expect(await c.submitEdit()).toBe(false);
+  expect(calls.length).toBe(2); // write + reconcile check on UNKNOWN
+  const writeReq = calls[0].params.request as Data;
+  expect(writeReq.text).toBe("");
+  expect(Array.isArray(writeReq.attachments) && writeReq.attachments.length === 1).toBe(true);
+  expect(c.snapshot().operations[0].state).toBe("unknown");
+  mock.read = async () => outcome(calls[0].id!);
+  expect(await c.check("editMessage")).toBe(true);
+  expect(c.snapshot().editedTurnId).toBe("edited");
+  c.dispose();
+});
 test("fork accepts completed own turns, deduplicates, validates source before one-shot handoff", async () => {
   const { c, calls, mount, mock } = setup("fork");
   expect(await c.fork("previous")).toBe(false);
