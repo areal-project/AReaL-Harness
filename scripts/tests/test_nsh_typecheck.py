@@ -216,6 +216,53 @@ class NshTypecheckRoutingTests(unittest.TestCase):
                 )
             self.assertTrue(tsc_marker.is_file())
 
+    def test_sync_nsh_types_typecheck_runs_and_enforces_chrome_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp).resolve() / "repo"
+            (stage / "clients/nsh/scripts").mkdir(parents=True)
+            shutil.copy2(
+                ROOT / "clients/nsh/tsconfig.typecheck.json",
+                stage / "clients/nsh/tsconfig.typecheck.json",
+            )
+            shutil.copytree(
+                ROOT / "clients/nsh/types/generated", stage / "clients/nsh/types/generated"
+            )
+            fake_tsc = stage / "fake-tsc"
+            fake_tsc.write_text("#!/bin/sh\nexit 0\n")
+            fake_tsc.chmod(0o755)
+
+            budget_marker = stage / "budget-invoked.marker"
+            budget_test_marker = stage / "budget-test-invoked.marker"
+            budget_fail_flag = stage / "budget.fail"
+
+            (stage / "clients/nsh/scripts/check-chrome-budget.test.mjs").write_text(
+                'import { writeFileSync } from "node:fs";\n'
+                f'writeFileSync({json.dumps(str(budget_test_marker))}, "ran\\n");\n',
+                encoding="utf-8",
+            )
+            (stage / "clients/nsh/scripts/check-chrome-budget.mjs").write_text(
+                'import { existsSync, writeFileSync } from "node:fs";\n'
+                f'writeFileSync({json.dumps(str(budget_marker))}, process.argv.slice(2).join(" ") + "\\n");\n'
+                f"if (existsSync({json.dumps(str(budget_fail_flag))})) {{ process.exit(1); }}\n",
+                encoding="utf-8",
+            )
+
+            self.assertEqual(
+                sync_nsh.main(["--typecheck", "--root", str(stage), "--tsc", str(fake_tsc)]),
+                0,
+            )
+            self.assertTrue(budget_test_marker.is_file())
+            self.assertEqual(
+                budget_marker.read_text(encoding="utf-8").strip(),
+                f"--root {stage / 'clients/nsh'}",
+            )
+
+            budget_fail_flag.write_text("fail\n", encoding="utf-8")
+            self.assertNotEqual(
+                sync_nsh.main(["--typecheck", "--root", str(stage), "--tsc", str(fake_tsc)]),
+                0,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
