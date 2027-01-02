@@ -1042,6 +1042,80 @@ class NshStyleScopedFastPathTests(unittest.TestCase):
                 self.assertNotEqual(symlink_escape.returncode, 0)
                 self.assertIn("escapes root via symlink", symlink_escape.stderr)
 
+    def test_nsh_token_files_plan_and_enforce_sync_nsh_tokens_red_to_green(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _init_temp_repo(Path(tmp))
+            for rel in (
+                "scripts/sync-nsh-tokens.mjs",
+                "packages/ui-tokens/tokens.json",
+                "packages/ui-tokens/scripts/nsh-export.mts",
+                "packages/ui-tokens/src/theme.ts",
+                "packages/ui-tokens/src/generated/theme-defaults.ts",
+                "packages/ui-tokens/src/generated/palette.ts",
+                "clients/nsh/nsh.json",
+                "clients/nsh/theme.json",
+                "clients/nsh/ui-kit/tokens.ts",
+                "clients/nsh/ui-kit/desktopTokens.ts",
+            ):
+                src = ROOT / rel
+                dst = repo / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(src.read_bytes())
+
+            for token_path in (
+                "clients/nsh/theme.json",
+                "clients/nsh/ui-kit/tokens.ts",
+                "clients/nsh/ui-kit/desktopTokens.ts",
+                "clients/nsh/nsh.json",
+                "scripts/sync-nsh-tokens.mjs",
+                "clients/gui/scripts/sync-nsh-tokens.mjs",
+                "packages/ui-tokens/tokens.json",
+            ):
+                with self.subTest(token_path=token_path):
+                    planned = vt.plan_commands(
+                        repo, [token_path], base_ref="main", base_sha="0" * 40, dry_run=False
+                    )
+                    by_id = {item["id"]: item for item in planned}
+                    self.assertIn("nsh-token-sync", by_id)
+                    self.assertEqual(
+                        by_id["nsh-token-sync"]["cmd"],
+                        ["node", "scripts/sync-nsh-tokens.mjs", "--check"],
+                    )
+                    self.assertNotIn("rust-check", by_id)
+
+            unrelated = vt.plan_commands(
+                repo, ["clients/nsh/README.md"], base_ref="main", base_sha="0" * 40, dry_run=False
+            )
+            self.assertNotIn("nsh-token-sync", {item["id"] for item in unrelated})
+
+            # Red-to-green proof without packages/ui-tokens/dist/:
+            # 1. Direct edit to clients/nsh/theme.json (PR #753 escape) fails immediately.
+            theme_file = repo / "clients/nsh/theme.json"
+            original_theme = theme_file.read_text(encoding="utf-8")
+            drifted_theme = json.loads(original_theme)
+            drifted_theme["cssVars"]["theme"]["rogue-escape-var"] = "1"
+            theme_file.write_text(json.dumps(drifted_theme, indent=2) + "\n", encoding="utf-8")
+
+            token_sync_cmd = next(
+                item
+                for item in vt.plan_commands(
+                    repo,
+                    ["clients/nsh/theme.json"],
+                    base_ref="main",
+                    base_sha="0" * 40,
+                    dry_run=False,
+                )
+                if item["id"] == "nsh-token-sync"
+            )
+            red = vt.execute_commands(repo, [token_sync_cmd], dry_run=False)[0]
+            self.assertNotEqual(red["exit_code"], 0)
+            self.assertIn("Regenerate theme.json", "\n".join(red["stderr_tail"]))
+
+            # 2. Restoring clients/nsh/theme.json turns the guard green.
+            theme_file.write_text(original_theme, encoding="utf-8")
+            green = vt.execute_commands(repo, [token_sync_cmd], dry_run=False)[0]
+            self.assertEqual(green["exit_code"], 0, green["stderr_tail"])
+
 
 if __name__ == "__main__":
     unittest.main()

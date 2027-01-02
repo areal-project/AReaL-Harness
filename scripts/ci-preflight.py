@@ -578,6 +578,7 @@ def _preserve_web_core_evidence(root, item_tmp, evidence_dir, before_scratch):
 
 def environment(item, root):
     env = dict(os.environ)
+    env.pop("AREAL_SKIP_DUP_TOKEN_SYNC", None)
     env["AREAL_TEST_BIN_DIR"] = str(root / "target/debug")
     comparison_base = (
         item["comparisonBase"] if "comparisonBase" in item else item.get("baseRevision", "")
@@ -607,6 +608,8 @@ def environment(item, root):
         "gui-unit",
     ):
         env.pop("AREAL_CORE_BIN", None)
+    for key, value in item.get("env", {}).items():
+        env[key] = value
     return env
 
 

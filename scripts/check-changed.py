@@ -433,6 +433,17 @@ PUSH_MANAGEMENT_CONTRACTS_GEN_EXACT = frozenset(
         "clients/gui/scripts/generate-management-contracts.py",
     }
 )
+PUSH_NSH_TOKEN_SYNC_PREFIXES = ("packages/ui-tokens/",)
+PUSH_NSH_TOKEN_SYNC_EXACT = frozenset(
+    {
+        "clients/nsh/theme.json",
+        "clients/nsh/ui-kit/tokens.ts",
+        "clients/nsh/ui-kit/desktopTokens.ts",
+        "clients/nsh/nsh.json",
+        "scripts/sync-nsh-tokens.mjs",
+        "clients/gui/scripts/sync-nsh-tokens.mjs",
+    }
+)
 PUSH_STATIC_CHECK_IDS = frozenset(
     {
         "push-public-hygiene",
@@ -443,6 +454,7 @@ PUSH_STATIC_CHECK_IDS = frozenset(
         "push-management-contracts-gen",
         "push-nsh-typecheck",
         "push-nsh-lint",
+        "push-nsh-token-sync",
         "workflow",
         "architecture-boundary",
         "nsh-version",
@@ -650,6 +662,10 @@ def _is_nsh_ts_path(path):
     return path.startswith("clients/nsh/") and path.endswith((".ts", ".tsx"))
 
 
+def _is_nsh_token_sync_path(path):
+    return path in PUSH_NSH_TOKEN_SYNC_EXACT or path.startswith(PUSH_NSH_TOKEN_SYNC_PREFIXES)
+
+
 def _push_script_unit_targets(root, paths, fallback):
     if fallback:
         return [], []
@@ -732,23 +748,33 @@ def add_push_tests(root, plan):
     fallback = _is_push_fallback(plan)
     existing_ids = {item["id"] for item in plan["items"]}
 
-    def append_local(check_id, command, reasons, requires=("python3",)):
+    def append_local(check_id, command, reasons, requires=("python3",), depends_on=(), env=None):
         if check_id in existing_ids:
             return
         existing_ids.add(check_id)
-        plan["items"].append(
-            dict(
-                id=check_id,
-                command=command,
-                phase="push",
-                group="local",
-                dependsOn=[],
-                requires=list(requires),
-                platforms=["darwin", "linux"],
-                reasons=reasons,
-            )
+        item = dict(
+            id=check_id,
+            command=command,
+            phase="push",
+            group="local",
+            dependsOn=list(depends_on),
+            requires=list(requires),
+            platforms=["darwin", "linux"],
+            reasons=reasons,
         )
+        if env:
+            item["env"] = dict(env)
+        plan["items"].append(item)
 
+    nsh_token_reasons = [path for path in paths if _is_nsh_token_sync_path(path)]
+    has_token_sync = bool(fallback or nsh_token_reasons)
+    if has_token_sync:
+        append_local(
+            "push-nsh-token-sync",
+            ["node", "scripts/sync-nsh-tokens.mjs", "--check"],
+            nsh_token_reasons or paths,
+            requires=("node-24.22.1",),
+        )
     append_local("push-public-hygiene", _push_public_hygiene_command(paths, fallback), paths)
     if _needs_push_references(paths, fallback):
         append_local("push-references", ["python3", "scripts/check-references.py"], paths)
@@ -771,17 +797,25 @@ def add_push_tests(root, plan):
     nsh_ts_reasons = [path for path in paths if _is_nsh_ts_path(path)]
     if nsh_ts_reasons:
         # 本地 pre-push 仅跑零编译 tsc --noEmit + 声明卫生（~3.4s），将 ~14s 的反例夹具套件留给 CI make nsh-typecheck。
+        # 若本轮已前置执行 push-nsh-token-sync，则依赖其通过并跳过重复 token 同步校验；
+        # 否则由 push-nsh-typecheck 首发校验一次，push-nsh-lint 跳过重复执行。
+        token_deps = ("push-nsh-token-sync",) if has_token_sync else ()
+        skip_dup_env = {"AREAL_SKIP_DUP_TOKEN_SYNC": "1"}
         append_local(
             "push-nsh-typecheck",
             ["python3", "scripts/sync-nsh-types.py", "--typecheck"],
             nsh_ts_reasons,
             requires=("python3", "node-24.22.1"),
+            depends_on=token_deps,
+            env=skip_dup_env if has_token_sync else None,
         )
         append_local(
             "push-nsh-lint",
             ["npm", "--prefix", "clients/nsh", "run", "lint"],
             nsh_ts_reasons,
             requires=("node-24.22.1",),
+            depends_on=token_deps,
+            env=skip_dup_env,
         )
     host_proto_reasons = [
         path
@@ -956,6 +990,7 @@ def _push_item_selected(item, paths, fallback):
         "push-management-contracts-gen",
         "push-nsh-typecheck",
         "push-nsh-lint",
+        "push-nsh-token-sync",
         "gate-delta",
         "oracle-escalation",
     }:
@@ -996,7 +1031,10 @@ def select_checks(plan, phase, failures):
             for dependency in item["dependsOn"]
         }
         if expanded == names:
-            return [item for item in plan["items"] if item["id"] in names]
+            items = [item for item in plan["items"] if item["id"] in names]
+            if phase == "push":
+                items.sort(key=lambda item: item["id"] != "push-nsh-token-sync")
+            return items
         names = expanded
 
 
@@ -1223,6 +1261,8 @@ def check_input(name, path, crates):
         )
     if name == "push-nsh-lint":
         return path.startswith("clients/nsh/")
+    if name == "push-nsh-token-sync":
+        return _is_nsh_token_sync_path(path)
     if name == "architecture-boundary":
         return (
             cargo
@@ -1432,6 +1472,8 @@ class ShadowReceipts:
             sys.platform,
             item.get("expectedTests"),
         ]
+        if item.get("env"):
+            key.append(item["env"])
         if item.get("requiresComparisonBase"):
             key.extend([self.base, self.head_equals_base])
         return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
@@ -1714,10 +1756,14 @@ def main(argv=None):
     failures = failure_checks(plan, ROOT, args.failure_report)
     selected = select_checks(plan, args.phase, failures)
     if args.phase == "push":
-        # 保持依赖顺序，让快速合同及其构建前置先于 Rust 编译执行。
+        # 保持依赖顺序，让 <0.2s 的 token 同步与快速合同先于较慢检查执行。
         early = FAST_CONTRACTS | {"portable:desktop", "portable:ui"}
         selected.sort(
-            key=lambda item: (item["id"] != "desktop-ipc-freeze", item["id"] not in early)
+            key=lambda item: (
+                item["id"] != "push-nsh-token-sync",
+                item["id"] != "desktop-ipc-freeze",
+                item["id"] not in early,
+            )
         )
     print(
         json.dumps(
