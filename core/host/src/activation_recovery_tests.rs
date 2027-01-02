@@ -1453,10 +1453,26 @@ endpoint = "http://127.0.0.1:9"
             assert!(matches!(task.await.unwrap().unwrap(), HostExit::Stopped));
             assert!(storage::available(&home.join("host.lock")).unwrap());
             let dir = storage::registry(&home, &ready.identity.service_id).unwrap();
-            let cleanup: storage::CleanupReceipt =
-                storage::read(&dir.join("cleanup.json")).unwrap();
+            let child = stopped["projects"][0]["requestId"].as_str().unwrap();
+            let cleanup = storage::read_stop_receipt(&dir, child).unwrap().unwrap();
             assert!(cleanup.cleanup_confirmed);
-            assert_eq!(cleanup.identity, ready.identity);
+            assert_eq!(cleanup.service.identity, ready.identity);
+            assert_eq!(cleanup.service.owner, ready.owner);
+            // Simulate a lost reply using the actual durable child evidence.
+            let mut lost = stopped.clone();
+            lost["state"] = json!("admissionUnknown");
+            lost["projects"][0]["receipt"] = Value::Null;
+            let lease = storage::open_private(&reg.data_dir.join("service.lock"), false).unwrap();
+            fs2::FileExt::try_lock_exclusive(&lease).unwrap();
+            observe_stop_children(&home, &mut lost).unwrap();
+            assert!(lost["projects"][0]["receipt"].is_null());
+            drop(lease);
+            observe_stop_children(&home, &mut lost).unwrap();
+            assert_eq!(
+                lost["projects"][0]["receipt"],
+                stopped["projects"][0]["receipt"]
+            );
+            assert_eq!(lost["state"], "admissionUnknown");
             // 只注入描述符和业务结果丢失。交接凭证、锁、清理回执均来自实际启动和退出。
             std::fs::rename(dir.join("service.json"), root.join("saved-service.json")).unwrap();
             op.receipt.as_object_mut().unwrap().remove("result");
