@@ -31,7 +31,7 @@ test("message promotion keeps both list keys while actions follow persisted ids"
   expect(new Rows({ ...live("other", "Hi"), generation: 2 }, a).at(1).renderKey === a.at(1).renderKey).toBe(false);
 });
 
-test("late reasoning precedes the completed answer and receipt without changing live order or row identity", () => {
+test("late reasoning precedes the live and completed answer without mutating the source or row identity", () => {
   const snapshot = live("answer", "Done");
   const turn = snapshot.turns[0];
   for (const id of ["first", "second"]) {
@@ -40,11 +40,27 @@ test("late reasoning precedes the completed answer and receipt without changing 
   const active = new Rows(snapshot);
   const done = new Rows({ ...snapshot, turns: [{ ...turn, status: "completed" }] }, active);
   expect(turn.items.map(item => item.id)).toEqual(["answer-u", "answer", "first", "second"]);
-  expect(active.at(1).itemId).toBe("answer");
+  expect(active.rows.map(row => row.itemId)).toEqual(["answer-u", "first", "second", "answer", "__activity"]);
   expect(done.rows.map(row => row.itemId)).toEqual(["answer-u", "first", "second", "answer"]);
   expect(done.at(3).isFinalAssistantInTurn).toBe(true);
-  expect(done.at(3).renderKey).toBe(active.at(1).renderKey);
+  expect(done.at(3).renderKey).toBe(active.at(3).renderKey);
   for (const [index, row] of done.rows.entries()) expect(done.index.get(row.rowKey)).toBe(index);
+});
+
+test("streaming after a tool keeps both reasoning summaries above the live Markdown through completion", () => {
+  const snapshot = live("answer", "## Notes");
+  const turn = snapshot.turns[0];
+  turn.items.splice(1, 0,
+    { id: "plan", type: "reasoning", text: "", summary: ["Inspect files"] },
+    { id: "read", type: "dynamicToolCall", tool: "fs_read", text: "", status: "completed", success: true },
+  );
+  turn.items.push({ id: "result", type: "reasoning", text: "", summary: ["Summarize findings"] });
+  const active = new Rows(snapshot);
+  expect(active.rows.map(row => row.itemId)).toEqual(["answer-u", "plan", "read", "result", "answer", "__activity"]);
+  expect(active.at(4).live).toBe(true);
+  const done = new Rows({ ...snapshot, turns: [{ ...turn, status: "completed" }] }, active);
+  expect(done.rows.map(row => row.renderKey)).toEqual(active.rows.slice(0, -1).map(row => row.renderKey));
+  expect(done.at(4).live).toBe(false);
 });
 
 test("native list promotes user and assistant without remounting either cell", async () => {

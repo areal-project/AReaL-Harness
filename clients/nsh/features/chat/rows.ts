@@ -185,6 +185,7 @@ export class Rows implements ReadonlyListSource<Row> {
     const prior = previous?.generation === this.generation && previous.threadId === this.threadId
       ? previous : undefined;
     const live = prior?.tail;
+    let items: TimelineItem[];
     let finalAssistant: TimelineItem | undefined;
     let hasAssistantText = false;
     const schedules = new Map<string, string>();
@@ -215,7 +216,7 @@ export class Rows implements ReadonlyListSource<Row> {
         (message && source && turn === this.tail ? prior?.promoted(snapshot, turn, source, text) : undefined);
       const reply = turn === this.tail && type === "agentMessage" && snapshot.freshness === "fresh";
       if (reply && live && text && old?.text !== text) this.newReply = true;
-      const liveTail = reply && turn.status === "inProgress" && turn.items.at(-1) === source;
+      const liveTail = reply && turn.status === "inProgress" && items.at(-1) === source;
       const pace = smooth && liveTail;
       this.index.set(key, this.rows.length);
       const reusable =
@@ -262,7 +263,7 @@ export class Rows implements ReadonlyListSource<Row> {
       let hasToolCalls = false;
       hasAssistantText = false;
       finalAssistant = undefined;
-      let items = turn.items;
+      items = turn.items;
       let lastReasoning = -1;
       // Only an answer after the last tool group can close the turn.
       for (let i = turn.items.length - 1; i >= 0; i--) {
@@ -276,8 +277,8 @@ export class Rows implements ReadonlyListSource<Row> {
         if (!finalAssistant && kind === "agentMessage" && (item.type === "historyDeferred" || item.text?.trim())) {
           finalAssistant = item;
           // A streamed answer can reserve its slot before the reasoning summary arrives.
-          // Keep the receipt with the answer, after those summaries, once the turn settles.
-          if (turn.status === "completed" && lastReasoning > i) {
+          // Use the same projected tail for live Markdown and the completed receipt.
+          if (lastReasoning > i && (turn.status === "inProgress" || turn.status === "completed")) {
             items = turn.items.slice();
             items.splice(i, 1);
             items.splice(lastReasoning, 0, item);
