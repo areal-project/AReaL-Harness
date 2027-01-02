@@ -1,0 +1,31 @@
+clients/nsh/features/chat/ComposerControls.tsx
+  s_508bdf38a1de81::t_100aca43f69f47 503,506,532,534,538,571,633,660,939,948,1231,1233-1234,1237,1242,1496-1497,1527,1530,1555-1556,1559,1575,1577,1588,1591,1597,1618-1619,1623,1630,1633-1634,1637
+  s_508bdf38a1de81::t_f17372670f12d8 1223-1224
+clients/nsh/features/chat/ToolEventCard.tsx
+  s_508bdf38a1de81::t_100aca43f69f47 249,282-283,285,289,309,311,323,330,375-376,378,383,627,630,676,678,680,709,713,740,744,746,749,769,781-783,803,816,819,843,846-847
+clients/nsh/features/chat/TurnActivityLine.tsx
+  s_508bdf38a1de81::t_100aca43f69f47 36,57,108,111,130,167,169,171,177,182-184
+  s_508bdf38a1de81::t_f17372670f12d8 14
+clients/nsh/features/chat/ComposerTriggerMenu.tsx
+  s_508bdf38a1de81::t_100aca43f69f47 123-124,130,135,171,185,191,200,217,223,236,247-248,250,356,375,379,381,404,407,451,472,475
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f67a4a47992c8c571919aa255cd2b45e2da53183",
+  "prompts": {},
+  "sessions": {
+    "s_508bdf38a1de81": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d74b-6f57-7253-b117-dc88df711949",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_100aca43f69f47": 1,
+    "t_f17372670f12d8": 1
+  }
+}
