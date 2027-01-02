@@ -10,7 +10,7 @@ impl Session {
             "INVALID_PARAMS"
         );
         self.authorize(Some(project), "submit")?;
-        self.host.admission()?;
+        let _execution = self.host.execution()?;
         let id = self.project_id(project)?;
         if crate::server::cloud_sessions::CloudSessions::is_virtual(&id) {
             let scope = self

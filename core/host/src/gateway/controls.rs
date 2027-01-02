@@ -285,6 +285,7 @@ impl Session {
         generation: &str,
         request: &Value,
     ) -> Result<Value> {
+        let _execution = self.host.execution()?;
         ensure!(
             exact(
                 &request["context"],
@@ -661,6 +662,7 @@ impl Session {
             .connections
             .workbench_core_admit(&self.host, &id, None, method, &record["params"])
             .await?;
+        self.host.admission()?;
         self.host
             .journal
             .native_admit(&id, record.clone(), true)

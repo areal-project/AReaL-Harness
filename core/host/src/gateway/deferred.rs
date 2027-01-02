@@ -175,7 +175,7 @@ impl Session {
     }
     pub(super) async fn deferred_request(&self, project: &str, request: &Value) -> Result<Value> {
         self.authorize(Some(project), "submit")?;
-        self.host.admission()?;
+        let execution = self.host.execution()?;
         let ctx = &request["context"];
         ensure!(
             exact(
@@ -218,6 +218,7 @@ impl Session {
             self.authorize(Some(project), "submit")?;
             let host = self.host.clone();
             let result = tokio::task::spawn_local(async move {
+                let _execution = execution;
                 let (row, forward) = host.journal.cancel_deferred(&row.key).await?;
                 host.changed();
                 if forward {
@@ -271,6 +272,7 @@ impl Session {
         let host = self.host.clone();
         // 客户端丢失响应也不能截断落盘后的唤醒。
         let row = tokio::task::spawn_local(async move {
+            let _execution = execution;
             // 线程绑定查询和任务交接期间，设备的权限可能已被收回。
             if input.params.options.is_some() {
                 let current =
