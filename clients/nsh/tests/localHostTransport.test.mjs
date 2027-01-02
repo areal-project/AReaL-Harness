@@ -663,6 +663,111 @@ test("terminal forwards settled service rejections and preserves uncertain start
   }
 });
 
+test("workbenchWrite classifies settled RESOURCE_UNAVAILABLE without submissionUnknown as definite rejection", async t => {
+  const ticket = { principal: "local-desktop", localCapabilities: ["nativeDesktopV2"] };
+  const handshake = { ...hello, writeMethods: [...hello.writeMethods, "manage.read"] };
+  const { host } = await transport(t, ticket, undefined, handshake,
+    frame => frame.method === "manage.command" && { code: "RESOURCE_UNAVAILABLE", commandId: frame.commandId });
+  let pending = null;
+  const store = {
+    async getItem() { return pending; },
+    async setItem(_, id) { pending = id; },
+    async removeItem() { pending = null; },
+  };
+  const session = new Session(store, "terminal", { projectId: "project", threadId: "t" },
+    () => windowChannel(host), () => {}, () => {});
+  t.after(() => session.stop());
+  await assert.rejects(session.start(), { code: "RESOURCE_UNAVAILABLE" });
+  assert.equal(pending, null);
+});
+
+test("lost native processStart response preserves SUBMISSION_UNKNOWN, stored UUID, and settlementPending across failed recovery reads and rebinds", async () => {
+  for (const mode of ["readUnavailable", "rebindDenied"]) {
+    const target = { projectId: "project", threadId: "t" };
+    const starts = [], settlements = [];
+    let pending = null;
+    let endedArgs = null;
+    let socketIndex = 0;
+    const store = {
+      async getItem() { return pending; },
+      async setItem(_, id) { pending = id; },
+      async removeItem() { pending = null; },
+    };
+    const host = {
+      connectionIdentity: () => ({ connectionId: "parent" }),
+      authority: () => ({ nativeDesktop: true }),
+      workbenchRead: assert.fail,
+      workbenchWrite: assert.fail,
+      openTerminalWindow(project) {
+        const parent = {
+          hostId: "host",
+          generation: "gen",
+          websocketUrl: "ws://fixture",
+          current: () => true,
+          async localCall(method, key) {
+            if (method === "web.ticket")
+              return { ...parent, ticket: "ticket", origin: "areal-nsh://app" };
+            assert.equal(method, "terminals.settle");
+            settlements.push({ ...key });
+            return { ...key, cleanupConfirmed: false };
+          },
+        };
+        return terminalWindow(project, parent, async () => {
+          const idx = ++socketIndex;
+          let frame;
+          return {
+            async close() {},
+            async write(raw) {
+              frame = JSON.parse(raw);
+              if (frame.method === "manage.command" && frame.params?.operation === "processStart") {
+                starts.push(frame.commandId);
+              }
+            },
+            async read() {
+              const { id, method } = frame;
+              const reply = payload => JSON.stringify({ id, version: 1, ...payload });
+              if (method === "hello") {
+                const writeMethods = mode === "rebindDenied" && idx > 1 ? [] : ["manage.command"];
+                return reply({ result: { ...parent, scopes: ["manage"], writeMethods } });
+              }
+              if (method === "manage.command") {
+                // Lost response after socket.write completed.
+                return null;
+              }
+              if (method === "manage.read") {
+                return reply({ error: { code: "RESOURCE_UNAVAILABLE" } });
+              }
+              throw Error("Unexpected method: " + method);
+            },
+          };
+        });
+      },
+    };
+    const connect = () => windowChannel(host, undefined, () => {});
+    const session = new Session(
+      store,
+      "lost-recovery-" + mode,
+      target,
+      connect,
+      () => {},
+      (terminated, settlementPending) => {
+        endedArgs = { terminated, settlementPending };
+      },
+    );
+    await assert.rejects(session.start(), { code: "SUBMISSION_UNKNOWN" });
+    assert.equal(starts.length, 1);
+    assert.equal(pending, session.requestId);
+    await session.stop();
+    assert.equal(settlements.length, 1);
+    assert.equal(pending, session.requestId);
+    assert.deepEqual(endedArgs, { terminated: undefined, settlementPending: true });
+    // Retryable settlement capability must survive on the owner key.
+    await assert.rejects(reconcile(store, "lost-recovery-" + mode, target, connect), /unconfirmed/);
+    assert.equal(settlements.length, 2);
+    assert.equal(pending, session.requestId);
+  }
+});
+
 for (const native of [false, true]) {
   test(`terminal profile denial and unknown start via ${native ? "nativeDesktop" : "workbenchWrite"}`, async t => {
     for (const submissionUnknown of [true, false]) {

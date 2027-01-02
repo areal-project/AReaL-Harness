@@ -913,3 +913,122 @@ test("focusRequest refocuses an already-visible running TerminalPane without res
   const events = app.texts().find((t) => t.startsWith("start1"))!.split(",");
   expect(events.filter((e) => e.startsWith("start")).length).toBe(1);
 });
+
+test("terminal creation receiving settled RESOURCE_UNAVAILABLE never traps in reconciliation and retries cleanly", async () => {
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos",
+    width: 680,
+    height: 480,
+    storage: { throwResourceUnavailable: "1" },
+  });
+  await app.waitFor("id:terminal.start");
+  expect(app.count("id:terminal.reconcile-hint")).toBe(0);
+  expect(app.count("id:terminal.check")).toBe(0);
+  expect(app.texts()).toContain("Terminal service unavailable");
+  await app.press("id:terminal.start");
+  await app.waitFor("start1,start2");
+  await app.waitFor("id:terminal.statusDot");
+  expect(app.count("id:terminal.failure")).toBe(0);
+});
+
+test("stale terminal request hitting read-only RESOURCE_UNAVAILABLE preserves stored request and lets user open another slot", async () => {
+  const key = JSON.stringify(["areal:nsh", "h", "u", "terminal", "p", "t"]);
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos",
+    width: 680,
+    height: 480,
+    storage: { [key]: "stale-req-1", checkResourceUnavailable: "1" },
+  });
+  await app.waitFor("checkUnavailable");
+  await app.waitFor("id:terminal.check");
+  expect(app.count("id:terminal.reset")).toBe(0);
+  expect(app.count("id:terminal.start")).toBe(0);
+  expect(app.texts()).toContain("The requested resource is unavailable.");
+  await app.press("id:probe.readStored");
+  await app.waitFor("text:stored:stale-req-1");
+  // Opening another slot starts cleanly while slot 1 stays tracked.
+  await app.press("id:terminal.add");
+  await app.waitFor("checkUnavailable,start1");
+  await app.waitFor("id:terminal.statusDot");
+  await app.press("id:probe.readStored");
+  await app.waitFor("text:stored:stale-req-1");
+});
+
+test("reconcile clears stale terminal request when processSubmission confirms definite rejection", async () => {
+  const key = JSON.stringify(["areal:nsh", "h", "u", "terminal", "p", "t"]);
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos",
+    width: 680,
+    height: 480,
+    storage: { [key]: "stale-rejected-1", checkConfirmedRejected: "1" },
+  });
+  await app.waitFor("checkRejected");
+  await app.waitFor("id:terminal.start");
+  expect(app.count("id:terminal.reconcile-hint")).toBe(0);
+  expect(app.count("id:terminal.check")).toBe(0);
+  await app.press("id:terminal.start");
+  await app.waitFor("checkRejected,start1");
+  await app.waitFor("id:terminal.statusDot");
+});
+
+test("live terminal confirmation during reconciliation blocks reset across repeated live checks", async () => {
+  const key = JSON.stringify(["areal:nsh", "h", "u", "terminal", "p", "t"]);
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos",
+    width: 680,
+    height: 480,
+    storage: { [key]: "live-req-1", checkLive: "1" },
+  });
+  await app.waitFor("checkLive");
+  await app.waitFor("id:terminal.check");
+  expect(app.count("id:terminal.reset")).toBe(0);
+  expect(app.count("id:terminal.start")).toBe(0);
+  await app.press("id:terminal.check");
+  await app.waitFor("checkLive,checkLive");
+  expect(app.count("id:terminal.reset")).toBe(0);
+  expect(app.count("id:terminal.start")).toBe(0);
+});
+
+test("live terminal followed by inconclusive check preserves stored request UUID and blocks duplicate start", async () => {
+  const key = JSON.stringify(["areal:nsh", "h", "u", "terminal", "p", "t"]);
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos",
+    width: 680,
+    height: 480,
+    storage: { [key]: "live-req-inconclusive", checkSequence: "live,unconfirmed" },
+  });
+  await app.waitFor("checkLive");
+  await app.waitFor("id:terminal.check");
+  expect(app.count("id:terminal.reset")).toBe(0);
+  expect(app.count("id:terminal.start")).toBe(0);
+  await app.press("id:terminal.check");
+  await app.waitFor("checkLive,checkUnconfirmed");
+  expect(app.count("id:terminal.reset")).toBe(0);
+  expect(app.count("id:terminal.start")).toBe(0);
+  await app.press("id:probe.readStored");
+  await app.waitFor("text:stored:live-req-inconclusive");
+  const events = app.texts().find((t) => t.startsWith("checkLive"))!.split(",");
+  expect(events.filter((e) => e.startsWith("start")).length).toBe(0);
+});
+
+test("live terminal followed by RESOURCE_UNAVAILABLE read error preserves stored request UUID and blocks duplicate start", async () => {
+  const key = JSON.stringify(["areal:nsh", "h", "u", "terminal", "p", "t"]);
+  const app = await open("./TerminalTabsProbe.tsx", {
+    platform: "macos",
+    width: 680,
+    height: 480,
+    storage: { [key]: "live-req-unavailable", checkSequence: "live,unavailable" },
+  });
+  await app.waitFor("checkLive");
+  await app.waitFor("id:terminal.check");
+  expect(app.count("id:terminal.reset")).toBe(0);
+  expect(app.count("id:terminal.start")).toBe(0);
+  await app.press("id:terminal.check");
+  await app.waitFor("checkLive,checkUnavailable");
+  expect(app.count("id:terminal.reset")).toBe(0);
+  expect(app.count("id:terminal.start")).toBe(0);
+  await app.press("id:probe.readStored");
+  await app.waitFor("text:stored:live-req-unavailable");
+  const events = app.texts().find((t) => t.startsWith("checkLive"))!.split(",");
+  expect(events.filter((e) => e.startsWith("start")).length).toBe(0);
+});

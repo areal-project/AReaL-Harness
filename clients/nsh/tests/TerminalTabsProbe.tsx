@@ -4,6 +4,7 @@ import { Button } from "nsh-longbridge";
 import { Window } from "nsh/desktop";
 import { TerminalPane } from "../features/terminal/TerminalPane";
 import { WindowFocusGuard } from "../shared/focusGuard";
+import { hostRpcError } from "../shared/hostRpcError";
 
 mount(() => {
   const project = signal("p");
@@ -13,12 +14,15 @@ mount(() => {
   const siblingDraft = signal("");
   const focusGuard = new WindowFocusGuard("main", { keyWindowId: () => "main", isAppActive: () => true });
   const events = signal<string[]>([]);
+  const stored = signal("");
   const cleanupState = signal("running");
+  const slot1Key = JSON.stringify(["areal:nsh", "h", "u", "terminal", "p", "t"]);
   let firstReady!: () => void;
   let releaseTerminate!: () => void;
   let releaseSettle!: () => void;
   let firstRequest = "";
   let checks = 0;
+  let sequenceIndex = 0;
   let next = 0;
   const record = (event: string) => events.update((items) => [...items, event]);
   const write = Storage.setItem.bind(Storage);
@@ -36,6 +40,39 @@ mount(() => {
     return {
       async call(operation: string, raw: string) {
         if (operation === "processSubmission") {
+          const sequence = await Storage.getItem("checkSequence");
+          if (sequence) {
+            const steps = sequence.split(",");
+            const step = steps[Math.min(sequenceIndex++, steps.length - 1)];
+            if (step === "live") {
+              record("checkLive");
+              return '{"confirmed":true,"result":{"closed":false}}';
+            }
+            if (step === "unconfirmed") {
+              record("checkUnconfirmed");
+              return '{"confirmed":false}';
+            }
+            if (step === "unavailable") {
+              record("checkUnavailable");
+              throw hostRpcError("manage.read", { code: "RESOURCE_UNAVAILABLE" });
+            }
+          }
+          if (await Storage.getItem("checkResourceUnavailable")) {
+            record("checkUnavailable");
+            throw hostRpcError("manage.read", { code: "RESOURCE_UNAVAILABLE" });
+          }
+          if (await Storage.getItem("checkConfirmedRejected")) {
+            record("checkRejected");
+            return JSON.stringify({
+              confirmed: true,
+              admissionState: "rejected",
+              error: { code: "RESOURCE_UNAVAILABLE" },
+            });
+          }
+          if (await Storage.getItem("checkLive")) {
+            record("checkLive");
+            return '{"confirmed":true,"result":{"closed":false}}';
+          }
           if (await Storage.getItem("holdCheck") && checks++ === 1) {
             record("checking");
             await new Promise<void>(resolve => { releaseCheck = resolve; });
@@ -59,8 +96,15 @@ mount(() => {
         }
         if (operation === "processStart") {
           id = ++next;
-          if (id === 1) firstRequest = JSON.parse(raw).requestId;
-          record((JSON.parse(raw).projectId === "p" ? "start" : "other") + id);
+          const req = JSON.parse(raw);
+          if (id === 1) firstRequest = req.requestId;
+          record((req.projectId === "p" ? "start" : "other") + id);
+          if (id === 1 && await Storage.getItem("throwResourceUnavailable")) {
+            throw hostRpcError("manage.command", {
+              code: "RESOURCE_UNAVAILABLE",
+              commandId: req.requestId,
+            });
+          }
           if (id === 1 && await Storage.getItem("unknown")) return '{"startRejected":"SUBMISSION_UNKNOWN"}';
           if (id === 1 && await Storage.getItem("hold")) {
             await new Promise<void>(resolve => { firstReady = resolve; });
@@ -86,7 +130,7 @@ mount(() => {
       async close() {
         end?.();
         if (id === 1) {
-          if (await Storage.getItem("reject")) return;
+          if (await Storage.getItem("reject") || await Storage.getItem("throwResourceUnavailable")) return;
           if (await Storage.getItem("unknown")) {
             if (await Storage.getItem("retrySettle")) {
               record("pending");
@@ -111,9 +155,11 @@ mount(() => {
       <View style={{ flex: 1 }}>
         <Text>{() => events().join(",")}</Text>
         <Text>{() => cleanupState()}</Text>
+        <Text testID="probe.stored">{() => "stored:" + stored()}</Text>
         <View class="flex-row">
           <Button onPress={() => project.set(project() === "p" ? "other" : "p")}>Switch project</Button>
           <Button onPress={() => releaseCheck()}>Deny check</Button>
+          <Button testID="probe.readStored" onPress={() => void Storage.getItem(slot1Key).then((v) => stored.set(v ?? "null"))}>Read stored</Button>
         </View>
         <Button onPress={() => firstReady()}>Ready</Button>
         <Button onPress={() => void Storage.setItem("closed", "1")}>Confirm cleanup</Button>

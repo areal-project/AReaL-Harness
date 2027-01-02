@@ -108,7 +108,7 @@ type LoadedContent =
 
 export function FilesPane(props: FilesPaneProps) {
   const items = signal<TreeItem[]>([]);
-  const paneWidth = signal(620);
+  const paneWidth = signal(540);
   // 窄窗两栏平分可用宽度，空间足够时为预览和分隔线留出 321px。
   const explorerMin = () => Math.min(180, Math.floor(paneWidth() / 2));
   const explorerMax = () => Math.min(280, Math.max(explorerMin(), paneWidth() - 321));
@@ -630,7 +630,7 @@ export function FilesPane(props: FilesPaneProps) {
       >
         <ResizablePanel
           testID="files.explorerPanel"
-          size={230}
+          size={210}
           minSize={explorerMin()}
           maxSize={explorerMax()}
           class="min-h-0 bg-sidebar"

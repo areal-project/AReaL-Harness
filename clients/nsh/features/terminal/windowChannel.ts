@@ -1,6 +1,7 @@
 import type { ShellHostAdapter } from "../chat/types";
-import { isNotDispatchedError } from "../../shared/hostRpcError";
+import { isNotDispatchedError, settledReceiptError } from "../../shared/hostRpcError";
 import { registerAppTerminalDrain } from "../../shared/terminalDrain";
+import { settledStartRejectionCode } from "./session";
 
 // UI 的字节水位与 Core 的不透明游标分开保存。一次面板只允许启动一次。
 export function windowChannel(
@@ -147,19 +148,30 @@ export function windowChannel(
           const failure = err as {
             notDispatched?: boolean;
             submissionUnknown?: boolean;
+            method?: string;
+            commandId?: string;
             code?: string;
             reason?: string;
           };
           if (failure.notDispatched) return JSON.stringify({ startRejected: "NOT_SENT" });
-          if (failure.submissionUnknown === false && failure.code === "COMMAND_FAILED" &&
+          const fromStartCommand =
+            failure.method === undefined || failure.method === "manage.command";
+          const matchingCommand =
+            failure.commandId === undefined || failure.commandId === p.requestId;
+          const definiteRejection =
+            fromStartCommand &&
+            matchingCommand &&
+            ((failure.submissionUnknown === false && failure.code !== "SUBMISSION_UNKNOWN") ||
+              settledReceiptError(err, p.requestId));
+          if (definiteRejection && failure.code === "COMMAND_FAILED" &&
               failure.reason === "connectionProcessesDisabled") {
             return JSON.stringify({
               startRejected: failure.code, code: failure.code, stage: "processStart",
               hostSubcode: "CONNECTION_PROCESSES_DISABLED", enteredPossibleDispatchZone: true,
             });
           }
-          if (failure.submissionUnknown === false)
-            return JSON.stringify({ startRejected: failure.code ?? "COMMAND_FAILED" });
+          if (definiteRejection)
+            return JSON.stringify({ startRejected: settledStartRejectionCode(failure.code) });
           throw err;
         }
       }

@@ -255,6 +255,7 @@ function TerminalSession(options: {
       checkResult.set(manual ? label + " · " + reason : reason);
     } else if (manual || reconcileAllowed()) {
       reconcileAllowed.set(false);
+      checks = 0;
       // 已确认清理只允许用户显式重试，不自动重放原来的启动。
       rejectionSubcode.set(undefined);
       rejection.set(tr("Cleanup confirmed"));
@@ -279,6 +280,7 @@ function TerminalSession(options: {
     rejectionSubcode.set(undefined);
     retryAllowed.set(false);
     reconcileAllowed.set(false);
+    checks = 0;
     lastExitCode.set(null);
     partialOutput.set(false);
     inputError.set(null);
@@ -339,7 +341,11 @@ function TerminalSession(options: {
         const rejected = error instanceof StartRejected ? error : undefined;
         rejection.set(rejected?.message ?? tr("Could not start terminal"));
         rejectionSubcode.set(rejected?.hostSubcode);
-        retryAllowed.set(rejected?.code === "NOT_SENT" && !rejected.enteredPossibleDispatchZone);
+        retryAllowed.set(
+          rejected !== undefined &&
+            rejected.code !== "SUBMISSION_UNKNOWN" &&
+            rejected.hostSubcode !== "CONNECTION_PROCESSES_DISABLED",
+        );
         reconcileAllowed.set(rejected?.code === "SUBMISSION_UNKNOWN");
       }
       current.stop();

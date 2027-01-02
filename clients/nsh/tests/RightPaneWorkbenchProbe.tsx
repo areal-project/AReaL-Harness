@@ -143,6 +143,7 @@ mount(() => (
     <AppShell
       adapter={host}
       demo={false}
+      terminalPreview={{ state: "Ready" }}
       sideObserver={{
         onControllerReady: (controller) => {
           record(controller ? "side.mount" : "side.unmount");
