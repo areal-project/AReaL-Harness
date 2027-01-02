@@ -38,6 +38,7 @@ class DeferredDraft {
   private disconnectedWarning?: ReturnType<typeof setTimeout>;
   private host?: ChatHostAdapter;
   private rows: readonly Row[] = [];
+  private echoes = new Set<Row>();
   private ordinal = 0;
   private settling = new Set<string>();
   private stopIntent?: { id: string; accepted: (commandId: string, turnId: string) => void };
@@ -79,7 +80,7 @@ class DeferredDraft {
       !preparation(row).cancelling;
   }
   get hasRows() {
-    return this.rows.length > 0;
+    return this.rows.length > 0 || this.echoes.size > 0;
   }
   get busy() {
     return !!this.head;
@@ -88,8 +89,10 @@ class DeferredDraft {
     return this.rows.some(row => !row.outcome && row.original.presentation === undefined);
   }
   frame() {
-    return deferredFrame(this.rows.filter(row => row.original.presentation !== undefined &&
-      !deferredPublished(row, this.evidence)));
+    return deferredFrame([
+      ...this.rows.filter(row => row.original.presentation !== undefined && !row.outcome),
+      ...this.echoes,
+    ]);
   }
   subscribe(listener: Listener) {
     this.listeners.add(listener);
@@ -101,6 +104,7 @@ class DeferredDraft {
   private prune() {
     if (this.listeners.size || this.busy || this.settling.size) return;
     this.evidence = { turns: new Set(), queue: new Set() };
+    this.echoes.clear();
     this.disconnect?.();
     this.reconnect?.();
     clearTimeout(this.disconnectedWarning);
@@ -175,7 +179,7 @@ class DeferredDraft {
     const pending: PendingSend = {
       commandId: crypto.randomUUID(), projectId, threadId, executionProjectId, draftRevision,
       connectionId: commands.connectionId, message: { text, attachments },
-      presentation: presentation && this.rows.length ? "queue" : presentation,
+      presentation: presentation && this.hasRows ? "queue" : presentation,
     };
     this.bind(host);
     const row = deferredRow(pending, ++this.ordinal);
@@ -225,21 +229,26 @@ class DeferredDraft {
         this.stopIntent = undefined;
         if (result.kind === "accepted" && result.turnId) intent.accepted(id, result.turnId);
       }
-      if (result.kind !== "accepted" || next.original.presentation === undefined || deferredPublished(next, this.evidence))
-        void this.finish(next);
+      // A terminal receipt settles storage immediately. Only the visual echo waits for projection.
+      if (result.kind === "accepted" && next.original.presentation && !next.original.cancelRequested &&
+          !deferredPublished(next, this.evidence)) this.echoes.add(next);
+      void this.finish(next);
       this.notify();
     }, send, row);
     this.monitors.set(id, monitor);
   }
   reconcile(snapshot: DeferredEvidence) {
-    if (!this.rows.length) return;
-    for (const id of snapshot.turns) this.evidence.turns.add(id);
-    for (const id of snapshot.queue) this.evidence.queue.add(id);
-    for (const row of this.rows) {
-      if (!deferredPublished(row, this.evidence) || this.settling.has(row.original.commandId)) continue;
-      void this.finish(row);
-      this.notify();
+    if (this.busy) {
+      for (const id of snapshot.turns) this.evidence.turns.add(id);
+      for (const id of snapshot.queue) this.evidence.queue.add(id);
     }
+    const count = this.echoes.size;
+    for (const row of this.echoes) {
+      if (row.outcome?.kind === "accepted" && row.outcome.queueItemId &&
+          snapshot.queueComplete === false && !deferredPublished(row, snapshot)) continue;
+      this.echoes.delete(row);
+    }
+    if (this.echoes.size !== count) this.notify();
   }
   private storageError() {
     this.rejection = "STORAGE";
@@ -284,8 +293,7 @@ class DeferredDraft {
     for (const row of this.rows) {
       if (row.phase === "local") continue;
       if (row.outcome) {
-        if (row.outcome.kind !== "accepted" || !row.original.presentation || deferredPublished(row, this.evidence))
-          void this.finish(row);
+        void this.finish(row);
         continue;
       }
       const monitor = this.monitors.get(row.original.commandId);

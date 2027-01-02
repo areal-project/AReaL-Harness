@@ -960,7 +960,8 @@ export function ChatFeature(props: ChatFeatureProps) {
     batch(() => {
       reading.set(next);
       turns.project(next);
-      if (outbox?.hasRows && next.freshness === "fresh") outbox.reconcile(publishedMessages(next));
+      if (outbox?.hasRows && next.freshness === "fresh" && next.threadId === props.threadId)
+        outbox.reconcile(publishedMessages(next));
       const stopError = turns.takeStopError();
       if (stopError) error.set(stopError);
     });
@@ -1916,14 +1917,18 @@ export function ChatFeature(props: ChatFeatureProps) {
   const threadCapture = () => Boolean(composerReady() && outgoing && effectiveConfig() && !props.demo &&
     stageAComposer?.submissions.key === threadScope &&
     (shellHost?.authority?.() ? scopeKey(shellHost, props, props.threadId) === threadScope : snapshot().freshness === "stale"));
+  const deferredReady = () => !dispatchBlocked() && !localRows().some(row => row.status === "waiting");
+  const steerRequested = (mode = busyMode(), text?: string) => mode === "steer" &&
+    !/^\/[A-Za-z0-9_-]/.test((text ?? composeFinalMessageText(composerState().draft, pastedBlocks(), chips())).trimStart());
   const ordinaryDeferred = (steer: boolean, hasQuotes: boolean) => {
     const state = cold();
     return !!state && !props.demo && !outbox?.exclusive && deferredCapture({
-      blocked: !!state.blocked || !!restoring,
+      blocked: !!state.blocked || !!restoring || !deferredReady(),
       local: state.local,
       live: threadCapture() && outbox?.rejectedSelectionRevision !== workflow.currentDraftRevision(),
       configureLocked: !!threadScope && Submissions.configuring(threadScope),
-      hasFiles: fileCount() > 0, hasQuotes, steer, delta: !!outbox?.delta,
+      hasFiles: fileCount() > 0, hasQuotes, delta: !!outbox?.delta,
+      steer: steer && !!(runningTurn() || turns.acceptedTurn || turns.pendingStart),
     });
   };
   const available = (localCapture = false) => {
@@ -1946,9 +1951,9 @@ export function ChatFeature(props: ChatFeatureProps) {
     sidePending() || compactPending();
   const dispatchBlocked = () => !canDispatch(localRows(), Boolean(submissionPending()), snapshot().pendingUnknownCount);
   const sendBlocked = () => inputBlocked() || dispatchBlocked();
-  const captureAllowed = () => {
+  const captureAllowed = (mode = busyMode()) => {
     const state = composerState();
-    const plain = ordinaryDeferred(false, !!advancedChat?.captureReferences().conversationQuotes.length);
+    const plain = ordinaryDeferred(steerRequested(mode), !!advancedChat?.captureReferences().conversationQuotes.length);
     const ordinary = (plain || (threadCapture() && !deferredBusy())) && !goalMode() && !props.swarm?.direct(props) &&
       !/^\/(?:side|btw|compact|swarm)(?:\s|$)/.test(state.draft.trimStart());
     return canCapture({
@@ -2039,7 +2044,7 @@ export function ChatFeature(props: ChatFeatureProps) {
     const state = composer.snapshot();
     if (state.isComposing) return;
     if (canContinue()) return continueExecution();
-    if (!captureAllowed()) {
+    if (!captureAllowed(overrideBusyMode)) {
       if (missingAttachments(attachments()).length > 0) error.set(tr("Re-attach missing files before sending."));
       return;
     }
@@ -2234,10 +2239,9 @@ export function ChatFeature(props: ChatFeatureProps) {
     const hasQuotes = Boolean(capturedQuotes && capturedQuotes.conversationQuotes.length > 0);
     const settings = cold();
     const commands = props.adapter.deferred?.();
-    const steer = (overrideBusyMode ?? busyMode()) === "steer" && !/^\/[A-Za-z0-9_-]/.test(messageText.trimStart());
-    const plain = ordinaryDeferred(steer && !!(runningTurn() || turns.acceptedTurn || turns.pendingStart), hasQuotes);
-    if (settings && commands && outbox && (plain || (settings.local && !hasQuotes && !dispatchBlocked() &&
-        !localRows().some(row => row.status === "waiting")))) {
+    const steer = steerRequested(overrideBusyMode, messageText);
+    const plain = ordinaryDeferred(steer, hasQuotes);
+    if (settings && commands && outbox && (plain || (settings.local && !hasQuotes && deferredReady()))) {
       if (restoring || (outbox.delta && settings.expectedConfigRevision === undefined)) {
         gate.set(
           tr("Waiting for conversation settings. Your draft is saved. Send again when ready."),

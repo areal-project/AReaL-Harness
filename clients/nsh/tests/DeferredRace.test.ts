@@ -333,3 +333,41 @@ test("failed draft storage preserves the text and never sends an unrecorded comm
   expect(outbox.busy).toBe(false);
   off();
 });
+
+for (const kind of ["cancel", "queue", "turn"]) {
+  test("accepted " + kind + " settles disk without waiting for snapshot publication", async () => {
+    let disk = JSON.stringify({
+      text: "next", revision: 5,
+      deferredSends: [{ ...original, draftRevision: 2, presentation: "queue", message: { text: "first" } }],
+    });
+    const store = createThreadPersistenceStore("echo-" + kind, {
+      async getItem() { return disk; },
+      async setItem(_key, value) { disk = value; },
+    });
+    const host = createDeterministicTestAdapter();
+    host.deferred = () => ({
+      connectionId: "current",
+      watch: () => () => {},
+      async read() {
+        return kind === "turn" ? { ...stored, preparationPhase: "accepted", turnId: "t1" }
+          : { ...accepted, cancelRequested: kind === "cancel" };
+      },
+      async send() { throw Error("unexpected replay"); },
+      async cancel() { throw Error("unexpected cancel"); },
+    });
+    const owner = deferredDraft(store, target.executionProjectId, target.threadId);
+    const off = owner.subscribe(() => {});
+    owner.restore(host, await store.loadDraft(target.executionProjectId, target.threadId));
+    await Promise.resolve();
+    await store.flush();
+    expect(JSON.parse(disk)).toEqual({ text: "next", revision: 5 });
+    expect(owner.frame().queuedMessages.length).toBe(kind === "cancel" ? 0 : 1);
+    const partial = { turns: new Set<string>(), queue: new Set<string>(), queueComplete: false };
+    owner.reconcile(partial);
+    expect(owner.frame().queuedMessages.length).toBe(kind === "queue" ? 1 : 0);
+    owner.reconcile({ turns: new Set(), queue: new Set() });
+    expect(owner.frame().queuedMessages).toEqual([]);
+    expect(owner.frame().optimistic).toBe(undefined);
+    off();
+  });
+}

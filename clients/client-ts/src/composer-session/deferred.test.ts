@@ -71,6 +71,10 @@ for (const live of [false, true]) {
     rows.slice(2).every(row => row.phase === "stored"), "lost restored stages");
 }
 
+const cancelledQueue = receipt(deferredRow(identity(2), 2), "accepted", 2);
+const lateCancel = { ...cancelledQueue, original: { ...cancelledQueue.original, cancelRequested: true } };
+check(deferredFrame([lateCancel]).queuedMessages.length === 0, "late cancel left an accepted queue echo");
+
 let rows: readonly Row[] = [receipt(deferredRow(identity(1), 1), "unknown", 1)];
 const unconfirmed = { ...deferredFrame(rows).optimistic!, status: "unknown" as const };
 check(!canDispatch([unconfirmed]), "legacy send overtook unknown");

@@ -320,3 +320,89 @@ for (const burst of ["cold", "live", "busy", "unknown"]) {
         else expect(app.texts().includes(warning)).toBe(false);
     });
 }
+
+const raceProbe = (race: string) =>
+    open("./DeferredComposerProbe.tsx", { platform: "macos", width: 1120, height: 860, host: { params: { race } } });
+
+for (const race of ["active", "unknown"]) {
+    test("plain text waits behind a quoted send that is " + race, async () => {
+        const app = await raceProbe(race);
+        await app.press("id:warm");
+        await app.waitUntil(() => !app.count("id:chat.opening"));
+        await app.press("id:quote");
+        await app.press("id:chat.quote.toComposer");
+        await app.waitFor("id:chat.quote.references");
+        await app.type(input, "first");
+        await app.keyboard.press("enter");
+        await app.waitUntil(() => app.texts().join(" ").includes("live/first"));
+        if (race === "unknown") await app.waitFor("id:composer.local.unknown");
+        await app.type(input, "second");
+        await app.keyboard.press("enter");
+        expect(app.value(input) ?? "").toBe("");
+        expect(app.texts().join(" ").includes("sent/")).toBe(false);
+        expect(app.texts().join(" ").includes("live/second")).toBe(false);
+        expect(app.count("id:composer.local.waiting")).toBe(1);
+        if (race === "active") {
+            await app.press("id:resume");
+            await app.waitUntil(() => app.texts().join(" ").includes("live/first live/second"));
+        }
+    });
+}
+
+test("steer stays in the editor during a deferred send on a running turn", async () => {
+    const app = await raceProbe("steer");
+    await app.type(input, "first");
+    await app.press(send);
+    await app.waitFor(cancel);
+    await app.press("id:warm");
+    await app.waitUntil(() => !app.count("id:chat.opening"));
+    await app.type(input, "second");
+    expect(app.enabled(send)).toBe(false);
+    await app.keyboard.press("enter");
+    expect(app.value(input)).toBe("second");
+    await app.press("id:accepted");
+    await app.waitUntil(() => app.enabled(send));
+});
+
+test("late cancellation leaves no accepted queue row", async () => {
+    const app = await raceProbe("lateCancel");
+    await app.press("id:warm");
+    await app.waitUntil(() => !app.count("id:chat.opening"));
+    await app.type(input, "first");
+    await app.press(send);
+    await app.waitFor(cancel);
+    expect(app.count("id:composer.local.waiting")).toBe(1);
+    await app.press("id:accepted");
+    expect(app.count("id:composer.local.queued")).toBe(0);
+    expect(app.count("id:composer.local.waiting")).toBe(0);
+});
+
+for (const race of ["fail", "reject"]) {
+    test("typing during draft storage preserves both messages on " + race, async () => {
+        const app = await raceProbe(race);
+        await app.type(input, "first");
+        await app.keyboard.press("enter");
+        if (race === "reject") {
+            await app.waitFor(cancel);
+            await app.press("id:rejected");
+        }
+        await app.waitUntil(() => app.texts().join(" ").includes("saving"));
+        await app.type(input, "second");
+        if (race === "fail") await app.keyboard.press("enter");
+        await app.press("id:resume");
+        const log = app.texts().join(" ");
+        if (race === "fail") {
+            expect(log.includes("////first")).toBe(false);
+            expect(log).toContain("sent/parent/proj-composer-1/A/2////second");
+            expect(app.value(input) ?? "").toBe("");
+        } else expect(app.value(input)).toBe("second");
+        expect(app.count("id:composer.recall")).toBe(1);
+        await app.press("id:restart");
+        await app.press("id:connect");
+        await app.waitFor("id:composer.recall");
+        if (race === "fail") await app.waitFor(cancel);
+        else expect(app.value(input)).toBe("second");
+        await app.press("id:composer.recall");
+        expect(app.value(input)).toBe(race === "fail" ? "first" : "first\nsecond");
+    });
+}

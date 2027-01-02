@@ -28,7 +28,7 @@ export function publishedMessages(snapshot: ReadingSnapshot) {
     for (const item of turn.items)
       if ("queueItemId" in item && typeof item.queueItemId === "string") queue.add(item.queueItemId);
   }
-  return { turns, queue };
+  return { turns, queue, queueComplete: !!snapshot.desktop?.queue && snapshot.desktop.queue.complete !== false };
 }
 
 export class ThreadOutbox {

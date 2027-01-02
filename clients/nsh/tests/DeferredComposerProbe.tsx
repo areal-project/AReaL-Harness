@@ -10,6 +10,8 @@ import {
 } from "./visual/composerFixtures";
 import type { RemoteDeferredReceipt } from "../../client-ts/generated/host-protocol";
 
+const race = launch.params?.race;
+let resume: (() => void) | undefined;
 const disk = new Map<string, string>();
 const createStore = () =>
     createThreadPersistenceStore("probe", {
@@ -17,6 +19,12 @@ const createStore = () =>
             return disk.get(key) ?? null;
         },
         async setItem(key, value) {
+            const draft = JSON.parse(value);
+            if (!resume && ((race === "fail" && draft.deferredSends?.[0]?.message.text === "first") ||
+                (race === "reject" && command && !draft.deferredSends))) {
+                await new Promise<void>(resolve => { resume = resolve; record("saving"); });
+                if (race === "fail") throw Error("full");
+            }
             disk.set(key, value);
         },
     });
@@ -60,7 +68,7 @@ const receipt = () => ({
     receiptSequence: 3,
 });
 function chat(id: string) {
-    const { host } = createActiveComposerFixture({ threadId: id, running: burst === "busy" });
+    const { host } = createActiveComposerFixture({ threadId: id, running: burst === "busy" || !!race });
     const open = host.openThread;
     const enabled = id !== "unnegotiated";
     const catalog = makeComposerCatalog({ fullAccessAvailable: true });
@@ -155,12 +163,26 @@ function chat(id: string) {
         record("live-send");
         return { outcome: "accepted" };
     };
-    host.composerSend = async () => {
+    if (race === "unknown") host.readFrozenReceipt = async (_project, commandId) =>
+        ({ commandId, admissionState: "notFound", submissionUnknown: false });
+    const live = host.composerSend!;
+    host.composerSend = async (...args) => {
+        if (race === "active" || race === "unknown") {
+            const text = args[2].text;
+            record("live/" + text);
+            const result = await live(...args);
+            if (text === "first") {
+                if (race === "unknown") throw Error("Transport closed");
+                await new Promise<void>(resolve => { resume = resolve; });
+            }
+            return result;
+        }
         record("quoted-send");
         throw Error("unexpected");
     };
     return (
         <ChatFeature
+            busyEnter={race === "steer" ? "steer" : "queue"}
             adapter={host}
             host={host}
             projectId={projectId}
@@ -216,6 +238,7 @@ mount(() => (
                         {id}
                     </Button>
                 ))}
+                {race ? <Button testID="resume" onPress={() => resume?.()}>Release</Button> : null}
                 <Button testID="drop" onPress={() => {
                     connected = false;
                     for (const fn of lost) fn();
@@ -239,7 +262,7 @@ mount(() => (
                             ...receipt(),
                             receiptSequence: 4,
                             preparationPhase: "accepted",
-                            turnId: "turn",
+                            ...(race === "lateCancel" ? { queueItemId: "q1", cancelRequested: true } : { turnId: "turn" }),
                         })
                     }
                 >

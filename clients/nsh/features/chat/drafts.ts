@@ -79,7 +79,7 @@ export function applyThreadDraftMutation(
       if (mutation.accepted) return current;
       // 后续编辑有自己的修订。先保留原消息供用户取回，不能直接替换新稿。
       if (
-        (deferred.presentation && prevRevision !== deferred.draftRevision + 1) ||
+        (deferred.presentation && (mutation.edited || prevRevision !== deferred.draftRevision + 1)) ||
         current.text ||
         current.files?.length ||
         current.attachments?.length ||

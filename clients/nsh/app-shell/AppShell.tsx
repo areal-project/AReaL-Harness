@@ -440,6 +440,8 @@ export function createThreadPersistenceStore(
   const { entries: memoryDrafts, key: draftKey } = threadDrafts<Draft>(namespace);
   const serializeDraft = ({ files: _memoryOnly, ...rest }: Draft) => JSON.stringify(rest);
   const draftChains = new Map<string, Promise<Draft | null>>();
+  // Editor revisions advance synchronously, even while an older storage write is suspended.
+  const editVersions = new Map<string, number>();
   const readDraftFromStorage = async (
     key: string,
     projectId: string,
@@ -516,12 +518,15 @@ export function createThreadPersistenceStore(
     mutateDraft(projectId, threadId, mutation: ThreadDraftMutation) {
       const key = draftKey(projectId, threadId);
       const prev = ensureDraftChain(key, projectId, threadId);
+      if (mutation.kind !== "progress" && mutation.kind !== "settle")
+        editVersions.set(key, (editVersions.get(key) ?? 0) + 1);
+      const version = editVersions.get(key);
       // 无论组件是否已卸载，所有正文/附件/引用变更都串联在按线程持久链上，合并完再落盘。
       const next = prev.then(async (current) => {
         if (mutation.kind === "set_attachments" && mutation.current && !mutation.current()) {
           return current ?? {text:"", revision:0};
         }
-        const updated = applyThreadDraftMutation(current, mutation);
+        let updated = applyThreadDraftMutation(current, mutation);
         // 发送前必须先持久化原命令号，失败时保持原稿和串行链可用。
         if (
           mutation.kind === "defer" ||
@@ -537,10 +542,14 @@ export function createThreadPersistenceStore(
             if (mutation.kind !== "defer" || mutation.pending.presentation === undefined) throw error;
             const recovered = applyThreadDraftMutation(updated, {
               kind: "settle", commandId: mutation.pending.commandId, accepted: false,
+              edited: editVersions.get(key) !== version,
             });
             memoryDrafts.set(key, recovered);
             return recovered;
           }
+          // The queued edit owns the next revision and will persist the recalled message with it.
+          if (mutation.kind === "settle" && !mutation.accepted && editVersions.get(key) !== version)
+            updated = applyThreadDraftMutation(current, { ...mutation, edited: true });
         } else {
           await storage
             .setItem(key, serializeDraft(updated))
@@ -551,7 +560,12 @@ export function createThreadPersistenceStore(
       });
       const tail = next.catch(() => prev);
       draftChains.set(key, tail);
-      void tail.then(() => { if (draftChains.get(key) === tail) draftChains.delete(key); });
+      void tail.then(() => {
+        if (draftChains.get(key) === tail) {
+          draftChains.delete(key);
+          editVersions.delete(key);
+        }
+      });
       return track(next);
     },
   };

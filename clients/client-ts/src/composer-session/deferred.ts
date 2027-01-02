@@ -84,6 +84,10 @@ export function reduceDeferred<T extends DeferredIdentity>(row: DeferredRow<T>, 
   }
 }
 
+function deferredOrder(a: DeferredRow, b: DeferredRow) {
+  return (a.original.storedAtMs ?? Infinity) - (b.original.storedAtMs ?? Infinity) || a.ordinal - b.ordinal;
+}
+
 /** One collection per authority, execution project and thread. Never infer identity from text. */
 export function updateDeferred<T extends DeferredIdentity>(rows: readonly DeferredRow<T>[], row: DeferredRow<T>) {
   const id = row.original.commandId;
@@ -91,8 +95,7 @@ export function updateDeferred<T extends DeferredIdentity>(rows: readonly Deferr
   if (previous && (previous.outcome || previous.ordinal !== row.ordinal ||
       (previous.original.receiptSequence ?? -1) > (row.original.receiptSequence ?? -1) ||
       (previous.original.storedAtMs !== undefined && previous.original.storedAtMs !== row.original.storedAtMs))) return rows;
-  return [...rows.filter(item => item !== previous), row].sort((a, b) =>
-    (a.original.storedAtMs ?? Infinity) - (b.original.storedAtMs ?? Infinity) || a.ordinal - b.ordinal);
+  return [...rows.filter(item => item !== previous), row].sort(deferredOrder);
 }
 
 export function deferredCapture(input: {
@@ -103,7 +106,7 @@ export function deferredCapture(input: {
     !input.hasFiles && !input.hasQuotes && !input.steer && !input.delta;
 }
 
-export type DeferredEvidence = { turns: ReadonlySet<string>; queue: ReadonlySet<string> };
+export type DeferredEvidence = { turns: ReadonlySet<string>; queue: ReadonlySet<string>; queueComplete?: boolean };
 export function deferredPublished(row: DeferredRow, evidence: DeferredEvidence) {
   const result = row.outcome;
   return result?.kind === "accepted" && Boolean(
@@ -114,8 +117,8 @@ export function deferredPublished(row: DeferredRow, evidence: DeferredEvidence) 
 export function deferredFrame<A>(rows: readonly DeferredRow<DeferredIdentity & {
   message: { text: string; attachments?: A[] }; presentation?: "inline" | "queue";
 }>[]) {
-  const items: OutgoingDraft<A>[] = rows.flatMap(({ original, outcome }) => {
-    if (outcome && outcome.kind !== "accepted") return [];
+  const items: OutgoingDraft<A>[] = [...rows].sort(deferredOrder).flatMap(({ original, outcome }) => {
+    if (outcome && (outcome.kind !== "accepted" || original.cancelRequested)) return [];
     const queueItemId = outcome?.queueItemId;
     return [{ id: original.commandId, text: original.message.text, files: original.message.attachments ?? [],
       context: {}, steer: false, optimistic: original.presentation === "inline" && !queueItemId,

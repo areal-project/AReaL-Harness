@@ -628,7 +628,7 @@ export type ThreadDraftPayload = {
 export type ThreadDraftMutation =
   | { kind: "defer"; pending: PendingSend }
   | { kind: "progress"; pending: PendingSend }
-  | { kind: "settle"; commandId: string; accepted: boolean }
+  | { kind: "settle"; commandId: string; accepted: boolean; edited?: boolean }
   | { kind: "recall" }
   | { kind: "handoff"; draft: Omit<ThreadDraftPayload, "revision"> }
   | { kind: "finish_upload"; file: Upload; attachment?: Attachment }
