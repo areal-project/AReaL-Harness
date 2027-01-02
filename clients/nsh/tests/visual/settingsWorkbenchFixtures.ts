@@ -19,6 +19,7 @@ export interface SettingsWorkbenchFixtureOptions {
     { providerId: string; envVar: string } | { providerId: string; source: "server" | "codex-cli" }
   >;
   emptyProviders?: boolean;
+  initialProviders?: Array<Record<string, unknown>>;
   failDiscoverForProvider?: string;
   discoveredModels?: string[];
   unknownNextMethod?: string;
@@ -77,9 +78,11 @@ export function createSettingsWorkbenchFixture(
         providerId: "openai",
         modelId: "gpt-5.4",
       };
-  let providers: Array<Record<string, unknown>> = options.emptyProviders
-    ? []
-    : [
+  let providers: Array<Record<string, unknown>> = options.initialProviders
+    ? options.initialProviders.map((p) => JSON.parse(JSON.stringify(p)) as Record<string, unknown>)
+    : options.emptyProviders
+      ? []
+      : [
     {
       id: "openai",
       name: "OpenAI",
@@ -1203,10 +1206,22 @@ export function createSettingsWorkbenchFixture(
         }
         if (op === "discover") {
           const targetId = String(params.id ?? "");
+          const conn = params.connection as { baseUrl?: string } | undefined;
+          const connBaseUrl = String(conn?.baseUrl ?? "");
+          const statusDefs = (makeProviderStatus().definitions ?? []) as Array<{
+            id?: string;
+            name?: string;
+            baseUrl?: string;
+          }>;
+          const matchedDef = connBaseUrl
+            ? statusDefs.find((d) => d.baseUrl === connBaseUrl)
+            : undefined;
           if (
             options.failDiscoverForProvider &&
             (targetId === options.failDiscoverForProvider ||
-              providers.find((p) => p.id === targetId)?.name === options.failDiscoverForProvider)
+              providers.find((p) => p.id === targetId)?.name === options.failDiscoverForProvider ||
+              matchedDef?.id === options.failDiscoverForProvider ||
+              matchedDef?.name === options.failDiscoverForProvider)
           ) {
             throw Object.assign(new Error("PROVIDER_CONNECTION_FAILED"), {
               commandId: opts.commandId,
@@ -1311,8 +1326,11 @@ export function createSettingsWorkbenchFixture(
             },
           };
           const idx = providers.findIndex((p) => p.id === id);
-          // 对齐 Host 的新供应商发现条件和 core/config 的默认模型引用校验。
+          // 对齐 Host 的新供应商发现条件和 core/config 的 64 模型总容量与默认模型引用校验。
           const models = draft.models as Array<{ id: string; enabled?: boolean }>;
+          if (models.length > 64) {
+            throw Error("invalid provider name or model capacity");
+          }
           if (next.enabled && idx < 0 && !models.length && (op === "saveAndApply" || params.discoverModels))
             throw Error("Unexpected discovery on empty provider");
           if (defaultModel && defaultModel.providerId !== "areal_openai" && defaultModel.providerId === id &&
@@ -1322,6 +1340,7 @@ export function createSettingsWorkbenchFixture(
           if (idx >= 0) providers[idx] = next;
           else providers = [...providers, next];
         } else if (op === "remove" || op === "removeAndApply") {
+          if (params.expectedRevision !== makeProviderStatus().revision) throw Error("TARGET_CHANGED");
           providerRevNum += 1;
           providers = providers.filter((p) => p.id !== params.id);
         }
@@ -1500,6 +1519,13 @@ export function createSettingsWorkbenchFixture(
     nativeDesktop: options.nativeDesktop ?? true,
     armUnknown(method: string) {
       armedUnknownMethod = method;
+    },
+    getProviders() {
+      return providers;
+    },
+    bumpRevisionExternally(mutate?: (list: Array<Record<string, unknown>>) => void) {
+      providerRevNum += 1;
+      mutate?.(providers);
     },
   };
 }

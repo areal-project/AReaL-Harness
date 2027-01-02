@@ -1341,3 +1341,63 @@ test("provider CRUD supports detectLocal, importLocalSource, Azure fields, keyle
   expect(cloned.parameters?.maxOutputTokens).toBe(4096);
   expect(cloned.models.length).toBe(1);
 });
+
+test("[P1-1] provider CRUD enforces 64 total persisted model rows regardless of enabled state", async () => {
+  const models64 = Array.from({ length: 64 }, (_, i) => ({
+    id: `m-${i + 1}`,
+    enabled: i < 6,
+  }));
+  const models65 = [...models64, { id: "m-65", enabled: false }];
+  const editor = new ProviderEditor(
+    { name: "CapTest", protocol: "chatCompletions", baseUrl: "https://example.invalid/v1", models: models64 },
+    "rev-1",
+  );
+  await fails(() => editor.put({ id: "m-65", enabled: false }));
+  // Editing an existing persisted model at capacity 64 still succeeds.
+  editor.put({ id: "m-1", displayName: "Edited", enabled: true }, "m-1");
+  expect(editor.draft.models.length).toBe(64);
+
+  const writes: number[] = [];
+  const ctrl = new ModelsController(
+    host({
+      workbenchWrite: async (method: string, params: Record<string, unknown>, { commandId }: { commandId: string }) => {
+        const provider = params.provider as { models: unknown[] };
+        writes.push(provider.models.length);
+        return {
+          method,
+          commandId,
+          admissionState: "accepted",
+          submissionUnknown: false,
+          receipt: { revision: "rev-2", data: [], definitions: [] },
+        };
+      },
+    }),
+    target,
+  );
+  await fails(() =>
+    ctrl.command({
+      operation: "save",
+      expectedRevision: "rev-1",
+      authentication: "none",
+      provider: {
+        name: "CapTest",
+        protocol: "chatCompletions",
+        baseUrl: "https://example.invalid/v1",
+        models: models65,
+      },
+    }),
+  );
+  expect(writes).toEqual([]);
+  await ctrl.command({
+    operation: "save",
+    expectedRevision: "rev-1",
+    authentication: "none",
+    provider: {
+      name: "CapTest",
+      protocol: "chatCompletions",
+      baseUrl: "https://example.invalid/v1",
+      models: models64,
+    },
+  });
+  expect(writes).toEqual([64]);
+});

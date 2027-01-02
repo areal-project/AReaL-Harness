@@ -132,7 +132,7 @@ test("3-group sorting, atomic 1-click Use for local server & env var, Codex OAut
   await app.waitUntil(() => app.texts(id("saved")).join(" ").includes("DeepSeek enabled with 6 models."));
   expect(app.count(id("localUse.env:DEEPSEEK_API_KEY"))).toBe(0);
 
-  // 2. Rollback scene: when discover fails for Ollama, atomic Use rolls back via `remove`!
+  // 2. Draft discover failure scene: for Ollama (local HTTP server), draft discover runs FIRST -> zero save, zero remove, zero persisted records!
   const rollbackApp = await open("./ProvidersOptionAProbe.tsx", {
     platform: "macos",
     width: 1180,
@@ -142,9 +142,16 @@ test("3-group sorting, atomic 1-click Use for local server & env var, Codex OAut
   await rollbackApp.waitFor(id("localUse.server:ollama"));
   await rollbackApp.press(id("localUse.server:ollama"));
   await rollbackApp.waitFor(id("error"));
-  expect(rollbackApp.texts("id:probe.ops").join("")).toContain("providers.command:remove");
+  expect(rollbackApp.texts("id:probe.ops").join("")).toBe("providers.command:discover");
+  expect(
+    rollbackApp
+      .texts("id:probe.providers")
+      .join("")
+      .split(",")
+      .some((entry) => entry.startsWith("ollama:")),
+  ).toBe(false);
   expect(rollbackApp.texts(id("error")).join(" ")).toContain("Could not enable Ollama");
-  // Local source remains available to retry after rollback
+  // Local source remains available to retry after failed draft discover
   await rollbackApp.waitFor(id("localUse.server:ollama"));
 
   // 3. Codex CLI OAuth-only detection guides cleanly to ChatGPT Subscription sign-in (never calls importLocalSource)
@@ -479,4 +486,339 @@ test("Save & Test cancels probe when switching provider while save refresh is in
   expect(app.texts()).not.toContain("ops save probe");
   expect(app.texts("id:probeTargets")).toEqual(["probed:"]);
   expect(app.count(id("probeResult"))).toBe(0);
+});
+
+test("[P1-1] transient discovered catalog enforces 64-total-row Host cap across 64, 65, and 512 models (Fetch, Use, toggle, manual add, bulk toggle)", async () => {
+  // 1. 64 discovered models: Fetch promotes 6 smart defaults -> Select all saves 64 -> manual 65th blocked -> toggle off frees slot for manual add!
+  const app64 = await open("./ProvidersOptionAProbe.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 860,
+    storage: { providersScene: "discover-64" },
+  });
+  await app64.waitFor(id("discover"));
+  await app64.press(id("discover"));
+  await app64.waitUntil(() => app64.texts(id("modelCountSummary")).join(" ").includes("6 / 64 enabled"));
+  await app64.waitUntil(() => app64.texts("id:probe.lastSave").join("").includes("models=6|"));
+
+  await app64.press(id("bulkSelectAll"));
+  await app64.waitUntil(() => app64.texts(id("modelCountSummary")).join(" ").includes("64 / 64 enabled"));
+  await app64.waitUntil(() => app64.texts("id:probe.lastSave").join("").includes("models=64|maxModels=64"));
+
+  // Manual 65th model rejected cleanly inside ModelEditorDialog
+  await app64.press(id("addModel"));
+  await app64.waitFor(id("modelEditor"));
+  await app64.type(id("modelEditor.id"), "manual-overflow-65");
+  await app64.press(id("modelEditor.save"));
+  await app64.waitFor(id("modelEditor.error"));
+  expect(app64.texts(id("modelEditor.error")).join(" ")).toContain("64");
+  await app64.press(id("modelEditor.cancel"));
+
+  // Toggling 1 transient discovered model OFF removes it from persisted rows (63 persisted), allowing manual add (64 persisted)
+  await app64.press(id("modelToggle.cap64-001"));
+  await app64.waitUntil(() => app64.texts("id:probe.lastSave").join("").includes("models=63|maxModels=64"));
+  expect(app64.count(id("modelRow.cap64-001"))).toBe(1);
+  await app64.press(id("addModel"));
+  await app64.waitFor(id("modelEditor"));
+  await app64.type(id("modelEditor.id"), "manual-fits-64");
+  await app64.press(id("modelEditor.save"));
+  await app64.waitUntil(() => app64.count(id("modelEditor")) === 0);
+  await app64.waitUntil(() => app64.texts("id:probe.lastSave").join("").includes("models=64|maxModels=64"));
+
+  // 2. 65 discovered models on local server `Use`: single atomic save with 6 models, all 65 browsable, bulk Select all caps at 64, 65th toggle rejected
+  const app65 = await open("./ProvidersOptionAProbe.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 860,
+    storage: { providersScene: "discover-65" },
+  });
+  await app65.waitFor(id("localUse.server:ollama"));
+  await app65.press(id("localUse.server:ollama"));
+  await app65.waitFor(id("saved"));
+  expect(app65.texts("id:probe.ops").join("")).toBe("providers.command:discover|providers.command:save");
+  expect(app65.texts("id:probe.lastSave").join("")).toContain("models=6|maxModels=6");
+  await app65.waitUntil(() => app65.texts(id("modelCountSummary")).join(" ").includes("6 / 65 enabled"));
+
+  await app65.press(id("bulkSelectAll"));
+  await app65.waitUntil(() => app65.texts(id("modelCountSummary")).join(" ").includes("64 / 65 enabled"));
+  await app65.waitUntil(() => app65.texts("id:probe.lastSave").join("").includes("models=64|maxModels=64"));
+  // Filter to the 65th candidate and attempt to toggle ON -> blocked at 64-model cap, never sends 65 rows to Host
+  await app65.type(id("modelSearch"), "cap65-065");
+  await app65.waitFor(id("modelToggle.cap65-065"));
+  await app65.press(id("modelToggle.cap65-065"));
+  await app65.waitFor(id("error"));
+  expect(app65.texts("id:probe.lastSave").join("")).toContain("maxModels=64");
+  expect(app65.accessibility(id("modelToggle.cap65-065"))?.checked).toBe("false");
+
+  // 3. 512 discovered models (530 returned, capped to 512 transient candidates): Fetch never sends >64, search-scoped Select all & Invert stay <= 64
+  const app512 = await open("./ProvidersOptionAProbe.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 860,
+    storage: { providersScene: "discover-512" },
+  });
+  await app512.waitFor(id("discover"));
+  await app512.press(id("discover"));
+  await app512.waitUntil(() => app512.texts(id("modelCountSummary")).join(" ").includes("2 / 515 enabled"));
+  // OpenAI already had 3 persisted models, so Fetch only added transient candidates (0 unnecessary >64 save)
+  expect(app512.texts("id:probe.ops").join("")).toBe("providers.command:discover");
+  await app512.press(id("bulkSelectAll"));
+  await app512.waitUntil(() => app512.texts(id("modelCountSummary")).join(" ").includes("64 / 515 enabled"));
+  await app512.waitUntil(() => app512.texts("id:probe.lastSave").join("").includes("models=64|maxModels=64"));
+  await app512.waitUntil(() => app512.accessibility(id("refresh"))?.disabled === false);
+  await app512.type(id("modelSearch"), "or512-001");
+  await app512.waitUntil(() => app512.count(id("modelRow.gpt-5.4")) === 0);
+  await app512.waitFor(id("modelToggle.or512-001"));
+  await app512.press(id("bulkInvert"));
+  await app512.waitUntil(() => app512.texts(id("modelCountSummary")).join(" ").includes("63 / 515 enabled"));
+  await app512.waitUntil(() => app512.texts("id:probe.lastSave").join("").includes("models=63|maxModels=64"));
+  expect(app512.texts("id:probe.lastSave").join("")).toContain("maxModels=64");
+});
+
+test("[P1-2] atomic Use handles mid-flow navigation/disposal and importLocalSource revision conflicts without stranding 0-model records or blindly deleting", async () => {
+  // 1. Local HTTP server (`ollama`) navigation/disposal mid-draft-discover -> aborts before save (zero persisted records)
+  const navServerApp = await open("./ProvidersOptionAProbe.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 860,
+    storage: { providersScene: "full" },
+  });
+  await navServerApp.waitFor(id("localUse.server:ollama"));
+  await navServerApp.press("id:probe.holdDiscover");
+  await navServerApp.press(id("localUse.server:ollama"));
+  await navServerApp.waitUntil(() => navServerApp.texts("id:probe.discoverHeld").join("") === "discover-held");
+  await navServerApp.press("id:probe.unmountSettings");
+  await navServerApp.waitFor("id:probe.unmounted");
+  await navServerApp.press("id:probe.releaseDiscover");
+  await navServerApp.waitUntil(() => navServerApp.texts("id:probe.discoverHeld").join("") === "");
+  expect(navServerApp.texts("id:probe.ops").join("")).toBe("providers.command:discover");
+  expect(
+    navServerApp
+      .texts("id:probe.providers")
+      .join("")
+      .split(",")
+      .some((entry) => entry.startsWith("ollama:")),
+  ).toBe(false);
+
+  // 2. importLocalSource (`DEEPSEEK_API_KEY`) disposal mid-discover -> safe compensation removes untouched 0-model record
+  const navImportApp = await open("./ProvidersOptionAProbe.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 860,
+    storage: { providersScene: "full" },
+  });
+  await navImportApp.waitFor(id("localUse.env:DEEPSEEK_API_KEY"));
+  await navImportApp.press("id:probe.holdDiscover");
+  await navImportApp.press(id("localUse.env:DEEPSEEK_API_KEY"));
+  await navImportApp.waitUntil(() => navImportApp.texts("id:probe.discoverHeld").join("") === "discover-held");
+  expect(navImportApp.texts("id:probe.providers").join("")).toContain("deepseek_api_key");
+  await navImportApp.press("id:probe.unmountSettings");
+  await navImportApp.waitFor("id:probe.unmounted");
+  await navImportApp.press("id:probe.releaseDiscover");
+  await navImportApp.waitUntil(() => navImportApp.texts("id:probe.ops").join("").includes("providers.command:remove"));
+  expect(navImportApp.texts("id:probe.providers").join("")).not.toContain("deepseek_api_key");
+
+  // 3. importLocalSource discover fails AFTER unrelated external revision bump -> refreshes revision and safely removes 0-model record
+  const conflictCompApp = await open("./ProvidersOptionAProbe.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 860,
+    storage: { providersScene: "import-rollback" },
+  });
+  await conflictCompApp.waitFor(id("localUse.env:DEEPSEEK_API_KEY"));
+  await conflictCompApp.press("id:probe.holdDiscover");
+  await conflictCompApp.press(id("localUse.env:DEEPSEEK_API_KEY"));
+  await conflictCompApp.waitUntil(() => conflictCompApp.texts("id:probe.discoverHeld").join("") === "discover-held");
+  await conflictCompApp.press("id:probe.bumpRevUnrelated");
+  await conflictCompApp.press("id:probe.releaseDiscover");
+  await conflictCompApp.waitFor(id("error"));
+  await conflictCompApp.waitUntil(() => !conflictCompApp.texts("id:probe.providers").join("").includes("deepseek_api_key"));
+  expect(conflictCompApp.texts("id:probe.ops").join("")).toContain("providers.command:remove");
+
+  // 4. importLocalSource concurrent edit modifies the imported provider before Step 4 save -> NEVER blindly deletes on stale-revision conflict!
+  const concurrentModApp = await open("./ProvidersOptionAProbe.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 860,
+    storage: { providersScene: "full" },
+  });
+  await concurrentModApp.waitFor(id("localUse.env:DEEPSEEK_API_KEY"));
+  await concurrentModApp.press("id:probe.holdDiscover");
+  await concurrentModApp.press(id("localUse.env:DEEPSEEK_API_KEY"));
+  await concurrentModApp.waitUntil(() => concurrentModApp.texts("id:probe.discoverHeld").join("") === "discover-held");
+  await concurrentModApp.press("id:probe.bumpRevModifyImported");
+  await concurrentModApp.press("id:probe.releaseDiscover");
+  await concurrentModApp.waitFor(id("error"));
+  expect(concurrentModApp.texts("id:probe.ops").join("")).not.toContain("providers.command:remove");
+  expect(concurrentModApp.texts("id:probe.providers").join("")).toContain("deepseek_api_key_13:1:true");
+});
+
+test("[P1-3] all 4 alternate entry points (Use, +, Duplicate, Quick Paste) confirm dirty draft and Stay preserves draft + key with zero RPCs", async () => {
+  // 1. Test Use, +, and Duplicate on dirty API-key provider (OpenAI)
+  const app = await open("./ProvidersOptionAProbe.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 860,
+    storage: { providersScene: "full" },
+  });
+  await app.waitFor(id("editor.apiKey"));
+  await app.press(id("advancedToggle"));
+  await app.waitFor(id("editor.baseUrl"));
+  await app.clear(id("editor.baseUrl"));
+  await app.type(id("editor.baseUrl"), "https://dirty.example.test/v1");
+  await app.type(id("editor.apiKey"), "sk-dirty-secret-keep");
+  await app.waitFor(id("dirtyBadge"));
+
+  for (const trigger of [id("localUse.server:ollama"), id("addProvider"), id("duplicateProvider")]) {
+    await app.press(trigger);
+    await app.waitFor(id("dirtySwitchDialog"));
+    await app.press(id("dirtySwitchCancel"));
+    await app.waitUntil(() => app.count(id("dirtySwitchDialog")) === 0);
+    expect(app.value(id("editor.baseUrl"))).toBe("https://dirty.example.test/v1");
+    expect(app.value(id("editor.apiKey"))).toBe("sk-dirty-secret-keep");
+    expect(app.count(id("addCustomDialog"))).toBe(0);
+    expect(app.texts("id:probe.ops").join("")).toBe("");
+  }
+
+  // 2. Also test Duplicate on a keyless (`authentication: "none"`) provider with dirty edits
+  await app.press(id("provider.local-ollama"));
+  await app.waitFor(id("dirtySwitchDialog"));
+  await app.press(id("dirtySwitchConfirm"));
+  await app.waitFor(id("editor.enabled"));
+  await app.press(id("editor.enabled"));
+  await app.waitUntil(() => app.texts("id:probe.ops").join("") === "providers.command:save");
+  await app.waitFor(id("editor.baseUrl"));
+  await app.clear(id("editor.baseUrl"));
+  await app.type(id("editor.baseUrl"), "http://127.0.0.1:22434/v1");
+  await app.waitFor(id("dirtyBadge"));
+  await app.press(id("advancedToggle"));
+  await app.waitFor(id("duplicateProvider"));
+  await app.press(id("duplicateProvider"));
+  await app.waitFor(id("dirtySwitchDialog"));
+  await app.press(id("dirtySwitchCancel"));
+  await app.waitUntil(() => app.count(id("dirtySwitchDialog")) === 0);
+  expect(app.value(id("editor.baseUrl"))).toBe("http://127.0.0.1:22434/v1");
+  // Still only the initial enable save — Duplicate sent nothing!
+  expect(app.texts("id:probe.ops").join("")).toBe("providers.command:save");
+
+  // 3. Test Quick Paste Configure in zero-enabled scene with dirty draft + typed key
+  const zeroApp = await open("./ProvidersOptionAProbe.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 860,
+    storage: { providersScene: "zero-enabled" },
+  });
+  await zeroApp.waitFor(id("editor.apiKey"));
+  await zeroApp.press(id("advancedToggle"));
+  await zeroApp.waitFor(id("editor.baseUrl"));
+  await zeroApp.clear(id("editor.baseUrl"));
+  await zeroApp.type(id("editor.baseUrl"), "https://custom-dirty.example.test/v1");
+  await zeroApp.type(id("editor.apiKey"), "sk-stay-key-123");
+  await zeroApp.waitFor(id("dirtyBadge"));
+
+  await zeroApp.type(id("quickPaste.input"), "sk-or-v1-quick-paste-key");
+  await zeroApp.waitFor(id("quickPaste.apply"));
+  await zeroApp.press(id("quickPaste.apply"));
+  await zeroApp.waitFor(id("dirtySwitchDialog"));
+  await zeroApp.press(id("dirtySwitchCancel"));
+  await zeroApp.waitUntil(() => zeroApp.count(id("dirtySwitchDialog")) === 0);
+  expect(zeroApp.value(id("editor.baseUrl"))).toBe("https://custom-dirty.example.test/v1");
+  expect(zeroApp.value(id("editor.apiKey"))).toBe("sk-stay-key-123");
+  expect(zeroApp.value(id("quickPaste.input"))).toBe("sk-or-v1-quick-paste-key");
+  expect(zeroApp.texts("id:probe.ops").join("")).toBe("");
+});
+
+test("[P1-4] Enable switch never commits unsaved connection edits (no-auth/URL) and Save respects explicit Off over replacement key", async () => {
+  const app = await open("./ProvidersOptionAProbe.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 860,
+    storage: { providersScene: "full" },
+  });
+  await app.waitFor(id("provider.anthropic"));
+  await app.press(id("provider.anthropic"));
+  await app.waitFor(id("modelRow.claude-sonnet-4"));
+
+  // Path A: Switching to No authentication (clears credentialsChanged) or editing URL then toggling Enable OFF must NOT auto-save!
+  await app.press(id("advancedToggle"));
+  await app.waitFor(id("editor.auth.none"));
+  await app.press(id("editor.auth.none"));
+  await app.waitFor(id("dirtyBadge"));
+  await app.press(id("editor.enabled"));
+  expect(app.texts("id:probe.ops").join("")).toBe("");
+  expect(app.count(id("dirtyBadge"))).toBe(1);
+  // Discard restores clean baseline without ever detaching stored keys
+  await app.press(id("discard"));
+  await app.waitUntil(() => app.count(id("dirtyBadge")) === 0);
+  expect(app.texts("id:probe.ops").join("")).toBe("");
+
+  // Also check editing Base URL then toggling Enable OFF does NOT auto-save
+  await app.clear(id("editor.baseUrl"));
+  await app.type(id("editor.baseUrl"), "https://custom-anthropic.example.test/v1");
+  await app.waitFor(id("dirtyBadge"));
+  await app.press(id("editor.enabled"));
+  expect(app.texts("id:probe.ops").join("")).toBe("");
+  await app.press(id("discard"));
+  await app.waitUntil(() => app.count(id("dirtyBadge")) === 0);
+
+  // Path B: Entering replacement API key, explicitly switching Enable OFF, and clicking Save persists enabled=false + replacement key!
+  await app.type(id("editor.apiKey"), "sk-replacement-explicit-off");
+  await app.waitFor(id("dirtyBadge"));
+  await app.press(id("editor.enabled"));
+  expect(app.texts("id:probe.ops").join("")).toBe("");
+  await app.press(id("saveProvider"));
+  await app.waitUntil(() => app.texts("id:probe.ops").join("") === "providers.command:save");
+  expect(app.texts("id:probe.lastSave").join("")).toContain(
+    "enabled=false|auth=apiKey|key=sk-replacement-explicit-off|",
+  );
+});
+
+test("[P1-5] Azure hides API key input in no-auth mode and Quick Paste onto a disabled keyless preset activates apiKey auth and saves key", async () => {
+  // Path A: Azure no-auth hides API key input; switching back to apiKey restores it and saves key with authentication=apiKey
+  const app = await open("./ProvidersOptionAProbe.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 860,
+    storage: { providersScene: "full" },
+  });
+  await app.waitFor(id("preset.azure-openai"));
+  await app.press(id("preset.azure-openai"));
+  await app.waitFor(id("azureEndpointRow"));
+  await app.waitFor(id("editor.apiKey"));
+
+  await app.press(id("advancedToggle"));
+  await app.waitFor(id("editor.auth.none"));
+  await app.press(id("editor.auth.none"));
+  await app.waitUntil(() => app.count(id("editor.apiKey")) === 0);
+
+  await app.press(id("editor.auth.apiKey"));
+  await app.waitFor(id("editor.apiKey"));
+  await app.clear(id("editor.baseUrl"));
+  await app.type(id("editor.baseUrl"), "https://demo.openai.azure.com/openai/deployments/gpt4");
+  await app.type(id("editor.apiKey"), "azure-secret-key-123");
+  await app.press(id("saveProvider"));
+  await app.waitUntil(() => app.texts("id:probe.ops").join("") === "providers.command:save");
+  expect(app.texts("id:probe.lastSave").join("")).toContain(
+    "enabled=true|auth=apiKey|key=azure-secret-key-123|",
+  );
+
+  // Path B: Quick Paste onto a disabled keyless configured provider activates apiKey auth, shows key input, and persists key on Save
+  const keylessApp = await open("./ProvidersOptionAProbe.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 860,
+    storage: { providersScene: "keyless-quickpaste" },
+  });
+  await keylessApp.waitFor(id("quickPaste.input"));
+  await keylessApp.type(id("quickPaste.input"), "sk-or-v1-keyless-preset-secret");
+  await keylessApp.waitFor(id("quickPaste.apply"));
+  await keylessApp.press(id("quickPaste.apply"));
+  await keylessApp.waitFor(id("editor.apiKey"));
+  expect(keylessApp.value(id("editor.apiKey"))).toBe("sk-or-v1-keyless-preset-secret");
+  expect(keylessApp.accessibility(id("editor.apiKey"))?.disabled).toBe(false);
+  await keylessApp.press(id("saveProvider"));
+  await keylessApp.waitUntil(() => keylessApp.texts("id:probe.ops").join("") === "providers.command:save");
+  expect(keylessApp.texts("id:probe.lastSave").join("")).toContain(
+    "enabled=true|auth=apiKey|key=sk-or-v1-keyless-preset-secret|",
+  );
 });

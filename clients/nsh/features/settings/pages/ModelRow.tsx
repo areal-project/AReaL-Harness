@@ -264,6 +264,12 @@ export function ModelEditorDialog(props: {
             : {}),
         },
       };
+      const isPersistedEdit =
+        entry.previousId !== undefined &&
+        props.others().some((o) => o.id === entry.previousId);
+      if (!isPersistedEdit && props.others().length >= 64) {
+        throw new Error("A provider can save at most 64 models");
+      }
       const others = props
         .others()
         .filter((o) => o.id !== (entry.previousId ?? entry.model.id));

@@ -25,7 +25,6 @@ import type {
   WorkbenchProviderStatus,
 } from "../../../../client-ts/generated/host-protocol";
 import {
-  applyScopedBulkToggle,
   computeFrozenModelOrder,
   guessProviderFromApiKeyPrefix,
   pickSmartDefaultModels,
@@ -89,17 +88,40 @@ type ActiveSelection =
   | null;
 
 type SwitchTarget =
-  | { kind: "provider"; id: string }
+  | { kind: "provider"; id: string; prefillKey?: string }
   | { kind: "preset"; def: WorkbenchProviderDefinition; prefillKey?: string }
   | { kind: "clone"; draft: WorkbenchProviderDraft; auth: "apiKey" | "none"; defId: string }
   | { kind: "chatgpt"; codexHint?: boolean }
+  | { kind: "addCustom" }
+  | { kind: "duplicate"; providerId: string }
+  | { kind: "localUse"; entry: LocalSourceEntry }
   | { kind: "empty" };
 
-const MAX_ENABLED_MODELS = 64;
+const MAX_PERSISTED_MODELS = 64;
 const MAX_DISCOVERED_MODELS = 512;
 
 function errMsg(error: unknown): string {
   return statusText(error instanceof Error ? error.message : String(error));
+}
+
+function isRevisionConflictError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return /TARGET_CHANGED|configuration changed|revision/i.test(msg);
+}
+
+function isUnmodifiedImportedRecord(
+  live: WorkbenchProviderConfig | undefined,
+  created: WorkbenchProviderConfig,
+): boolean {
+  if (!live) return false;
+  return (
+    live.name === created.name &&
+    live.baseUrl === created.baseUrl &&
+    live.protocol === created.protocol &&
+    (live.enabled !== false) === (created.enabled !== false) &&
+    live.models.length === created.models.length &&
+    live.models.every((m, idx) => m.id === created.models[idx]?.id)
+  );
 }
 
 function localSourceKey(entry: LocalSourceEntry): string {
@@ -110,6 +132,7 @@ function hasUnsavedConnectionEdits(
   ed: ProviderEditor,
   saved: WorkbenchProviderConfig | undefined,
   secretValue: string,
+  options?: { ignoreEnabled?: boolean },
 ): boolean {
   if (!saved) return true;
   if (secretValue.length > 0 || ed.credentialsChanged) return true;
@@ -123,7 +146,9 @@ function hasUnsavedConnectionEdits(
   if ((ed.draft.parameters?.maxOutputTokens ?? null) !== (saved.parameters?.maxOutputTokens ?? null)) {
     return true;
   }
-  if ((ed.draft.enabled !== false) !== (saved.enabled !== false)) return true;
+  if (!options?.ignoreEnabled && (ed.draft.enabled !== false) !== (saved.enabled !== false)) {
+    return true;
+  }
   return false;
 }
 
@@ -179,9 +204,11 @@ export function ModelsPage(props: {
   const quickPasteKey = signal("");
 
   let editor: ProviderEditor | null = null;
+  let explicitEnabledChoice: boolean | null = null;
   let frozenOrderSnapshot: string[] = [];
   const manualModelIdsByProvider = new Map<string, Set<string>>();
   const discoveredIdsByProvider = new Map<string, Set<string>>();
+  const discoveredCandidatesByProvider = new Map<string, EditableModel[]>();
   const editorVersion = signal(0);
   const fieldVersion = signal(0);
   const bumpEditor = () => editorVersion.set(editorVersion() + 1);
@@ -276,10 +303,82 @@ export function ModelsPage(props: {
     return subReader.state.kind === "ready" ? subReader.state.value : null;
   };
 
-  const captureFrozenOrder = (models: readonly EditableModel[]) => {
+  const recordDiscoveredCandidates = (
+    providerKey: string,
+    discoveredList: readonly string[],
+    modelParameters?: Record<string, EditableModel["parameters"]>,
+  ): EditableModel[] => {
+    const seen = new Set<string>();
+    const candidates: EditableModel[] = [];
+    for (const rawId of discoveredList) {
+      if (candidates.length >= MAX_DISCOVERED_MODELS) break;
+      const id = rawId.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const discoveredParams =
+        modelParameters && Object.hasOwn(modelParameters, id) ? modelParameters[id] : undefined;
+      candidates.push({
+        id,
+        enabled: false,
+        parameters: discoveredParams ? { ...discoveredParams } : {},
+        ...(discoveredParams?.contextWindowTokens != null
+          ? { reportedContextWindowTokens: discoveredParams.contextWindowTokens }
+          : {}),
+      });
+    }
+    discoveredCandidatesByProvider.set(providerKey, candidates);
+    discoveredIdsByProvider.set(providerKey, seen);
+    return candidates;
+  };
+
+  const getMergedModels = (ed: ProviderEditor, providerKey: string): EditableModel[] => {
+    const merged: EditableModel[] = [...ed.draft.models];
+    const persistedIds = new Set(ed.draft.models.map((m) => m.id));
+    const candidates = discoveredCandidatesByProvider.get(providerKey) ?? [];
+    for (const candidate of candidates) {
+      if (!persistedIds.has(candidate.id)) {
+        merged.push(candidate);
+      }
+    }
+    return merged;
+  };
+
+  const canDropTransientOnDisable = (model: EditableModel, providerKey: string): boolean => {
+    if (!discoveredIdsByProvider.get(providerKey)?.has(model.id)) return false;
+    if (manualModelIdsByProvider.get(providerKey)?.has(model.id)) return false;
+    if (model.displayName?.trim()) return false;
+    if (model.capabilities) return false;
+    return true;
+  };
+
+  const captureFrozenOrder = (models: readonly EditableModel[], providerKey?: string) => {
     const enabledIds = models.filter((m) => m.enabled !== false).map((m) => m.id);
     const disabledIds = models.filter((m) => m.enabled === false).map((m) => m.id);
-    frozenOrderSnapshot = [...enabledIds, ...disabledIds];
+    const combined = [...enabledIds, ...disabledIds];
+    if (providerKey) {
+      const seen = new Set(combined);
+      for (const candidate of discoveredCandidatesByProvider.get(providerKey) ?? []) {
+        if (!seen.has(candidate.id)) {
+          seen.add(candidate.id);
+          combined.push(candidate.id);
+        }
+      }
+    }
+    frozenOrderSnapshot = combined;
+  };
+
+  const appendToFrozenOrder = (ids: readonly string[]) => {
+    const seen = new Set(frozenOrderSnapshot);
+    const additions: string[] = [];
+    for (const id of ids) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        additions.push(id);
+      }
+    }
+    if (additions.length > 0) {
+      frozenOrderSnapshot = [...frozenOrderSnapshot, ...additions];
+    }
   };
 
   const openProviderEditor = (
@@ -294,6 +393,7 @@ export function ModelsPage(props: {
     },
   ) => {
     clearTransientSecret();
+    explicitEnabledChoice = null;
     probeStatus.set("");
     probeError.set("");
     editorError.set("");
@@ -319,11 +419,17 @@ export function ModelsPage(props: {
             ? "none"
             : "apiKey";
       editor = new ProviderEditor(draft, rev, auth);
-      if (opts.prefillKey) {
-        secretInput.set(opts.prefillKey);
+      const trimmedPrefill = opts.prefillKey?.trim();
+      if (trimmedPrefill) {
+        // Supplying a non-empty key automatically activates API-key auth and enables the draft so the key is visible and never discarded.
+        editor.authentication = "apiKey";
+        if (editor.draft.enabled === false) {
+          editor.draft.enabled = true;
+        }
+        secretInput.set(trimmedPrefill);
         editor.credentialsChanged = true;
       }
-      captureFrozenOrder(editor.draft.models);
+      captureFrozenOrder(editor.draft.models, item.id);
       activeSelection.set(
         opts.isNew
           ? { kind: "preset", defId: item.id, isClone: opts.isClone }
@@ -343,6 +449,7 @@ export function ModelsPage(props: {
     isClone: boolean,
   ) => {
     clearTransientSecret();
+    explicitEnabledChoice = null;
     probeStatus.set("");
     probeError.set("");
     editorError.set("");
@@ -354,7 +461,7 @@ export function ModelsPage(props: {
     codexOauthHint.set(false);
     advancedExpanded.set(false);
     editor = new ProviderEditor(draft, rev, auth);
-    captureFrozenOrder(editor.draft.models);
+    captureFrozenOrder(editor.draft.models, defId);
     activeSelection.set({ kind: "preset", defId, isClone });
     bumpEditor();
   };
@@ -623,20 +730,26 @@ export function ModelsPage(props: {
     const startController = controller;
     const startSelectionEpoch = selectionEpoch;
     const savedEditor = editor;
-    const auth = editor.authentication;
     const rawKey = secretInput().trim();
+    // Single invariant: supplying a non-empty key always uses API-key auth so keys are never silently dropped.
+    const auth: "apiKey" | "none" = rawKey.length > 0 ? "apiKey" : editor.authentication;
+    if (rawKey.length > 0 && editor.authentication !== "apiKey") {
+      editor.authentication = "apiKey";
+    }
     const draftId = editor.draft.id;
     const draftName = editor.draft.name;
-    // Saving a new key automatically enables the provider.
+    // Saving a new key auto-enables only when the user has not explicitly switched the provider Off.
     const nextDraft: WorkbenchProviderDraft =
-      rawKey.length > 0 ? { ...editor.draft, enabled: true } : editor.draft;
+      rawKey.length > 0 && explicitEnabledChoice !== false
+        ? { ...editor.draft, enabled: true }
+        : editor.draft;
     let savedProviderId = draftId;
     const payload: Extract<WorkbenchProviderCommandParams, { operation: "save" | "saveAndApply" }> = {
       operation: "save",
       expectedRevision: editor.expectedRevision,
       provider: nextDraft,
       authentication: auth,
-      ...(auth === "apiKey" && rawKey ? { apiKey: rawKey } : {}),
+      ...(rawKey ? { apiKey: rawKey } : {}),
     };
     const target = controller.target;
     const ok = await runProviderCommand(payload, tr("Provider saved."), async (res) => {
@@ -646,6 +759,19 @@ export function ModelsPage(props: {
         draftId ??
         updated.data.find((p) => !st.data.some((old) => old.id === p.id))?.id ??
         updated.data.find((p) => p.name === draftName)?.id;
+      if (!draftId && savedProviderId) {
+        const sel = activeSelection();
+        if (sel?.kind === "preset") {
+          const priorDiscovered = discoveredCandidatesByProvider.get(sel.defId);
+          if (priorDiscovered && !discoveredCandidatesByProvider.has(savedProviderId)) {
+            discoveredCandidatesByProvider.set(savedProviderId, priorDiscovered);
+            discoveredIdsByProvider.set(
+              savedProviderId,
+              new Set(priorDiscovered.map((c) => c.id)),
+            );
+          }
+        }
+      }
       savedNotice.set(providerApplyNotice(updated, target.projectId));
       const sameDraft =
         editor === savedEditor &&
@@ -653,9 +779,26 @@ export function ModelsPage(props: {
         secretInput().trim() === rawKey;
       if (sameDraft) {
         clearTransientSecret();
-        editor = null;
+        explicitEnabledChoice = null;
+        const savedRow = savedProviderId
+          ? updated.data.find((p) => p.id === savedProviderId)
+          : undefined;
         if (!draftId && savedProviderId && activeSelection()?.kind === "preset") {
           activeSelection.set({ kind: "provider", id: savedProviderId });
+        }
+        if (savedRow) {
+          const prevFrozen = [...frozenOrderSnapshot];
+          openProviderEditor(savedRow, updated.revision, {
+            isNew: false,
+            keepAdvanced: advancedExpanded(),
+            keepModelSearch: true,
+          });
+          if (prevFrozen.length > 0) {
+            frozenOrderSnapshot = prevFrozen;
+            bumpEditor();
+          }
+        } else {
+          editor = null;
         }
       }
       await load(false);
@@ -795,6 +938,7 @@ export function ModelsPage(props: {
     if (!editor || sel?.kind !== "provider" || !st) return;
     const saved = st.data.find((p) => p.id === sel.id);
     if (
+      editor.dirty &&
       !hasUnsavedConnectionEdits(editor, saved, secretInput()) &&
       !conflictsWithDefault(editor, st) &&
       canFullCrud() &&
@@ -817,7 +961,7 @@ export function ModelsPage(props: {
     try {
       const sel = activeSelection();
       const rawKey = secretInput().trim();
-      const auth = editor.authentication;
+      const auth = rawKey.length > 0 ? "apiKey" : editor.authentication;
       const params: Extract<WorkbenchProviderCommandParams, { operation: "discover" }> =
         sel?.kind === "provider" && !editor.dirty && !rawKey
           ? { operation: "discover", id: sel.id }
@@ -847,9 +991,8 @@ export function ModelsPage(props: {
 
       const discoveredList = res.models.slice(0, MAX_DISCOVERED_MODELS);
       const key = sel?.kind === "provider" ? sel.id : sel?.kind === "preset" ? sel.defId : "draft";
-      const knownDiscovered = discoveredIdsByProvider.get(key) ?? new Set<string>();
-      for (const id of discoveredList) knownDiscovered.add(id);
-      discoveredIdsByProvider.set(key, knownDiscovered);
+      const prevKnown = new Set(discoveredIdsByProvider.get(key) ?? []);
+      const candidates = recordDiscoveredCandidates(key, discoveredList, res.modelParameters);
 
       const st = currentStatus();
       const savedProvider = sel?.kind === "provider" ? st?.data.find((p) => p.id === sel.id) : undefined;
@@ -858,9 +1001,15 @@ export function ModelsPage(props: {
       const hadModels = owner.draft.models.length > 0;
       const smartDefaults = hadModels
         ? new Set<string>()
-        : new Set(pickSmartDefaultModels(discoveredList, canonicalPresetId(defId), 6));
+        : new Set(
+            pickSmartDefaultModels(
+              candidates.map((c) => c.id),
+              canonicalPresetId(defId),
+              Math.min(6, MAX_PERSISTED_MODELS),
+            ),
+          );
 
-      // Preserve every existing model (manual models + user overrides), update missing context window only.
+      // Preserve every existing persisted model (manual models + user overrides), update missing context window only.
       const nextModels: EditableModel[] = owner.draft.models.map((existing) => {
         const discoveredParams =
           res.modelParameters && Object.hasOwn(res.modelParameters, existing.id)
@@ -878,38 +1027,39 @@ export function ModelsPage(props: {
         return existing;
       });
 
-      let addedCount = 0;
-      for (const id of discoveredList) {
-        if (existingById.has(id)) continue;
-        const discoveredParams =
-          res.modelParameters && Object.hasOwn(res.modelParameters, id)
-            ? res.modelParameters[id]
-            : undefined;
-        nextModels.push({
-          id,
-          enabled: smartDefaults.has(id),
-          parameters: discoveredParams ? { ...discoveredParams } : {},
-          ...(discoveredParams?.contextWindowTokens != null
-            ? { reportedContextWindowTokens: discoveredParams.contextWindowTokens }
-            : {}),
-        });
-        addedCount += 1;
+      // Keep transient discovered candidates separate from persisted rows (Host enforces <= 64 total rows).
+      // Only auto-promote smart defaults when the provider currently has 0 persisted models.
+      let newCandidateCount = 0;
+      for (const candidate of candidates) {
+        if (!existingById.has(candidate.id) && !prevKnown.has(candidate.id)) {
+          newCandidateCount += 1;
+        }
+        if (
+          !existingById.has(candidate.id) &&
+          smartDefaults.has(candidate.id) &&
+          nextModels.length < MAX_PERSISTED_MODELS
+        ) {
+          nextModels.push({ ...candidate, enabled: true });
+        }
       }
 
       owner.draft.models = nextModels;
+      appendToFrozenOrder(candidates.map((c) => c.id));
       bumpEditor();
       savedNotice.set(
-        addedCount > 0
+        newCandidateCount > 0
           ? l(
-              `Fetched ${discoveredList.length} models (${addedCount} new).`,
-              `已获取 ${discoveredList.length} 个模型（新增 ${addedCount} 个）。`,
+              `Fetched ${candidates.length} models (${newCandidateCount} new).`,
+              `已获取 ${candidates.length} 个模型（新增 ${newCandidateCount} 个）。`,
             )
           : l(
-              `Catalog up to date (${discoveredList.length} models).`,
-              `模型列表已是最新（共 ${discoveredList.length} 个）。`,
+              `Catalog up to date (${candidates.length} models).`,
+              `模型列表已是最新（共 ${candidates.length} 个）。`,
             ),
       );
-      maybeAutoSaveModels();
+      if (owner.dirty) {
+        maybeAutoSaveModels();
+      }
     } catch (error) {
       if (current()) editorError.set(errMsg(error));
     } finally {
@@ -917,15 +1067,35 @@ export function ModelsPage(props: {
     }
   };
 
+  const safeCompensateImportedProvider = async (
+    ownerController: ModelsController,
+    created: WorkbenchProviderConfig,
+  ) => {
+    if (ownerController.pending) return;
+    try {
+      const latest = await ownerController.list(false);
+      if (ownerController.pending) return;
+      const live = latest.data.find((p) => p.id === created.id);
+      // Never blindly delete a provider that was concurrently modified or already removed.
+      if (!live || !isUnmodifiedImportedRecord(live, created)) return;
+      await ownerController.command({
+        operation: "remove",
+        id: created.id,
+        expectedRevision: latest.revision,
+      });
+    } catch {
+      // Never retry blind deletion on revision conflict or unknown outcome.
+    }
+  };
+
   /**
    * Atomic 1-click setup for `On this computer` items:
-   * 1) save (keyless server) or importLocalSource (env var / codex API key)
-   * 2) discover models
-   * 3) pickSmartDefaultModels (<= 6)
-   * 4) save models
-   * -> rollback via remove on failure!
+   * - Local HTTP servers (ollama / lmstudio / magpie-local): draft discover FIRST -> pick <= 6 smart default models
+   *   -> commit ONE single atomic `save` with models already populated (zero partial records on failure/navigation).
+   * - `importLocalSource` (env var / codex API key): import on Host -> discover -> pick <= 6 smart default models -> save,
+   *   with safe revision-checked compensation on failure or mid-flow navigation (never blindly deleting on stale revision).
    */
-  const handleUseLocalSource = async (entry: LocalSourceEntry) => {
+  const executeUseLocalSource = async (entry: LocalSourceEntry) => {
     const st = currentStatus();
     if (!st || !canFullCrud() || isControllerLocked() || saving() || settingUpLocalKey()) {
       return;
@@ -933,7 +1103,7 @@ export function ModelsPage(props: {
 
     // Codex CLI OAuth-only detection (no API key): guide cleanly to ChatGPT Subscription sign-in.
     if ("source" in entry && entry.source === "codex-cli" && entry.providerId === "chatgpt-siwc") {
-      requestSwitch({ kind: "chatgpt", codexHint: true });
+      applySwitch({ kind: "chatgpt", codexHint: true });
       return;
     }
 
@@ -944,144 +1114,279 @@ export function ModelsPage(props: {
       return;
     }
 
+    const ownerController = controller;
+    const startSelectionEpoch = selectionEpoch;
+    const isStillOwned = () =>
+      !disposed && ownerController === controller && startSelectionEpoch === selectionEpoch;
+
     settingUpLocalKey.set(key);
     errorText.set("");
     editorError.set("");
     savedNotice.set("");
 
-    let createdId: string | null = null;
-    let latestRev = st.revision;
     const isServer = "source" in entry && entry.source === "server";
+    let importedCreated: WorkbenchProviderConfig | null = null;
 
     try {
-      // Step 1: Create provider (save keyless server OR importLocalSource for env/codex key)
-      let afterCreate: WorkbenchProviderStatus;
       if (isServer) {
         const protocol = def.protocol === "responses" ? "responses" : "chatCompletions";
-        afterCreate = (await controller.command({
+        const discovered = await ownerController.command({
+          operation: "discover",
+          connection: {
+            protocol,
+            baseUrl: def.baseUrl,
+            ...(def.apiKeyHeader ? { apiKeyHeader: def.apiKeyHeader } : {}),
+            ...(def.apiVersion ? { apiVersion: def.apiVersion } : {}),
+            credential: { kind: "none" },
+          },
+        });
+        if (!isStillOwned()) return;
+
+        const discoveredList = discovered.models.slice(0, MAX_DISCOVERED_MODELS);
+        if (discoveredList.length === 0) {
+          throw new Error(l("No models discovered from this local source.", "未从该本地源发现可用模型。"));
+        }
+
+        const smartPicked = pickSmartDefaultModels(
+          discoveredList,
+          canonicalPresetId(def.id),
+          Math.min(6, MAX_PERSISTED_MODELS),
+        );
+        const pickedIds =
+          smartPicked.length > 0
+            ? smartPicked
+            : discoveredList.slice(0, Math.min(6, MAX_PERSISTED_MODELS));
+        const persistedModels: EditableModel[] = pickedIds.map((id) => {
+          const params =
+            discovered.modelParameters && Object.hasOwn(discovered.modelParameters, id)
+              ? { ...discovered.modelParameters[id] }
+              : {};
+          return {
+            id,
+            enabled: true,
+            parameters: params,
+            ...(params.contextWindowTokens != null
+              ? { reportedContextWindowTokens: params.contextWindowTokens }
+              : {}),
+          };
+        });
+
+        const freshBeforeSave = currentStatus() ?? st;
+        const afterSave = (await ownerController.command({
           operation: "save",
-          expectedRevision: latestRev,
+          expectedRevision: freshBeforeSave.revision,
           authentication: "none",
           provider: {
             name: def.name,
             baseUrl: def.baseUrl,
             protocol,
             enabled: true,
-            models: [],
+            models: persistedModels,
+            ...(def.apiKeyHeader ? { apiKeyHeader: def.apiKeyHeader } : {}),
+            ...(def.apiVersion ? { apiVersion: def.apiVersion } : {}),
           },
         })) as WorkbenchProviderStatus;
-      } else {
-        const localSource = ("envVar" in entry ? entry.envVar : "codex-cli") as Extract<
-          WorkbenchProviderCommandParams,
-          { operation: "importLocalSource" }
-        >["localSource"];
-        afterCreate = (await controller.command({
-          operation: "importLocalSource",
-          expectedRevision: latestRev,
-          localSource,
-        })) as WorkbenchProviderStatus;
-      }
-      if (disposed) return;
 
-      latestRev = afterCreate.revision;
+        const existingIds = new Set(freshBeforeSave.data.map((p) => p.id));
+        const created =
+          afterSave.data.find((p) => !existingIds.has(p.id)) ??
+          afterSave.data.find(
+            (p) => canonicalPresetId(p.connection?.definitionId ?? p.id) === canonicalPresetId(def.id),
+          );
+        if (created) {
+          recordDiscoveredCandidates(created.id, discoveredList, discovered.modelParameters);
+        }
+        if (!isStillOwned()) return;
+
+        if (created) {
+          activeSelection.set({ kind: "provider", id: created.id });
+          editor = null;
+          explicitEnabledChoice = null;
+        }
+        savedNotice.set(
+          l(
+            `${def.name} enabled with ${persistedModels.length} models.`,
+            `已启用 ${def.name}（自动勾选 ${persistedModels.length} 个模型）。`,
+          ),
+        );
+        await load(false);
+        if (!isStillOwned()) return;
+        void loadLocalSources();
+        props.ctx.onModelsChanged?.();
+        if (props.ctx.onRefreshShell) {
+          try {
+            await props.ctx.onRefreshShell();
+          } catch (refreshError) {
+            if (!disposed) errorText.set(errMsg(refreshError));
+          }
+        }
+        return;
+      }
+
+      // importLocalSource path (env var / codex-cli API key — credentials stay on Host)
+      const localSource = ("envVar" in entry ? entry.envVar : "codex-cli") as Extract<
+        WorkbenchProviderCommandParams,
+        { operation: "importLocalSource" }
+      >["localSource"];
+      const afterCreate = (await ownerController.command({
+        operation: "importLocalSource",
+        expectedRevision: st.revision,
+        localSource,
+      })) as WorkbenchProviderStatus;
+
+      const latestRev = afterCreate.revision;
       const existingIds = new Set(st.data.map((p) => p.id));
       const created =
         afterCreate.data.find((p) => !existingIds.has(p.id)) ??
-        afterCreate.data.find((p) => canonicalPresetId(p.connection?.definitionId ?? p.id) === canonicalPresetId(def.id));
+        afterCreate.data.find(
+          (p) => canonicalPresetId(p.connection?.definitionId ?? p.id) === canonicalPresetId(def.id),
+        );
       if (!created) {
         throw new Error(l("Created provider was not returned by Host.", "服务未返回新创建的供应商。"));
       }
-      createdId = created.id;
+      importedCreated = created;
 
-      // Step 2: Discover available models from the created provider
-      const discovered = await controller.command({
+      // Guard against navigation/disposal mid-Use so no enabled 0-model provider is stranded.
+      if (!isStillOwned()) {
+        if (created.models.length === 0) {
+          await safeCompensateImportedProvider(ownerController, created);
+        }
+        return;
+      }
+
+      const discovered = await ownerController.command({
         operation: "discover",
-        id: createdId,
+        id: created.id,
       });
-      if (disposed) return;
+
+      if (!isStillOwned()) {
+        if (created.models.length === 0) {
+          await safeCompensateImportedProvider(ownerController, created);
+        }
+        return;
+      }
 
       const discoveredList = discovered.models.slice(0, MAX_DISCOVERED_MODELS);
       if (discoveredList.length === 0 && created.models.length === 0) {
         throw new Error(l("No models discovered from this local source.", "未从该本地源发现可用模型。"));
       }
 
-      // Step 3: Pick <= 6 smart default models
+      if (discoveredList.length > 0) {
+        recordDiscoveredCandidates(created.id, discoveredList, discovered.modelParameters);
+      }
+
       const candidatePool =
         discoveredList.length > 0 ? discoveredList : created.models.map((m) => m.id);
-      const picked = new Set(
-        pickSmartDefaultModels(candidatePool, canonicalPresetId(def.id), 6),
+      const smartPicked = pickSmartDefaultModels(
+        candidatePool,
+        canonicalPresetId(def.id),
+        Math.min(6, MAX_PERSISTED_MODELS),
       );
+      const pickedIds =
+        smartPicked.length > 0
+          ? smartPicked
+          : candidatePool.slice(0, Math.min(6, MAX_PERSISTED_MODELS));
       const existingMap = new Map(created.models.map((m) => [m.id, m]));
-      const finalModels: EditableModel[] =
-        discoveredList.length > 0
-          ? discoveredList.map((id) => {
-              const existing = existingMap.get(id);
-              const params =
-                discovered.modelParameters && Object.hasOwn(discovered.modelParameters, id)
-                  ? discovered.modelParameters[id]
-                  : existing?.parameters ?? {};
-              return {
-                ...(existing ?? {}),
-                id,
-                enabled: picked.has(id),
-                parameters: params,
-                ...(params?.contextWindowTokens != null
-                  ? { reportedContextWindowTokens: params.contextWindowTokens }
-                  : {}),
-              };
-            })
-          : created.models.map((m) => ({ ...m, enabled: picked.has(m.id) }));
+      const persistedModels: EditableModel[] = pickedIds.map((id) => {
+        const existing = existingMap.get(id);
+        const params =
+          discovered.modelParameters && Object.hasOwn(discovered.modelParameters, id)
+            ? { ...discovered.modelParameters[id] }
+            : existing?.parameters
+              ? { ...existing.parameters }
+              : {};
+        return {
+          ...(existing ?? {}),
+          id,
+          enabled: true,
+          parameters: params,
+          ...(params.contextWindowTokens != null
+            ? { reportedContextWindowTokens: params.contextWindowTokens }
+            : {}),
+        };
+      });
 
-      // Step 4: Save the selected models onto the newly created provider
       const protocol = created.protocol === "responses" ? "responses" : "chatCompletions";
-      await controller.command({
+      const buildSavePayload = (
+        rev: string,
+      ): Extract<WorkbenchProviderCommandParams, { operation: "save" | "saveAndApply" }> => ({
         operation: "save",
-        expectedRevision: latestRev,
-        authentication: isServer ? "none" : "apiKey",
+        expectedRevision: rev,
+        authentication: "apiKey",
         provider: {
-          id: createdId,
+          id: created.id,
           name: created.name,
           baseUrl: created.baseUrl,
           protocol,
           enabled: true,
-          models: finalModels,
+          models: persistedModels,
           ...(created.parameters ? { parameters: created.parameters } : {}),
           ...(created.apiKeyHeader ? { apiKeyHeader: created.apiKeyHeader } : {}),
           ...(created.apiVersion ? { apiVersion: created.apiVersion } : {}),
         },
       });
-      if (disposed) return;
 
-      activeSelection.set({ kind: "provider", id: createdId });
+      try {
+        await ownerController.command(buildSavePayload(latestRev));
+      } catch (saveError) {
+        if (isRevisionConflictError(saveError) && !ownerController.pending) {
+          const latest = await ownerController.list(false);
+          const live = latest.data.find((p) => p.id === created.id);
+          if (!live || !isUnmodifiedImportedRecord(live, created)) {
+            importedCreated = null;
+            throw saveError;
+          }
+          if (!isStillOwned()) {
+            if (created.models.length === 0) {
+              await safeCompensateImportedProvider(ownerController, created);
+            }
+            importedCreated = null;
+            return;
+          }
+          try {
+            await ownerController.command(buildSavePayload(latest.revision));
+          } catch (retryError) {
+            if (isRevisionConflictError(retryError) || ownerController.pending) {
+              importedCreated = null;
+            }
+            throw retryError;
+          }
+        } else {
+          if (ownerController.pending) {
+            importedCreated = null;
+          }
+          throw saveError;
+        }
+      }
+
+      importedCreated = null;
+      if (!isStillOwned()) return;
+
+      activeSelection.set({ kind: "provider", id: created.id });
       editor = null;
+      explicitEnabledChoice = null;
       savedNotice.set(
         l(
-          `${def.name} enabled with ${picked.size} models.`,
-          `已启用 ${def.name}（自动勾选 ${picked.size} 个模型）。`,
+          `${def.name} enabled with ${persistedModels.length} models.`,
+          `已启用 ${def.name}（自动勾选 ${persistedModels.length} 个模型）。`,
         ),
       );
       await load(false);
+      if (!isStillOwned()) return;
       void loadLocalSources();
       props.ctx.onModelsChanged?.();
       if (props.ctx.onRefreshShell) {
         try {
           await props.ctx.onRefreshShell();
         } catch (refreshError) {
-          errorText.set(errMsg(refreshError));
+          if (!disposed) errorText.set(errMsg(refreshError));
         }
       }
     } catch (error) {
-      // Step 5: Atomic rollback — remove partially created provider on failure
-      if (createdId && !disposed) {
-        try {
-          await controller.command({
-            operation: "remove",
-            id: createdId,
-            expectedRevision: latestRev,
-          });
-        } catch {
-          // Best-effort rollback; surface original error below.
-        }
+      if (importedCreated && !ownerController.pending && !isRevisionConflictError(error)) {
+        await safeCompensateImportedProvider(ownerController, importedCreated);
+      }
+      if (!disposed) {
         await load(false);
       }
       if (!disposed) {
@@ -1100,11 +1405,10 @@ export function ModelsPage(props: {
     }
   };
 
-  const handleDuplicateInstance = async () => {
+  const executeDuplicateInstance = async (providerId: string) => {
     const st = currentStatus();
-    const sel = activeSelection();
-    if (!st || !editor || sel?.kind !== "provider") return;
-    const saved = st.data.find((p) => p.id === sel.id);
+    if (!st) return;
+    const saved = st.data.find((p) => p.id === providerId);
     if (!saved) return;
     const draft = duplicateProviderDraft(
       saved,
@@ -1115,6 +1419,8 @@ export function ModelsPage(props: {
     const defId = saved.connection?.definitionId ?? saved.id;
 
     if (auth === "none") {
+      const startController = controller;
+      const startSelectionEpoch = selectionEpoch;
       const ok = await runProviderCommand(
         {
           operation: "save",
@@ -1124,11 +1430,15 @@ export function ModelsPage(props: {
         },
         l("Duplicated provider instance.", "已复制供应商实例。"),
         async (res) => {
+          if (disposed || startController !== controller || startSelectionEpoch !== selectionEpoch) {
+            return;
+          }
           const updated = res as WorkbenchProviderStatus;
           const oldIds = new Set(st.data.map((p) => p.id));
           const created = updated.data.find((p) => !oldIds.has(p.id));
           if (created) {
             editor = null;
+            explicitEnabledChoice = null;
             activeSelection.set({ kind: "provider", id: created.id });
           }
           savedNotice.set(l("Duplicated provider instance.", "已复制供应商实例。"));
@@ -1141,7 +1451,7 @@ export function ModelsPage(props: {
 
     // API-key providers require a key before Host allows saving a brand-new instance:
     // open the prefilled clone draft directly in the detail pane.
-    requestSwitch({ kind: "clone", draft, auth, defId });
+    applySwitch({ kind: "clone", draft, auth, defId });
   };
 
   const handleAddCustomSubmit = async (payload: {
@@ -1151,6 +1461,8 @@ export function ModelsPage(props: {
   }): Promise<boolean> => {
     const st = currentStatus();
     if (!st || !canFullCrud() || isControllerLocked()) return false;
+    const startController = controller;
+    const startSelectionEpoch = selectionEpoch;
     let createdId: string | undefined;
     const ok = await runProviderCommand(
       {
@@ -1162,12 +1474,16 @@ export function ModelsPage(props: {
       },
       l("Custom provider added.", "已添加自定义供应商。"),
       async (res) => {
+        if (disposed || startController !== controller || startSelectionEpoch !== selectionEpoch) {
+          return;
+        }
         const updated = res as WorkbenchProviderStatus;
         const oldIds = new Set(st.data.map((p) => p.id));
         createdId =
           updated.data.find((p) => !oldIds.has(p.id))?.id ??
           updated.data.find((p) => p.name === payload.draft.name)?.id;
         editor = null;
+        explicitEnabledChoice = null;
         if (createdId) activeSelection.set({ kind: "provider", id: createdId });
         savedNotice.set(l("Custom provider added.", "已添加自定义供应商。"));
         await load(false);
@@ -1213,8 +1529,10 @@ export function ModelsPage(props: {
     }
   };
 
+  const hasDirtyEditor = () => Boolean(editor && (editor.dirty || secretInput().length > 0));
+
   const requestSwitch = (next: SwitchTarget) => {
-    if (editor?.dirty) {
+    if (hasDirtyEditor()) {
       hidePreview();
       stagedSwitchTarget = next;
       pendingSwitchTarget.set(next);
@@ -1224,12 +1542,46 @@ export function ModelsPage(props: {
   };
 
   const applySwitch = (next: SwitchTarget) => {
+    if (next.kind === "addCustom") {
+      hidePreview();
+      if (hasDirtyEditor()) {
+        editor?.discard();
+        explicitEnabledChoice = null;
+        clearTransientSecret();
+        bumpEditor();
+      }
+      addCustomOpen.set(true);
+      return;
+    }
+    if (next.kind === "localUse") {
+      hidePreview();
+      if (hasDirtyEditor()) {
+        editor?.discard();
+        explicitEnabledChoice = null;
+        clearTransientSecret();
+        bumpEditor();
+      }
+      void executeUseLocalSource(next.entry);
+      return;
+    }
+    if (next.kind === "duplicate") {
+      hidePreview();
+      if (hasDirtyEditor()) {
+        editor?.discard();
+        explicitEnabledChoice = null;
+        clearTransientSecret();
+        bumpEditor();
+      }
+      void executeDuplicateInstance(next.providerId);
+      return;
+    }
     selectionEpoch += 1;
     probeEpoch += 1;
     probing.set(false);
     probingModelId.set(null);
     const st = currentStatus();
     clearTransientSecret();
+    explicitEnabledChoice = null;
     errorText.set("");
     probeError.set("");
     savedNotice.set("");
@@ -1271,7 +1623,10 @@ export function ModelsPage(props: {
         activeSelection.set({ kind: "chatgpt" });
         bumpEditor();
       } else {
-        openProviderEditor(found, st.revision, { isNew: false });
+        openProviderEditor(found, st.revision, {
+          isNew: false,
+          prefillKey: next.prefillKey,
+        });
       }
     }
   };
@@ -1498,17 +1853,18 @@ export function ModelsPage(props: {
           );
           const matchedDef = findDefinitionFor(fresh.definitions, guessedId);
           if (matchedConfigured) {
-            openProviderEditor(matchedConfigured, fresh.revision, {
-              isNew: false,
+            requestSwitch({
+              kind: "provider",
+              id: matchedConfigured.id,
               prefillKey: rawKey,
             });
           } else if (matchedDef) {
-            openProviderEditor(matchedDef, fresh.revision, {
-              isNew: true,
+            requestSwitch({
+              kind: "preset",
+              def: matchedDef,
               prefillKey: rawKey,
             });
           }
-          quickPasteKey.set("");
         };
 
         return (
@@ -1593,10 +1949,7 @@ export function ModelsPage(props: {
               testID="settings.models.addProvider"
               accessibilityLabel={l("Add Custom Provider", "添加自定义供应商")}
               disabled={!canFullCrud() || isControllerLocked() || saving() || !currentStatus()}
-              onPress={() => {
-                hidePreview();
-                addCustomOpen.set(true);
-              }}
+              onPress={() => requestSwitch({ kind: "addCustom" })}
             >
               <Icon icon={Plus} size={14} class={iconClassFor(colorScheme(), "default")} />
             </Button>
@@ -1778,7 +2131,7 @@ export function ModelsPage(props: {
                           useLabel={isCodexOauth ? l("Sign in", "登录") : l("Use", "使用")}
                           busy={settingUpLocalKey() === key}
                           disabled={!canFullCrud() || isControllerLocked() || saving() || Boolean(settingUpLocalKey())}
-                          onUse={() => void handleUseLocalSource(entry)}
+                          onUse={() => requestSwitch({ kind: "localUse", entry })}
                         />
                       );
                     })}
@@ -1943,9 +2296,10 @@ export function ModelsPage(props: {
             };
             const combinedError = () => editorError() || probeError();
 
-            // Frozen model order (using pure helper from client-ts)
-            const frozenIds = computeFrozenModelOrder(ed.draft.models, frozenOrderSnapshot);
-            const byId = new Map(ed.draft.models.map((m) => [m.id, m]));
+            // Merged searchable list (persisted models <= 64 + transient discovered candidates <= 512) with frozen sort order
+            const allModels = getMergedModels(ed, providerKey);
+            const frozenIds = computeFrozenModelOrder(allModels, frozenOrderSnapshot);
+            const byId = new Map(allModels.map((m) => [m.id, m]));
             const orderedModels = frozenIds
               .map((id) => byId.get(id))
               .filter((m): m is EditableModel => Boolean(m));
@@ -1959,15 +2313,108 @@ export function ModelsPage(props: {
             };
             const enabledCount = ed.draft.models.filter((m) => m.enabled !== false).length;
 
+            const handleToggleModel = (model: EditableModel) => {
+              if (fieldsDisabled) return;
+              editorError.set("");
+              const existingIdx = ed.draft.models.findIndex((row) => row.id === model.id);
+              if (existingIdx >= 0) {
+                const existing = ed.draft.models[existingIdx];
+                if (existing.enabled !== false && canDropTransientOnDisable(existing, providerKey)) {
+                  ed.changeModel(model.id, "remove");
+                } else {
+                  ed.changeModel(model.id, "toggle");
+                }
+              } else {
+                if (ed.draft.models.length >= MAX_PERSISTED_MODELS) {
+                  editorError.set(
+                    l(
+                      `Maximum of ${MAX_PERSISTED_MODELS} saved models per provider reached. Turn off or remove unused models first.`,
+                      `每个供应商最多保存 ${MAX_PERSISTED_MODELS} 个模型，请先关闭或移除不需要的模型。`,
+                    ),
+                  );
+                  return;
+                }
+                ed.put({ ...model, enabled: true });
+              }
+              bumpEditor();
+              maybeAutoSaveModels();
+            };
+
             const handleBulkToggle = (mode: "selectAll" | "invert") => {
               if (fieldsDisabled) return;
-              const visibleIdSet = new Set(getVisibleModels().map((m) => m.id));
-              ed.draft.models = applyScopedBulkToggle(
-                ed.draft.models,
-                visibleIdSet,
-                mode,
-                MAX_ENABLED_MODELS,
-              );
+              const visibleModels = getVisibleModels();
+              if (visibleModels.length === 0) return;
+              editorError.set("");
+              const visibleIdSet = new Set(visibleModels.map((m) => m.id));
+              const persistedById = new Map(ed.draft.models.map((m) => [m.id, { ...m }]));
+              let capacityCapped = false;
+
+              if (mode === "selectAll") {
+                for (const m of visibleModels) {
+                  const existing = persistedById.get(m.id);
+                  if (existing && existing.enabled === false) {
+                    existing.enabled = true;
+                  }
+                }
+                for (const m of visibleModels) {
+                  if (persistedById.has(m.id)) continue;
+                  if (persistedById.size >= MAX_PERSISTED_MODELS) {
+                    capacityCapped = true;
+                    break;
+                  }
+                  persistedById.set(m.id, { ...m, enabled: true });
+                }
+              } else {
+                const wasEnabled = new Set(
+                  visibleModels.filter((m) => m.enabled !== false).map((m) => m.id),
+                );
+                for (const id of visibleIdSet) {
+                  if (!wasEnabled.has(id)) continue;
+                  const existing = persistedById.get(id);
+                  if (!existing) continue;
+                  if (canDropTransientOnDisable(existing, providerKey)) {
+                    persistedById.delete(id);
+                  } else {
+                    existing.enabled = false;
+                  }
+                }
+                for (const m of visibleModels) {
+                  if (wasEnabled.has(m.id)) continue;
+                  const existing = persistedById.get(m.id);
+                  if (existing) {
+                    existing.enabled = true;
+                  }
+                }
+                for (const m of visibleModels) {
+                  if (wasEnabled.has(m.id) || persistedById.has(m.id)) continue;
+                  if (persistedById.size >= MAX_PERSISTED_MODELS) {
+                    capacityCapped = true;
+                    break;
+                  }
+                  persistedById.set(m.id, { ...m, enabled: true });
+                }
+              }
+
+              const nextPersisted: EditableModel[] = [];
+              for (const orig of ed.draft.models) {
+                const updated = persistedById.get(orig.id);
+                if (updated) {
+                  nextPersisted.push(updated);
+                  persistedById.delete(orig.id);
+                }
+              }
+              for (const added of persistedById.values()) {
+                nextPersisted.push(added);
+              }
+              ed.draft.models = nextPersisted;
+              if (capacityCapped) {
+                editorError.set(
+                  l(
+                    `Saved up to the ${MAX_PERSISTED_MODELS}-model limit per provider.`,
+                    `已达到每个供应商 ${MAX_PERSISTED_MODELS} 个模型的保存上限。`,
+                  ),
+                );
+              }
               bumpEditor();
               maybeAutoSaveModels();
             };
@@ -1978,13 +2425,24 @@ export function ModelsPage(props: {
                 discoveryEpoch += 1;
                 discovering.set(false);
               }
+              const connectionDirtyBeforeToggle = hasUnsavedConnectionEdits(
+                ed,
+                savedProvider,
+                secretInput(),
+                { ignoreEnabled: true },
+              );
+              const modelsDirtyBeforeToggle = Boolean(
+                savedProvider &&
+                  JSON.stringify(ed.draft.models) !== JSON.stringify(savedProvider.models),
+              );
+              explicitEnabledChoice = checked;
               ed.draft.enabled = checked;
               bumpEditor();
-              // For a saved provider without unsaved credential/connection edits and without default conflict, persist immediately.
+              // Only auto-save Enable toggle when the connection & models baseline is completely clean and no default conflict exists.
               if (
                 savedProvider &&
-                secretInput().length === 0 &&
-                !ed.credentialsChanged &&
+                !connectionDirtyBeforeToggle &&
+                !modelsDirtyBeforeToggle &&
                 !conflictsWithDefault(ed, st) &&
                 writable &&
                 !locked &&
@@ -2118,6 +2576,10 @@ export function ModelsPage(props: {
                   onSecretChange={(val) => {
                     if (revealedKey() || revealingKey()) hidePreview();
                     if (val.length === 0 && draftKeyVisible()) draftKeyVisible.set(false);
+                    if (val.trim().length > 0 && ed.authentication !== "apiKey") {
+                      ed.authentication = "apiKey";
+                      bumpEditor();
+                    }
                     ed.credentialsChanged = val.length > 0;
                     secretInput.set(val);
                   }}
@@ -2131,13 +2593,18 @@ export function ModelsPage(props: {
                     discoveryEpoch += 1;
                     discovering.set(false);
                     ed.discard();
+                    explicitEnabledChoice = null;
                     editorError.set("");
                     probeError.set("");
                     clearTransientSecret();
                     bumpEditor();
                   }}
                   onSave={() => void saveCurrentProvider()}
-                  onDuplicate={() => void handleDuplicateInstance()}
+                  onDuplicate={() => {
+                    if (sel.kind === "provider") {
+                      requestSwitch({ kind: "duplicate", providerId: sel.id });
+                    }
+                  }}
                   onDeleteProvider={() => {
                     hidePreview();
                     stagedDeleteMode = "remove";
@@ -2207,48 +2674,49 @@ export function ModelsPage(props: {
                       </Button>
                     </View>
 
-                    {/* Subbar + Models List (fine-grained reactive on modelSearch so typing never blurs search input) */}
+                    {/* Subbar (stable across search keystrokes so bulk buttons never remount while filtering) */}
+                    <View
+                      testID="settings.models.modelsSubbar"
+                      class="flex-row items-center justify-between gap-2"
+                    >
+                      <Text
+                        testID="settings.models.modelCountSummary"
+                        class="text-[11px] text-muted-foreground"
+                      >
+                        {l(
+                          `${enabledCount} / ${allModels.length} enabled (cap ${MAX_PERSISTED_MODELS})`,
+                          `已启用 ${enabledCount} / ${allModels.length}（上限 ${MAX_PERSISTED_MODELS}）`,
+                        )}
+                      </Text>
+                      <View class="flex-row items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          testID="settings.models.bulkSelectAll"
+                          disabled={fieldsDisabled || allModels.length === 0}
+                          onPress={() => handleBulkToggle("selectAll")}
+                        >
+                          {l("Select all", "全选")}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          testID="settings.models.bulkInvert"
+                          disabled={fieldsDisabled || allModels.length === 0}
+                          onPress={() => handleBulkToggle("invert")}
+                        >
+                          {l("Invert", "反选")}
+                        </Button>
+                      </View>
+                    </View>
+
+                    <Separator />
+
+                    {/* Models List (fine-grained reactive on modelSearch so typing never blurs search input) */}
                     {() => {
                       const visibleModels = getVisibleModels();
                       return (
                         <View class="gap-2">
-                          <View
-                            testID="settings.models.modelsSubbar"
-                            class="flex-row items-center justify-between gap-2"
-                          >
-                            <Text
-                              testID="settings.models.modelCountSummary"
-                              class="text-[11px] text-muted-foreground"
-                            >
-                              {l(
-                                `${enabledCount} / ${ed.draft.models.length} enabled (cap ${MAX_ENABLED_MODELS})`,
-                                `已启用 ${enabledCount} / ${ed.draft.models.length}（上限 ${MAX_ENABLED_MODELS}）`,
-                              )}
-                            </Text>
-                            <View class="flex-row items-center gap-1">
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                testID="settings.models.bulkSelectAll"
-                                disabled={fieldsDisabled || visibleModels.length === 0}
-                                onPress={() => handleBulkToggle("selectAll")}
-                              >
-                                {l("Select all", "全选")}
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                testID="settings.models.bulkInvert"
-                                disabled={fieldsDisabled || visibleModels.length === 0}
-                                onPress={() => handleBulkToggle("invert")}
-                              >
-                                {l("Invert", "反选")}
-                              </Button>
-                            </View>
-                          </View>
-
-                          <Separator />
-
                           {visibleModels.length === 0 ? (
                             <Text class="text-xs py-2 text-muted-foreground">
                               {modelSearch()
@@ -2267,14 +2735,14 @@ export function ModelsPage(props: {
                                   testResult={modelProbeResults()[m.id] ?? null}
                                   canTest={!isNew && !isDirty() && !probing() && !locked}
                                   onTest={() => void handleProbe(m.id)}
-                                  onToggle={() => {
-                                    ed.changeModel(m.id, "toggle");
-                                    bumpEditor();
-                                    maybeAutoSaveModels();
-                                  }}
+                                  onToggle={() => handleToggleModel(m)}
                                   onEdit={() => {
                                     hidePreview();
-                                    modelEditorTarget.set({ model: { ...m }, previousId: m.id });
+                                    const isPersisted = ed.draft.models.some((row) => row.id === m.id);
+                                    modelEditorTarget.set({
+                                      model: { ...m },
+                                      ...(isPersisted ? { previousId: m.id } : {}),
+                                    });
                                   }}
                                 />
                               ))}
@@ -2337,6 +2805,10 @@ export function ModelsPage(props: {
         }}
         onRemove={(id) => {
           if (!editor) return;
+          if (!editor.draft.models.some((m) => m.id === id)) {
+            modelEditorTarget.set(null);
+            return;
+          }
           editor.changeModel(id, "remove");
           bumpEditor();
           modelEditorTarget.set(null);
@@ -2347,12 +2819,25 @@ export function ModelsPage(props: {
             const sel = activeSelection();
             const key =
               sel?.kind === "provider" ? sel.id : sel?.kind === "preset" ? sel.defId : "draft";
-            if (!previousId) {
+            const isPersisted =
+              previousId !== undefined && editor.draft.models.some((m) => m.id === previousId);
+            if (!isPersisted && editor.draft.models.length >= MAX_PERSISTED_MODELS) {
+              editorError.set(
+                l(
+                  `Maximum of ${MAX_PERSISTED_MODELS} saved models per provider reached. Turn off or remove unused models first.`,
+                  `每个供应商最多保存 ${MAX_PERSISTED_MODELS} 个模型，请先关闭或移除不需要的模型。`,
+                ),
+              );
+              modelEditorTarget.set(null);
+              return;
+            }
+            if (!isPersisted && !discoveredIdsByProvider.get(key)?.has(validated.id)) {
               const set = manualModelIdsByProvider.get(key) ?? new Set<string>();
               set.add(validated.id);
               manualModelIdsByProvider.set(key, set);
             }
-            editor.put(validated, previousId);
+            editor.put(validated, isPersisted ? previousId : undefined);
+            appendToFrozenOrder([validated.id]);
             bumpEditor();
             modelEditorTarget.set(null);
             maybeAutoSaveModels();
@@ -2367,7 +2852,9 @@ export function ModelsPage(props: {
       <AlertDialog
         open={pendingSwitchTarget() !== null}
         onOpenChange={(ev) => {
-          if (!ev.open) pendingSwitchTarget.set(null);
+          if (!ev.open) {
+            pendingSwitchTarget.set(null);
+          }
         }}
       >
         <AlertDialogContent testID="settings.models.dirtySwitchDialog">
@@ -2378,7 +2865,13 @@ export function ModelsPage(props: {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onPress={() => pendingSwitchTarget.set(null)}>
+            <AlertDialogCancel
+              testID="settings.models.dirtySwitchCancel"
+              onPress={() => {
+                stagedSwitchTarget = null;
+                pendingSwitchTarget.set(null);
+              }}
+            >
               {tr("Stay")}
             </AlertDialogCancel>
             <AlertDialogAction

@@ -663,7 +663,9 @@ export function ProviderConnectionEditor(props: {
                   />
                 }
               />
-              {renderApiKeyBlock(l("Azure API Key", "Azure API 密钥"))}
+              {ed.authentication === "apiKey"
+                ? renderApiKeyBlock(l("Azure API Key", "Azure API 密钥"))
+                : null}
               <SettingsRow
                 divider
                 testID="settings.models.azureVersionRow"

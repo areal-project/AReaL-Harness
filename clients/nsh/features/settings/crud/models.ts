@@ -234,6 +234,9 @@ export class ProviderEditor {
     const index =
       previousId === undefined ? rows.length : rows.findIndex((m) => m.id === previousId);
     requireValue(index >= 0);
+    if (previousId === undefined) {
+      requireValue(rows.length < 64, "A provider can save at most 64 models");
+    }
     rows[index] = editModel(
       model,
       rows.filter((_, i) => i !== index),
@@ -310,6 +313,7 @@ export class ModelsController extends CrudSession {
           ["chatCompletions", "responses"].includes(p.protocol),
         "Invalid provider endpoint",
       );
+      requireValue(p.models.length <= 64, "A provider can save at most 64 models");
       requireValue(!(input.authentication === "none" && input.apiKey !== undefined));
       input = {
         ...input,
