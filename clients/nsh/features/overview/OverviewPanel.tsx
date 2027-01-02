@@ -5,8 +5,6 @@ import {
   Activity,
   ArrowRight,
   CalendarClock,
-  ChevronDown,
-  ChevronUp,
   FileText,
   Folder,
   GitBranch,
@@ -54,55 +52,39 @@ export type OverviewTitlebarTriggerProps = {
 };
 
 /**
- * Compact, calm titlebar trigger placed immediately left of the Right Workbench toggle.
- * Keeps titlebar chrome quiet (icon + "Overview" + subtle chevron, plus subtle attention
- * dot when Swarm or scheduled findings need attention while closed) — diff stats and live
- * counts stay inside the anchored Overview popover.
+ * Compact, icon-only titlebar trigger placed immediately left of the Right Workbench toggle.
+ * Matches the visual weight, square hit target, and hover surface of adjacent titlebar icons,
+ * with a tucked status dot when Swarm or scheduled findings need attention while closed.
  */
 export function OverviewTitlebarTrigger(props: OverviewTitlebarTriggerProps) {
   cleanup(() => props.anchorRef?.(undefined));
   return (
-    <View ref={(node) => props.anchorRef?.(node)} class="shrink-0">
-      <BaseButton
+    <View ref={(node) => props.anchorRef?.(node)} class="relative shrink-0">
+      <Button
+        variant="ghost"
+        size="sm"
+        iconOnly
+        class="w-7 h-7"
         testID="overview.toggle"
         selected={props.open()}
         accessibilityLabel={tr("Overview")}
         tooltip={<Tooltip>{`${tr("Overview")} (⌘⌥O)`}</Tooltip>}
         onPress={props.onToggle}
-        class={
-          props.open()
-            ? "h-7 px-2 flex-row items-center gap-1.5 rounded-(--radius-nav) bg-nav-selected hover:bg-nav-selected-hover focus-visible:border focus-visible:border-foreground"
-            : "h-7 px-2 flex-row items-center gap-1.5 rounded-(--radius-nav) hover:bg-nav-hover focus-visible:border focus-visible:border-foreground"
-        }
       >
-        {() =>
-          props.showAttentionDot() ? (
-            <View
-              testID="overview.toggle.attention"
-              class="size-1.5 rounded-full bg-warning shrink-0"
-            />
-          ) : null
-        }
         <Icon
           icon={FileText}
-          size={14}
+          size={15}
           class={iconClassFor(colorScheme(), props.open() ? "default" : "muted")}
         />
-        <Text
-          class={
-            props.open()
-              ? "text-[12.5px] font-medium text-foreground"
-              : "text-[12.5px] font-medium text-muted-foreground"
-          }
-        >
-          {tr("Overview")}
-        </Text>
-        <Icon
-          icon={props.open() ? ChevronUp : ChevronDown}
-          size={11}
-          class={iconClassFor(colorScheme(), "muted")}
-        />
-      </BaseButton>
+      </Button>
+      {() =>
+        props.showAttentionDot() ? (
+          <View
+            testID="overview.toggle.attention"
+            class="absolute top-1 right-1 size-1.5 rounded-full bg-warning pointer-events-none"
+          />
+        ) : null
+      }
     </View>
   );
 }

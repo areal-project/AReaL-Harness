@@ -232,6 +232,7 @@ import {
 import {
   BREAKPOINTS,
   SIDEBAR_BACKDROP,
+  SUBTLE_COLOR_TRANSITION,
   TITLE_BAR_HEIGHT,
   iconClassFor,
   sidebarSurfaceTint,
@@ -3316,33 +3317,20 @@ export function AppShell(props: AppShellProps) {
         ) : (
           <View
             testID="sidebar.footer"
-            style={{
-              height: 44,
-              borderTopWidth: 1,
-              borderColor: surfacePalette(colorScheme()).border,
-              paddingLeft: 8,
-              paddingRight: 8,
-              justifyContent: "center",
-            }}
+            class="shrink-0 px-2 pb-2.5"
           >
+            <View class="h-px mx-1 mb-2 bg-border" />
             <BaseButton
               testID="surface.settings"
               accessibilityLabel={tr("Settings")}
               onPress={() => void openSurface("settings")}
-              class="flex-row items-center gap-2 h-[30px] rounded-(--radius-nav) px-2.5 hover:bg-nav-hover"
+              class={`flex-row items-center gap-2 h-8 rounded-(--radius-nav) px-2.5 hover:bg-nav-hover ${SUBTLE_COLOR_TRANSITION}`}
               classList={{ "opacity-65": settingsSurfaceUnavailable() }}
             >
               <Icon icon={Settings} size={15} class={iconClassFor(colorScheme(), "muted")} />
-              <Text
-                style={{
-                  flex: 1,
-                  fontSize: 13,
-                  color: surfacePalette(colorScheme()).text,
-                  numberOfLines: 1,
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {tr("Settings")}</Text>
+              <Text class="flex-1 text-[13px] text-foreground truncate">
+                {tr("Settings")}
+              </Text>
             </BaseButton>
           </View>
         )}
@@ -3566,6 +3554,7 @@ export function AppShell(props: AppShellProps) {
                     variant="ghost"
                     size="sm"
                     iconOnly
+                    class="w-7 h-7"
                     testID="workspace.more"
                     accessibilityLabel={tr("More options")}
                     tooltip={<Tooltip>{tr("More")}</Tooltip>}

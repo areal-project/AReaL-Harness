@@ -257,7 +257,7 @@ export function Sidebar(props: {
         role="group"
         accessibilityLabel={g.name}
         testID={"sidebar.project/" + encodeURIComponent(id)}
-        style={{ gap: 2 }}
+        class="gap-0.5"
         onKeyDown={(e) => {
           if (e.key === "ArrowLeft" || e.key === "ArrowRight") collapse(id, e.key === "ArrowLeft");
         }}
@@ -416,9 +416,9 @@ export function Sidebar(props: {
             testID={"sidebar.more/" + encodeURIComponent(id)}
             accessibilityLabel={tr("Show more")}
             onPress={() => expand(id, limit + batch)}
-            class={`flex-row items-center rounded-(--radius-nav) px-2 hover:bg-nav-hover h-[26px] ml-3 ${SUBTLE_COLOR_TRANSITION}`}
+            class={`flex-row items-center rounded-(--radius-nav) px-2 hover:bg-nav-hover h-6 ml-2.5 ${SUBTLE_COLOR_TRANSITION}`}
           >
-            <Text style={{ fontSize: 12, color: palette.muted }}>{tr("Show more")}</Text>
+            <Text class="text-xs text-muted-foreground">{tr("Show more")}</Text>
           </BaseButton>
         )}
       </View>
@@ -583,17 +583,7 @@ export function Sidebar(props: {
       </TitleBar>
 
       {/* 品牌行与紧凑图标工具（Filter/Sort + Search） */}
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          paddingLeft: 12,
-          paddingRight: 10,
-          paddingTop: 2,
-          paddingBottom: 6,
-          gap: 2,
-        }}
-      >
+      <View class="flex-row items-center pl-3 pr-2.5 pt-0.5 pb-2.5 gap-0.5">
         <Text
           style={{
             flex: 1,
@@ -674,14 +664,7 @@ export function Sidebar(props: {
       </View>
 
       {/* 主操作与顶部应用级入口（New conversation / Tasks） */}
-      <View
-        style={{
-          paddingLeft: 8,
-          paddingRight: 8,
-          paddingBottom: 8,
-          gap: 2,
-        }}
-      >
+      <View class="px-2 pb-3 gap-0.5">
         <BaseButton
           testID="sidebar.newConversation"
           accessibilityLabel={tr("New conversation")}
@@ -783,16 +766,7 @@ export function Sidebar(props: {
       }
 
       {/* 项目分区标题与打开项目入口（1:1 对齐 Electron 侧栏） */}
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          paddingLeft: 12,
-          paddingRight: 8,
-          paddingTop: 2,
-          paddingBottom: 4,
-        }}
-      >
+      <View class="flex-row items-center pl-3 pr-2 pt-1.5 pb-1.5">
         <Text
           style={{
             flex: 1,
@@ -822,10 +796,10 @@ export function Sidebar(props: {
       {/* 可滚动项目 / 会话树 */}
       <Scroll
         testID="sidebar.projects"
-        style={{ flex: 1, minHeight: 0, overflow: "hidden", paddingLeft: 8, paddingRight: 8,
-          marginBottom: tokens.spacing.xs, borderBottomWidth: 1, borderColor: surfacePalette(colorScheme()).border }}
+        fadingEdgeLength={EDGE_FADE}
+        class="flex-1 min-h-0 overflow-hidden px-2"
       >
-        <View style={{ gap: tokens.spacing.sm, paddingBottom: tokens.spacing.sm }}>
+        <View class="gap-4 pt-0.5 pb-6">
           {() => {
             const visibleGroups = props.groups.filter((g) => !g.hidden);
             if (visibleGroups.length === 0 && props.onAddProject) {
