@@ -6056,3 +6056,6 @@ fn provider_discovery_translation_is_a_supported_probe() {
     serde_json::from_value::<areal_protocol::host::WorkbenchProviderCommandParams>(request)
         .unwrap();
 }
+
+#[path = "provider_rpc_tests.rs"]
+mod provider_rpc_tests;
