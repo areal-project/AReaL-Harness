@@ -4640,7 +4640,11 @@ impl Host {
     }
     async fn stop_host_new(&self, input: Stop) -> Result<Value> {
         self.verify_epoch()?;
-        self.preflight_fences()?;
+        // A current executor may itself be holding start.lock. IfIdle rejects it
+        // below and cancel waits for the project gates before checking locks.
+        if !self.stop_admission.busy() {
+            self.preflight_fences()?;
+        }
         self.isolate_deleted()?;
         // 查询失败必须留在准入之前，否则未结算的停机回执会阻断后续请求。
         let swarm_busy =
@@ -4732,7 +4736,17 @@ impl Host {
             eprintln!("Host stop preparation: acquiring project gate {id}");
             guards.push(self.gate(id)?.write_owned().await);
         }
-        self.preflight_fences()?;
+        if let Err(cause) = self.preflight_fences() {
+            receipt
+                .as_object_mut()
+                .unwrap()
+                .remove("preparationPending");
+            receipt["state"] = json!(ReceiptState::Blocked);
+            receipt["hostBlocked"] = json!(true);
+            receipt["message"] = json!("Host cannot verify exclusive resource ownership");
+            self.save_host_refusal(&input.request_id, &digest, &receipt, Value::Null)?;
+            return Err(cause);
+        }
         let mut services = Vec::new();
         for id in ids {
             eprintln!("Host stop preparation: reading service {id}");
@@ -4748,6 +4762,11 @@ impl Host {
             };
             eprintln!("Host stop preparation: service read {id}");
             if let Some(service) = service {
+                if service.state == State::Stopped && self.slots.borrow()[&id].writer.is_some() {
+                    receipt["state"] = json!(ReceiptState::SettlementIncomplete);
+                    self.save_host_stop(&input.request_id, &digest, &receipt)?;
+                    return Ok(receipt);
+                }
                 if service.state != State::Stopped {
                     receipt["projects"].as_array_mut().unwrap().push(json!({"projectId":id,"serviceId":instance,"serviceGeneration":service.identity.generation,"requestId":uuid::Uuid::new_v4().to_string(),"dispatch":"notStarted"}));
                     services.push(service);

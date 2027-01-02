@@ -1696,9 +1696,12 @@ async fn refresh_stop_lost_response_reports_failure_without_retry() {
                 "stopping",
                 "{result:?}"
             );
+            assert_eq!(fixture.stops.borrow().len(),1);
             let original=fixture.stops.borrow()[0].clone();
             let pending=host.receipt(&original).unwrap().unwrap().receipt;
             assert_eq!(pending["state"],"admissionUnknown");
+            assert_eq!(pending["requestId"],original);
+            assert_eq!(pending["projectId"],"project");
             // 只有 WorkerExit::Failed 才会让连接管理器保存准备错误并唤醒刷新调用方。
             assert_eq!(
                 result
