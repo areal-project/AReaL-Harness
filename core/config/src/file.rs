@@ -397,7 +397,7 @@ fn walk(
             "model",
             "providers",
             _,
-            "name" | "enabled" | "models" | "parameters"
+            "name" | "enabled" | "models" | "parameters" | "api_key_header" | "api_version"
         ]
     ) {
         return Ok(());

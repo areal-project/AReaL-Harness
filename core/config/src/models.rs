@@ -106,6 +106,21 @@ pub struct ModelConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reported_context_window_tokens: Option<usize>,
 }
+/// Absence keeps the OpenAI Bearer default. Arbitrary header names are not allowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ApiKeyHeader {
+    ApiKey,
+}
+
+pub fn valid_api_version(version: &str) -> bool {
+    !version.is_empty()
+        && version.len() <= 64
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderConfig {
@@ -117,6 +132,10 @@ pub struct ProviderConfig {
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_env: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_header: Option<ApiKeyHeader>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_version: Option<String>,
     #[serde(default)]
     pub models: Vec<ModelConfig>,
     #[serde(default)]
@@ -196,6 +215,8 @@ impl ModelConfiguration {
                 protocol: ModelProtocolConfig::ChatCompletions,
                 enabled: true,
                 api_key_env,
+                api_key_header: None,
+                api_version: None,
                 parameters: Default::default(),
                 models: vec![model],
             });
@@ -252,6 +273,13 @@ fn validate(data: &[ProviderConfig], default: Option<&ModelRef>, at: &ConfigSour
                     source: at.clone(),
                 },
             )?;
+        }
+        if provider
+            .api_version
+            .as_deref()
+            .is_some_and(|version| !valid_api_version(version))
+        {
+            return Err(invalid(at, "invalid API version"));
         }
         if !text_ok(&provider.name, 128) || provider.models.len() > 64 {
             return Err(invalid(at, "invalid provider name or model capacity"));
@@ -336,6 +364,8 @@ pub(crate) fn parse_catalog(
         let mut raw = file::json_value(item, |key| match key {
             "display_name" => "displayName",
             "api_key_env" => "apiKeyEnv",
+            "api_key_header" => "apiKeyHeader",
+            "api_version" => "apiVersion",
             "max_output_tokens" => "maxOutputTokens",
             "context_window_tokens" => "contextWindowTokens",
             "reported_context_window_tokens" => "reportedContextWindowTokens",
@@ -608,10 +638,16 @@ fn render(layer: &file::FileLayer, update: &ModelConfigurationUpdate) -> String 
             }),
         );
         table.insert("enabled", toml_edit::value(provider.enabled));
-        if let Some(name) = &provider.api_key_env {
-            table.insert("api_key_env", toml_edit::value(name));
-        } else {
-            table.remove("api_key_env");
+        for (field, value) in [
+            ("api_key_env", provider.api_key_env.as_deref()),
+            ("api_key_header", provider.api_key_header.map(|_| "api-key")),
+            ("api_version", provider.api_version.as_deref()),
+        ] {
+            if let Some(value) = value {
+                table.insert(field, toml_edit::value(value));
+            } else {
+                table.remove(field);
+            }
         }
         table.insert("models", Item::Value(toml_value(json!(provider.models))));
         table.insert(

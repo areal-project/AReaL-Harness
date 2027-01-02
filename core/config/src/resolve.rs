@@ -1037,6 +1037,9 @@ pub(crate) fn load_mode(
             .find(|entry| entry.id == provider)
             .and_then(|entry| entry.models.iter().find(|model| model.id == name.value))
     });
+    let selected_provider = catalog.iter().find(|p| p.id == provider);
+    let api_key_header = selected_provider.and_then(|p| p.api_key_header);
+    let api_version = selected_provider.and_then(|p| p.api_version.clone());
     let selected_capabilities = selected_model.and_then(|model| model.capabilities.clone());
     let reported_context_window_tokens =
         selected_model.and_then(|model| model.reported_context_window_tokens);
@@ -1251,6 +1254,8 @@ pub(crate) fn load_mode(
                 "responses" => ModelProtocolConfig::Responses,
                 _ => ModelProtocolConfig::ChatCompletions,
             },
+            api_key_header,
+            api_version,
             api_key_env: values
                 .get(&format!("{prefix}.api_key_env"))
                 .map(|e| e.value.clone()),
