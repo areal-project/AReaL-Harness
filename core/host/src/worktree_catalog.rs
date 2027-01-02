@@ -11,6 +11,7 @@ pub(crate) mod domain;
 pub(super) mod lifecycle;
 pub(crate) use db::{catalog_revision, display_row};
 pub(super) use db::{operations, persist, record};
+pub(crate) use lifecycle::registration_state_at;
 
 /// 直接读取既有项目登记，不维护第二份逻辑项目/执行项目映射。
 pub(super) fn saved_projects(home: &Path) -> Result<Vec<Value>> {

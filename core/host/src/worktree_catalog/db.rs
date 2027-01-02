@@ -368,4 +368,58 @@ mod tests {
         assert_eq!(counts, (65, 64, 64));
         Ok(())
     }
+
+    #[test]
+    fn worktree_scheduling_prefers_imported_sql_and_never_recreates_removed_checkout() -> Result<()>
+    {
+        let root = tempfile::tempdir()?;
+        let host = crate::server::schedules::tests::fixture(root.path());
+        let registration = host.registrations().remove(0);
+        let home = host.home.join("workbench/native");
+        let dir = home.join("worktree-requests");
+        storage::private_dir(&dir)?;
+        storage::write(
+            &host.home.join("host/cutover-v2.json"),
+            &json!({"phase":"committed","version":2,"host_owner_id":uuid::Uuid::new_v4()}),
+        )?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let path = dir.join(format!("{id}.json"));
+        let mut old = json!({"projectId":"parent","executionProjectId":registration.project_id,
+        "requestId":id,"state":"created","record":{"directory":registration.workspace,
+        "target":host.home,"base":"base","branch":"branch"}});
+        storage::write(&path, &old)?;
+        operations(&host.home, &home)?;
+        old["deleted"] = json!(true);
+        storage::write(&path, &old)?;
+        host.registry.assert_scheduling_available(&registration)?;
+        let db = open(&host.home)?;
+        for state in ["deleting", "removed"] {
+            assert_eq!(
+                db.execute(
+                    "UPDATE worktrees SET lifecycle_state=? WHERE external_request_id=?",
+                    params![state, id]
+                )?,
+                1
+            );
+            if state == "removed" {
+                std::fs::remove_dir(&registration.workspace)?;
+            }
+            old["deleted"] = json!(false);
+            storage::write(&path, &old)?;
+            assert!(
+                host.registry
+                    .assert_scheduling_available(&registration)
+                    .is_err()
+            );
+            assert!(
+                crate::server::worktree_catalog::lifecycle::allow_activation(
+                    &host,
+                    &registration.project_id
+                )
+                .is_err()
+            );
+        }
+        assert!(!registration.workspace.exists());
+        Ok(())
+    }
 }

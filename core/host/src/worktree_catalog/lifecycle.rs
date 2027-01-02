@@ -8,6 +8,13 @@ pub(crate) fn registration_state(
     host: &Host,
     registration: &ProjectRegistration,
 ) -> Result<Option<String>> {
+    registration_state_at(&host.home, registration)
+}
+
+pub(crate) fn registration_state_at(
+    home: &Path,
+    registration: &ProjectRegistration,
+) -> Result<Option<String>> {
     let alias = match &registration.source {
         // 过渡：到 0.2.0 删；迁移的桌面登记仍使用来源别名。
         ProjectSource::Gui {
@@ -15,7 +22,7 @@ pub(crate) fn registration_state(
         } => legacy_project_id,
         _ => &registration.project_id,
     };
-    let db = crate::host_db::open(&host.home.join("host"))?;
+    let db = crate::host_db::open(&home.join("host"))?;
     let workspace = registration
         .workspace
         .to_str()
