@@ -1212,7 +1212,7 @@ impl Engine {
         reference: &VersionRef,
     ) -> Result<Skill> {
         if !self
-            .effective_skill_refs(configuration, false)
+            .effective_skill_refs(configuration, SkillScope::Profile)
             .contains(reference)
         {
             return Err(invalid("skill is outside the effective profile"));
@@ -1253,7 +1253,7 @@ impl Engine {
                 profile: Some(profile),
                 ..Default::default()
             },
-            false,
+            SkillScope::Profile,
         );
         let catalog = self.desktop.catalog.read().unwrap();
         let data: Vec<_> = refs.iter().map(|r| {
@@ -1292,7 +1292,12 @@ impl Engine {
                     .map_err(invalid)?,
             )
         };
-        let refs = self.effective_skill_refs(&config, turn_id.is_some());
+        let scope = if turn_id.is_some() {
+            SkillScope::for_model(&*cell.bindings.read().await)
+        } else {
+            SkillScope::Profile
+        };
+        let refs = self.effective_skill_refs(&config, scope);
         let catalog = self.desktop.catalog.read().unwrap();
         let data: Vec<_> = refs.iter().map(|r| {
             let skill = catalog.skills.get(&key(&r.id, &r.revision));
@@ -1390,7 +1395,7 @@ impl Engine {
         offset: usize,
         max_bytes: usize,
     ) -> Result<Value> {
-        let skill = self.skill_for_read(thread_id, turn_id, &reference).await?;
+        let (skill, reference) = self.skill_for_read(thread_id, turn_id, reference).await?;
         let page = self
             .read_skill_page(skill, &reference, resource, offset, max_bytes)
             .await?;
@@ -1401,8 +1406,8 @@ impl Engine {
         &self,
         thread_id: &str,
         turn_id: Option<&str>,
-        reference: &VersionRef,
-    ) -> Result<Skill> {
+        mut reference: VersionRef,
+    ) -> Result<(Skill, VersionRef)> {
         self.refresh_plugins().await?;
         let cell = self.cell(thread_id).await?;
         let (config, mut thread) = {
@@ -1412,10 +1417,12 @@ impl Engine {
                 state.thread.clone(),
             )
         };
-        if turn_id.is_some() && !self.effective_skill_refs(&config, true).contains(reference) {
-            return Err(invalid("skill is not selected for this Turn"));
+        if turn_id.is_some() {
+            let scope = SkillScope::for_model(&*cell.bindings.read().await);
+            let selected = self.effective_skill_refs(&config, scope);
+            reference = resolve_turn_skill(&selected, reference)?;
         }
-        let skill = self.selected_skill(&config, reference)?;
+        let skill = self.selected_skill(&config, &reference)?;
         if skill
             .plugin
             .as_ref()
@@ -1431,7 +1438,7 @@ impl Engine {
             self.check_plugin_skill_tools(&skill, &config, &registry)?;
         }
         self.check_plugin_skill(&skill).await?;
-        Ok(skill)
+        Ok((skill, reference))
     }
     pub(super) async fn record_skill_access(
         &self,
@@ -1510,11 +1517,39 @@ impl Engine {
     }
 }
 
+fn resolve_turn_skill(selected: &[VersionRef], requested: VersionRef) -> Result<VersionRef> {
+    if selected.contains(&requested) {
+        return Ok(requested);
+    }
+    let revisions: Vec<_> = selected
+        .iter()
+        .filter(|r| r.id == requested.id)
+        .map(|r| r.revision.as_str())
+        .collect();
+    match revisions.as_slice() {
+        [] => Err(invalid("skill is not selected for this Turn")),
+        [revision] if requested.revision.is_empty() => Ok(VersionRef {
+            id: requested.id,
+            revision: (*revision).into(),
+        }),
+        _ if requested.revision.is_empty() => Err(invalid(format!(
+            "skill '{}' has multiple revisions selected for this Turn. Supply an explicit revision.",
+            requested.id
+        ))),
+        _ => Err(invalid(format!(
+            "skill '{}' revision '{}' does not match the revision selected for this Turn ('{}')",
+            requested.id,
+            requested.revision,
+            revisions.join("', '")
+        ))),
+    }
+}
+
 impl Engine {
     pub(crate) fn effective_skill_refs(
         &self,
         config: &EffectiveConfig,
-        model: bool,
+        scope: SkillScope,
     ) -> Vec<VersionRef> {
         let catalog = self.desktop.catalog.read().unwrap();
         let manager = self.desktop.plugins.read().unwrap();
@@ -1559,11 +1594,20 @@ impl Engine {
             let Some(skill) = catalog.skills.get(&format!("{}/{}", r.id, r.revision)) else {
                 continue;
             };
+            // Host marks packaged skills with builtin- revisions. Keep them and explicit choices visible.
+            if scope == SkillScope::NativeSwarm
+                && config.selected_skills.is_none()
+                && !r.revision.starts_with("builtin-")
+                && (matches!(r.id.as_str(), "swarm" | "alma-swarm")
+                    || skill.metadata.name.eq_ignore_ascii_case("swarm"))
+            {
+                continue;
+            }
             if let Some(plugin) = &skill.plugin
                 && (!manager
                     .eligible_skill_refs
                     .contains(&(r.id.clone(), r.revision.clone()))
-                    || (model
+                    || (scope != SkillScope::Profile
                         && !plugin.allow_implicit_invocation
                         && config.selected_skills.is_none()))
             {
@@ -1619,8 +1663,8 @@ impl Engine {
         if ordinary {
             scope.selected_skills = None;
         }
-        let allowed = self.effective_skill_refs(&scope, false);
-        let mut selected = self.effective_skill_refs(config, true);
+        let allowed = self.effective_skill_refs(&scope, SkillScope::Profile);
+        let mut selected = self.effective_skill_refs(config, SkillScope::Model);
         let mut attached = false;
         for item in input {
             let Input::Text {

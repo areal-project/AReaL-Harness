@@ -308,7 +308,7 @@ impl Engine {
             if let Some(skill) = &skill {
                 if state.thread.is_read_only_side() { return Err(invalid("setup requires an ordinary session")); }
                 let mut scope = data.configuration.clone(); scope.selected_skills = None;
-                if !engine.effective_skill_refs(&scope,false).contains(skill) { return Err(invalid("setup skill is outside the effective profile")); }
+                if !engine.effective_skill_refs(&scope, SkillScope::Profile).contains(skill) { return Err(invalid("setup skill is outside the effective profile")); }
                 data.configuration.selected_skills = Some(vec![skill.clone()]);
             }
             let mut configuration = engine.next_request_configuration(data.configuration.clone());

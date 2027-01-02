@@ -104,21 +104,31 @@ struct Fixture {
 }
 impl Fixture {
     async fn new(bytes: &[u8], model: Arc<dyn Model>, limits: Limits) -> Self {
+        Self::with_skills(bytes, model, limits, &[(ID, "Fixture", REV)]).await
+    }
+    async fn with_skills(
+        bytes: &[u8],
+        model: Arc<dyn Model>,
+        limits: Limits,
+        skills: &[(&str, &str, &str)],
+    ) -> Self {
         let data = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
         fs::write(root.path().join("SKILL.md"), bytes).unwrap();
         let engine = Engine::open(data.path(), model, limits).unwrap();
-        engine
-            .install_default_skills(vec![SkillLocation {
-                id: ID.into(),
-                revision: REV.into(),
+        let locations = skills
+            .iter()
+            .map(|&(id, name, revision)| SkillLocation {
+                id: id.into(),
+                revision: revision.into(),
                 root: root.path().into(),
                 metadata: Some(SkillMetadata {
-                    name: "Fixture".into(),
+                    name: name.into(),
                     description: "Load fixture instructions".into(),
                 }),
-            }])
-            .unwrap();
+            })
+            .collect();
+        engine.install_default_skills(locations).unwrap();
         let thread = engine
             .create(root.path().to_string_lossy().into_owned())
             .await
@@ -144,6 +154,211 @@ impl Fixture {
 fn completed(thread: &Thread) {
     let turn = thread.turns.last().unwrap();
     assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+}
+
+#[tokio::test]
+async fn skill_load_resolves_only_a_unique_turn_revision() {
+    let model = Script::new(|step, messages| match step {
+        0 => call("skill_load", json!({"skill":{"id":ID}})),
+        1 | 2 => {
+            let result = last(messages);
+            assert_eq!(result["revision"], REV);
+            assert_eq!(result["text"], "selected instructions");
+            assert_eq!(result["resourceRoot"], "areal://skill/fixture/v1");
+            if step == 1 {
+                call("skill_load", json!({"skill":{"id":ID,"revision":""}}))
+            } else {
+                call("skill_load", json!({"skill":{"id":ID,"revision":"v1d"}}))
+            }
+        }
+        3 => {
+            let result = last(messages);
+            assert_eq!(result["error"]["code"], "INVALID_ARGUMENT");
+            let message = result["error"]["message"].as_str().unwrap();
+            for part in ["fixture", "'v1d'", "does not match", "'v1'"] {
+                assert!(message.contains(part), "{message}");
+            }
+            call("skill_load", json!({"skill":{"id":"unknown"}}))
+        }
+        4 => {
+            let result = last(messages);
+            assert_eq!(result["error"]["code"], "INVALID_ARGUMENT");
+            assert_eq!(
+                result["error"]["message"],
+                "skill is not selected for this Turn"
+            );
+            done()
+        }
+        _ => unreachable!(),
+    });
+    let fixture = Fixture::new(b"selected instructions", model, Limits::default()).await;
+    completed(&fixture.run().await);
+    let listing = fixture.engine.skills(&fixture.thread.id).await.unwrap();
+    assert_eq!(listing["loaded"][ID], REV);
+    assert_eq!(listing["loadedMain"][ID]["revision"], REV);
+    fixture.engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn skill_load_requires_revision_when_two_are_selected() {
+    let model = Script::new(|step, messages| match step {
+        0 => call("skill_load", json!({"skill":{"id":ID}})),
+        1 => {
+            let result = last(messages);
+            assert_eq!(result["error"]["code"], "INVALID_ARGUMENT");
+            assert!(
+                result["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("explicit revision")
+            );
+            load()
+        }
+        2 => {
+            assert_eq!(last(messages)["revision"], REV);
+            done()
+        }
+        _ => unreachable!(),
+    });
+    let fixture = Fixture::with_skills(
+        b"instructions",
+        model,
+        Limits::default(),
+        &[(ID, "Fixture", "v2"), (ID, "Fixture", REV)],
+    )
+    .await;
+    completed(&fixture.run().await);
+    fixture.engine.shutdown().await;
+}
+
+struct SwarmHost;
+#[async_trait]
+impl areal_engine::tools::DynamicToolHost for SwarmHost {
+    fn id(&self) -> &str {
+        "desktop-owner"
+    }
+    fn is_closed(&self) -> bool {
+        false
+    }
+    async fn call(
+        &self,
+        _: Value,
+        _: tokio_util::sync::CancellationToken,
+    ) -> anyhow::Result<areal_protocol::DynamicToolResponse> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn native_swarm_filters_only_implicit_collisions_for_the_bound_thread() {
+    let model = Script::new(|step, messages| {
+        let expected: &[&str] = match step {
+            0 | 1 => &["notes", "openai-skill-creator"],
+            2 => {
+                assert_eq!(
+                    last(messages)["error"]["message"],
+                    "skill is not selected for this Turn"
+                );
+                return done();
+            }
+            3 => &[
+                "custom",
+                "swarm",
+                "alma-swarm",
+                "notes",
+                "openai-skill-creator",
+            ],
+            4 => &["custom", "alma-swarm"],
+            _ => unreachable!(),
+        };
+        let skills: Value = if step == 1 {
+            last(messages)["data"].clone()
+        } else {
+            let prompt = messages
+                .iter()
+                .find(|m| m.role == "system")
+                .unwrap()
+                .text_content();
+            assert_eq!(
+                prompt.contains("take precedence over external swarm skills"),
+                step != 3
+            );
+            let line = prompt
+                .lines()
+                .find_map(|l| l.strip_prefix("Available skills: "))
+                .unwrap();
+            serde_json::from_str(line).unwrap()
+        };
+        let ids: Vec<_> = skills
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, expected);
+        match step {
+            0 => call("skill_list", json!({})),
+            1 => call(
+                "skill_load",
+                json!({"skill":{"id":"alma-swarm","revision":REV}}),
+            ),
+            _ => done(),
+        }
+    });
+    let fixture = Fixture::with_skills(
+        b"instructions",
+        model,
+        Limits::default(),
+        &[
+            ("custom", "SwArM", REV),
+            ("swarm", "Other", REV),
+            ("alma-swarm", "Other", REV),
+            ("notes", "Swarm notes", REV),
+            ("openai-skill-creator", "swarm", "builtin-test"),
+        ],
+    )
+    .await;
+    let engine = &fixture.engine;
+    let id = &fixture.thread.id;
+    let tools = ["swarm_manage", "board_read", "board_post", "swarm_wait"].map(|name| {
+        serde_json::from_value(
+            json!({"name":name,"description":"fixture","inputSchema":{"type":"object"}}),
+        )
+        .unwrap()
+    });
+    engine
+        .bind_swarm_host(id, Arc::new(SwarmHost), 1, Some(tools.into()))
+        .await
+        .unwrap();
+    completed(&fixture.run().await);
+    assert_eq!(
+        engine.skills(id).await.unwrap()["data"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    let ordinary = engine
+        .create(fixture.root.path().to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    engine
+        .start(&ordinary.id, vec![Input::text("/swarm")])
+        .await
+        .unwrap();
+    completed(&engine.wait(&ordinary.id).await.unwrap());
+    engine
+        .configure_thread(
+            serde_json::from_value(json!({
+                "threadId":id, "expectedRevision":1,
+                "selectedSkills":[{"id":"custom","revision":REV},{"id":"alma-swarm","revision":REV}]
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    completed(&fixture.run().await);
+    engine.shutdown().await;
 }
 
 #[tokio::test]
@@ -957,10 +1172,18 @@ impl Model for Exposure {
     }
     async fn chat(&self, messages: Vec<Message>, tools: Vec<Value>) -> anyhow::Result<ModelStream> {
         for name in ["skill_load", "skill_resource_read"] {
-            assert!(
-                tools.iter().any(|t| t["function"]["name"] == name),
-                "missing direct {name}"
-            );
+            let tool = tools
+                .iter()
+                .find(|t| t["function"]["name"] == name)
+                .unwrap_or_else(|| panic!("missing direct {name}"));
+            let skill = &tool["function"]["parameters"]["properties"]["skill"];
+            let required = if name == "skill_load" {
+                json!(["id"])
+            } else {
+                json!(["id", "revision"])
+            };
+            assert_eq!(skill["required"], required);
+            assert_eq!(skill["properties"]["revision"]["type"], "string");
         }
         assert!(!tools.iter().any(|t| t["function"]["name"] == "skill_read"));
         let events = match self.0.fetch_add(1, Ordering::SeqCst) {

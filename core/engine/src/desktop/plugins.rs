@@ -1061,7 +1061,7 @@ impl Engine {
         let mut scope = config.clone();
         scope.selected_skills = None;
         if !self
-            .effective_skill_refs(&scope, false)
+            .effective_skill_refs(&scope, SkillScope::Profile)
             .contains(&reference)
         {
             return Err(invalid("setup skill is outside the effective profile"));
