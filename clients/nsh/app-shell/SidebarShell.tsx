@@ -1,4 +1,4 @@
-import { Text, View, colorScheme, type Signal } from "nsh";
+import { Text, View, colorScheme, type Signal, type ViewRef } from "nsh";
 import { Button as BaseButton, ResizablePanel } from "nsh/base";
 import { windowState } from "nsh/desktop";
 import { Icon } from "nsh-icon";
@@ -70,6 +70,7 @@ type SidebarShellProps = {
   onOpenSettings: () => void;
   list: () => ReturnType<typeof Sidebar> | (() => ReturnType<typeof Sidebar>);
   restartNotice: () => ReturnType<typeof RestartNotice> | null;
+  panelRef?: (node: ViewRef) => void;
 };
 
 export function SidebarShell(props: SidebarShellProps) {
@@ -82,6 +83,7 @@ export function SidebarShell(props: SidebarShellProps) {
 
   return (
     <ResizablePanel
+      ref={props.panelRef}
       fixed
       testID="sidebar.root"
       role="navigation"

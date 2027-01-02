@@ -1,5 +1,5 @@
 import { platform } from "os";
-import type { ViewStyle } from "nsh";
+import { reduceMotion, type LayoutAnimationAnimation, type ViewRef, type ViewStyle } from "nsh";
 import type { TextViewStyles } from "nsh/base";
 import { SIDEBAR_BACKDROP, WINDOW_BACKDROP, sidebarSurfaceFill } from "./material";
 import { elevationLadder, hairlineTokens, surfacePalette, surfaceShadows, tokens } from "./desktopTokens";
@@ -54,6 +54,26 @@ export const SUBTLE_OPACITY_TRANSITION =
   "transition-opacity duration-100 ease-out motion-reduce:transition-none";
 export const SUBTLE_POPOVER_TRANSITION =
   "transition-opacity duration-100 ease-out motion-reduce:transition-none";
+
+/** 侧栏折叠/展开与右侧工作台开合的物理弹簧参数（严格受 `reduceMotion()` 门控）。 */
+export const PANEL_LAYOUT_SPRING: LayoutAnimationAnimation = {
+  type: "spring",
+  stiffness: 360,
+  damping: 32,
+};
+
+/**
+ * 触发容器级局部布局弹簧（仅作用于目标框架及其兄弟节点，不影响滚动消息列表）。
+ * 在开启减少动态效果或节点不支持 `animateLayout` 时静默跳过。
+ */
+export function animatePanelLayout(
+  ref: Pick<ViewRef, "animateLayout"> | null | undefined,
+  reduced = reduceMotion(),
+): boolean {
+  if (reduced || !ref || typeof ref.animateLayout !== "function") return false;
+  ref.animateLayout(PANEL_LAYOUT_SPRING);
+  return true;
+}
 
 /** 响应式窗口断点与阅读区约束（pt）。 */
 export const BREAKPOINTS = {

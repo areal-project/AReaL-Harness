@@ -127,3 +127,12 @@ export function floatingMaterialStyle(
       };
   }
 }
+
+/** Liquid Glass floating pill surface (continuous squircle capsule) for transcript jump/action pills. */
+export function floatingPillStyle(scheme: "light" | "dark"): ViewStyle {
+  return {
+    ...floatingMaterialStyle(scheme, "elevated"),
+    borderRadius: tokens.radius.pill,
+    borderCurve: tokens.cornerCurve,
+  };
+}

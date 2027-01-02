@@ -182,7 +182,7 @@ import type { BenchmarkMetrics } from "../features/chat/benchmarkFixtures";
 import type { SessionCapabilities, ShellHostAdapter, ThreadPersistenceStore } from "../features/chat/types";
 import { SurfaceButton } from "../ui-kit/SurfacePrimitives";
 import { shouldAutoCollapseRightWorkbench, type RightWorkbenchMode } from "./RightWorkbenchTabBar";
-import { BREAKPOINTS, workspaceHeaderPaddingLeft } from "../ui-kit/design";
+import { BREAKPOINTS, animatePanelLayout, workspaceHeaderPaddingLeft } from "../ui-kit/design";
 import { surfacePalette, tokens } from "../ui-kit/desktopTokens";
 import { transparentNavigation } from "../ui-kit/material";
 
@@ -495,6 +495,16 @@ export function AppShell(props: AppShellProps) {
   const sidebarCollapsed = signal(false);
   const inspectorMode = signal<RightWorkbenchMode>("files");
   const inspectorExpanded = signal(false);
+  let sidebarPanelRef: ViewRef | null = null;
+  let inspectorPanelRef: ViewRef | null = null;
+  const setSidebarCollapsedAnimated = (next: boolean) => {
+    if (next !== sidebarCollapsed()) animatePanelLayout(sidebarPanelRef);
+    sidebarCollapsed.set(next);
+  };
+  const setInspectorExpandedAnimated = (next: boolean) => {
+    if (next !== inspectorExpanded()) animatePanelLayout(inspectorPanelRef);
+    inspectorExpanded.set(next);
+  };
   const rightPanePinned = signal(false);
   const sideMountNonce = signal(0);
   const filesTarget = signal<StreamFileTarget | null>(null);
@@ -1954,6 +1964,7 @@ export function AppShell(props: AppShellProps) {
   const closeWorkbench = () => {
     overviewOpen.set(false);
     markSwarmHandled();
+    if (inspectorOpen()) animatePanelLayout(inspectorPanelRef);
     inspectorOpen.set(false);
     inspectorExpanded.set(false);
     rightPanePinned.set(false);
@@ -1970,13 +1981,16 @@ export function AppShell(props: AppShellProps) {
   const selectWorkbenchMode = (mode: RightWorkbenchMode) => {
     overviewOpen.set(false);
     if (mode === "browser") {
+      if (!inspectorOpen()) animatePanelLayout(inspectorPanelRef);
       showBrowser();
       return;
     }
     if (mode === "terminal") {
+      if (!inspectorOpen()) animatePanelLayout(inspectorPanelRef);
       openTerminal();
       return;
     }
+    if (!inspectorOpen()) animatePanelLayout(inspectorPanelRef);
     inspectorMode.set(mode);
     inspectorOpen.set(true);
   };
@@ -3169,6 +3183,7 @@ export function AppShell(props: AppShellProps) {
       }}
     >
       <SidebarShell
+        panelRef={(node) => { sidebarPanelRef = node; }}
         demo={props.demo}
         sidebarVisible={sidebarVisible} renderedSidebarWidth={renderedSidebarWidth} sidebarWidth={sidebarWidth}
         inspectorVisible={inspectorVisible} inspectorOpen={inspectorOpen} inspectorMode={inspectorMode}
@@ -3210,7 +3225,7 @@ export function AppShell(props: AppShellProps) {
                 ? undefined
                 : () => {
                     overviewOpen.set(false);
-                    sidebarCollapsed.set(true);
+                    setSidebarCollapsedAnimated(true);
                   }
             }
             onOpenPlugins={props.demo ? undefined : () => void openNativeSettingsWindow("plugins")}
@@ -3254,7 +3269,7 @@ export function AppShell(props: AppShellProps) {
           const trace = nativeTrace();
           if (trace) {
             return <NativeTrajectoryWorkspace host={host} projectId={trace.projectId} threadId={trace.threadId}
-              sidebarHidden={!sidebarVisible()} onExpandSidebar={() => sidebarCollapsed.set(false)}
+              sidebarHidden={!sidebarVisible()} onExpandSidebar={() => setSidebarCollapsedAnimated(false)}
               onClose={() => leaveWorkspaceSlot()} />;
           }
           if (nativeTasksActive()) {
@@ -3290,8 +3305,9 @@ export function AppShell(props: AppShellProps) {
                     titleBarLeftInset: titleBar()?.left,
                   }),
                   onExpandSidebar: () => {
-                    sidebarCollapsed.set(false);
+                    setSidebarCollapsedAnimated(false);
                     if (inspectorVisible() && !sidebarFitsWithInspector()) {
+                      animatePanelLayout(inspectorPanelRef);
                       inspectorOpen.set(false);
                     }
                   },
@@ -3321,8 +3337,11 @@ export function AppShell(props: AppShellProps) {
                   sidebarVisible={sidebarVisible}
                   onExpandSidebar={() => {
                     overviewOpen.set(false);
-                    sidebarCollapsed.set(false);
-                    if (inspectorVisible() && !sidebarFitsWithInspector()) inspectorOpen.set(false);
+                    setSidebarCollapsedAnimated(false);
+                    if (inspectorVisible() && !sidebarFitsWithInspector()) {
+                      animatePanelLayout(inspectorPanelRef);
+                      inspectorOpen.set(false);
+                    }
                   }}
                   overviewAvailable={overviewAvailable}
                   overview={{
@@ -3422,7 +3441,11 @@ export function AppShell(props: AppShellProps) {
       </ResizablePanel>
 
       <RightWorkbenchShell
-        demo={props.demo} metrics={metrics} onCloseDemo={() => inspectorOpen.set(false)}
+        panelRef={(node) => { inspectorPanelRef = node; }}
+        demo={props.demo} metrics={metrics} onCloseDemo={() => {
+          if (inspectorOpen()) animatePanelLayout(inspectorPanelRef);
+          inspectorOpen.set(false);
+        }}
         customDiff={props.slots?.diff ? () => props.slots!.diff!(slotProps()) : undefined}
         inspectorDefaultWidth={inspectorDefaultWidth} inspectorMaxWidth={inspectorMaxWidth}
         inspectorMeasuredWidth={inspectorMeasuredWidth} inspectorPreferredWidth={inspectorPreferredWidth}
@@ -3435,7 +3458,7 @@ export function AppShell(props: AppShellProps) {
         }}
         onToggleExpand={() => {
           overviewOpen.set(false);
-          inspectorExpanded.set(!inspectorExpanded());
+          setInspectorExpandedAnimated(!inspectorExpanded());
         }}
         panes={{
           host, focusGuard, active, inspectorVisible, inspectorMode, retainedOwner, workspaceProject, openedThreadKey,

@@ -1,6 +1,6 @@
 import { tr } from "../shared/i18n";
-import { cleanup, effect, keymap } from "nsh";
-import { Menu, Window } from "nsh/desktop";
+import { cleanup, effect, keymap, platform } from "nsh";
+import { Menu, Window, isAvailable as desktopAvailable, type MenuItem } from "nsh/desktop";
 import type { ShellActionId, WindowFocusGuard } from "../shared/focusGuard";
 
 export type ShellAction = {
@@ -71,8 +71,66 @@ export type SurfaceMenuAction = {
   onSelect: () => void;
 };
 
+/** 构造 macOS 原生程序坞右键菜单项，与应用菜单栏共享同一命令处理器（无托盘图标）。 */
+export function buildDockMenuItems(
+  actions: Actions,
+  surfaceActions?: SurfaceMenuAction[],
+): MenuItem[] {
+  const createAction = actions.find((a) => a.id === "create");
+  const settingsAction = surfaceActions?.find((a) => a.id === "settings");
+  const items: MenuItem[] = [];
+  if (createAction) {
+    items.push({
+      label: createAction.label,
+      symbol: "square.and.pencil",
+      shortcut: createAction.shortcut,
+      onSelect: createAction.onSelect,
+    });
+  }
+  if (settingsAction && settingsAction.visible?.() !== false) {
+    items.push({
+      label: settingsAction.label,
+      symbol: "gearshape",
+      shortcut: settingsAction.shortcut,
+      onSelect: settingsAction.onSelect,
+    });
+  }
+  return items;
+}
+
+export type DockMenuRuntime = {
+  os?: string;
+  available?: boolean;
+  hasMainWindow?: () => boolean;
+  setDockMenu?: (items: readonly (MenuItem | null | undefined | false)[] | null) => void;
+};
+
+/** 在 macOS 桌面环境注册原生 Dock 菜单，非 macOS 或无头无窗口环境静默跳过。 */
+export function registerDockMenu(
+  actions: Actions,
+  surfaceActions?: SurfaceMenuAction[],
+  runtime?: DockMenuRuntime,
+): () => void {
+  const os = runtime?.os ?? platform.os;
+  const available = runtime?.available ?? desktopAvailable;
+  const hasMainWindow = runtime?.hasMainWindow ?? (() => Boolean(Window.get("main")));
+  const setDockMenu =
+    runtime?.setDockMenu ??
+    (typeof Menu?.setDockMenu === "function"
+      ? (items: readonly (MenuItem | null | undefined | false)[] | null) => Menu.setDockMenu(items)
+      : undefined);
+  if (os !== "macos" || !available || !setDockMenu || !hasMainWindow()) {
+    return () => {};
+  }
+  const items = buildDockMenuItems(actions, surfaceActions);
+  setDockMenu(items.length > 0 ? items : null);
+  return () => {
+    setDockMenu(null);
+  };
+}
+
 /**
- * 安装应用菜单与全局快捷键（V1 彻底移除系统托盘）。
+ * 安装应用菜单、macOS Dock 菜单与全局快捷键（V1 彻底移除系统托盘）。
  * 动作触发均受 `WindowFocusGuard`（key window / first responder / IME / 窗口代次）约束；
  * Edit 与 Window 标准角色同时作用于当前激活的管理窗与主窗口。
  */
@@ -126,6 +184,15 @@ export function installActions(actions: Actions, surfaceActions?: SurfaceMenuAct
     },
     { get label() { return tr("Window"); }, submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close" }] },
   ]));
+  if (platform.os === "macos" && desktopAvailable && typeof Menu?.setDockMenu === "function") {
+    effect(() => {
+      const items = buildDockMenuItems(actions, surfaceActions);
+      Menu.setDockMenu(items.length > 0 ? items : null);
+    });
+    cleanup(() => {
+      Menu.setDockMenu(null);
+    });
+  }
   cleanup(() => {
     Menu.setApplicationMenu(null);
   });
