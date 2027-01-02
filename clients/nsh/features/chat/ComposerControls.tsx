@@ -500,15 +500,10 @@ export function ComposerModelPopoverPanel(props: {
               {state.kind === "loading" ? (
                 <View
                   testID="composer.modelCatalog.loading"
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: tokens.spacing.xs,
-                    padding: tokens.spacing.sm,
-                  }}
+                  class="flex-row items-center gap-1 p-2"
                 >
                   <Spinner size="sm" />
-                  <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+                  <Text class="text-[12px] text-muted-foreground">
                     {tr("Loading available models…")}
                   </Text>
                 </View>
@@ -534,16 +529,13 @@ export function ComposerModelPopoverPanel(props: {
               {state.kind === "ready" && totalCatalogModels === 0 ? (
                 <View
                   testID="composer.modelCatalog.empty"
-                  style={{
-                    padding: tokens.spacing.sm,
-                    gap: tokens.spacing.xs,
-                  }}
+                  class="p-2 gap-1"
                 >
-                  <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+                  <Text class="text-[12px] text-muted-foreground">
                     {tr("No models available.")}
                   </Text>
                   {props.onOpenModelsSettings ? (
-                    <View style={{ flexDirection: "row" }}>
+                    <View class="flex-row">
                       <Button
                         variant="outline"
                         size="xs"
@@ -576,13 +568,7 @@ export function ComposerModelPopoverPanel(props: {
                       />
                     ) : null}
                     {groupEntries.length === 0 ? (
-                      <Text
-                        style={{
-                          fontSize: tokens.typography.meta,
-                          color: palette.muted,
-                          padding: tokens.spacing.xs,
-                        }}
-                      >
+                      <Text class="text-[12px] text-muted-foreground p-1">
                         {query().trim() ? tr("No models match “{0}”.", query()) : tr("No models available.")}
                       </Text>
                     ) : (
@@ -644,7 +630,7 @@ export function ComposerModelPopoverPanel(props: {
                                     {!opt.available ? (
                                       <Text
                                         testID={`composer.modelUnavailable.${opt.providerId}.${opt.modelId}`}
-                                        style={{ fontSize: tokens.typography.micro, color: palette.muted, numberOfLines: 1, textOverflow: "ellipsis" }}
+                                        class="text-[11px] text-muted-foreground line-clamp-1 text-ellipsis"
                                       >
                                         {modelUnavailableLabel(opt.reason)}
                                       </Text>
@@ -671,7 +657,7 @@ export function ComposerModelPopoverPanel(props: {
               ) : null}
 
               {catalog && totalCatalogModels > 0 && !catalog.models.some(modelAvailable) ? (
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <View class="flex-row items-center justify-between">
                 {props.onOpenModelsSettings ? (
                   <Button
                     variant="ghost"
@@ -950,7 +936,7 @@ export function ComposerModeChips(props: {
   onToggleGoal: (next: boolean) => void;
 }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+    <View class="flex-row items-center gap-1">
       {() => {
         const planOn = props.planActive();
         const goalOn = props.goalActive();
@@ -959,7 +945,7 @@ export function ComposerModeChips(props: {
         const isPending = Boolean(props.pending?.());
 
         return (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <View class="flex-row items-center gap-1">
             {planOn ? (
               <Button
                 variant="secondary"
@@ -1221,7 +1207,6 @@ export function PlanApprovalBar(props: {
       {() => {
         if (!props.visible()) return null;
         const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
         const notice = calmNoticeColors(scheme);
         const isPending = Boolean(props.pending?.());
         const reason = props.disabledReason?.();
@@ -1235,32 +1220,26 @@ export function PlanApprovalBar(props: {
               gap: tokens.spacing.sm,
               paddingLeft: tokens.spacing.sm,
               paddingRight: tokens.spacing.sm,
-              paddingTop: 8,
-              paddingBottom: 8,
+              paddingTop: tokens.spacing.sm,
+              paddingBottom: tokens.spacing.sm,
               borderRadius: tokens.radius.md,
               borderWidth: 1,
               borderColor: notice.border,
               backgroundColor: notice.bg,
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+            <View class="flex-row items-center gap-1.5 flex-1">
               <Icon icon={Sparkles} size={14} class={iconClassFor(scheme, "default")} />
-              <View style={{ flex: 1, gap: 1 }}>
-                <Text
-                  style={{
-                    fontSize: tokens.typography.meta,
-                    fontWeight: "600",
-                    color: palette.text,
-                  }}
-                >
+              <View class="flex-1 gap-[1px]">
+                <Text class="text-[12px] font-semibold text-foreground">
                   {tr("Plan mode active")}
                 </Text>
-                <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                <Text class="text-[11px] text-muted-foreground">
                   {reason || tr("Approve to leave read-only mode and execute the plan.")}
                 </Text>
               </View>
             </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View class="flex-row items-center gap-1.5">
               <Button
                 variant="ghost"
                 size="xs"
@@ -1514,21 +1493,8 @@ export function ContextMeterPopoverPanel(props: {
             }}
           >
             <CardContent style={{ padding: tokens.spacing.sm, gap: tokens.spacing.xs }}>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: tokens.spacing.xs,
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: tokens.typography.meta,
-                    fontWeight: "600",
-                    color: palette.text,
-                  }}
-                >
+              <View class="flex-row items-center justify-between gap-1">
+                <Text class="text-[12px] font-semibold text-foreground">
                   {tr("Context window")}
                 </Text>
                 <View class="flex-row items-center gap-1">
@@ -1558,10 +1524,10 @@ export function ContextMeterPopoverPanel(props: {
               {state.kind === "loading" ? (
                 <View
                   testID="composer.context.loading"
-                  style={{ flexDirection: "row", alignItems: "center", gap: 6, padding: 4 }}
+                  class="flex-row items-center gap-1.5 p-1"
                 >
                   <Spinner size="sm" />
-                  <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+                  <Text class="text-[12px] text-muted-foreground">
                     {tr("Estimating context usage…")}
                   </Text>
                 </View>
@@ -1586,17 +1552,11 @@ export function ContextMeterPopoverPanel(props: {
                   }}
                 >
                   <Icon icon={TriangleAlert} size={14} class={iconClassFor(scheme, "muted")} />
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text
-                      style={{
-                        fontSize: tokens.typography.meta,
-                        fontWeight: "600",
-                        color: palette.text,
-                      }}
-                    >
+                  <View class="flex-1 gap-0.5">
+                    <Text class="text-[12px] font-semibold text-foreground">
                       {tr("Context estimate unavailable")}
                     </Text>
-                    <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                    <Text class="text-[11px] text-muted-foreground">
                       {contextUnavailableText(state.value.reason)}
                     </Text>
                   </View>
@@ -1612,9 +1572,9 @@ export function ContextMeterPopoverPanel(props: {
                     ? 0
                     : Math.min(100 - (pct ?? 0), Math.round((u.reserve / u.window) * 100));
                   return (
-                    <View testID="composer.context.ready" style={{ gap: tokens.spacing.xs }}>
+                    <View testID="composer.context.ready" class="gap-1">
                       {"historical" in u && u.historical ? (
-                        <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                        <Text class="text-[11px] text-muted-foreground">
                           {tr("Last recorded request, including output. Current context may differ.")}
                         </Text>
                       ) : null}
@@ -1625,31 +1585,16 @@ export function ContextMeterPopoverPanel(props: {
                           justifyContent: "space-between",
                         }}
                       >
-                        <Text
-                          style={{
-                            fontSize: tokens.typography.title,
-                            fontWeight: "700",
-                            color: palette.text,
-                          }}
-                        >
+                        <Text class="text-[18px] font-bold text-foreground">
                           {unlimited ? tr("Unlimited") : `${pct}%`}
                         </Text>
-                        <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+                        <Text class="text-[12px] text-muted-foreground">
                           {tr("{0} / {1} tokens", formatTokenCount(u.used), unlimited ? tr("Unlimited") : formatTokenCount(u.window))}
                         </Text>
                       </View>
 
                       {!unlimited ? (
-                        <View
-                          style={{
-                            width: "100%",
-                            height: 6,
-                            borderRadius: 999,
-                            overflow: "hidden",
-                            flexDirection: "row",
-                            backgroundColor: palette.border,
-                          }}
-                        >
+                        <View class="w-full h-1.5 rounded-[999px] overflow-hidden flex-row bg-border">
                           <View
                             style={{
                               width: `${pct ?? 0}%`,
@@ -1670,50 +1615,26 @@ export function ContextMeterPopoverPanel(props: {
                         </View>
                       ) : null}
 
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          justifyContent: "space-between",
-                          gap: tokens.spacing.sm,
-                        }}
-                      >
-                        <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                      <View class="flex-row justify-between gap-2">
+                        <Text class="text-[11px] text-muted-foreground">
                           {tr("Used: {0}", formatTokenCount(u.used))}
                         </Text>
                         {!("historical" in u) ? (
-                          <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>
+                          <Text class="text-[11px] text-muted-foreground">
                             {tr("Output reserve: {0}", formatTokenCount(u.reserve))}
                           </Text>
                         ) : null}
                       </View>
 
                       {u.parts.length > 0 ? (
-                        <View style={{ gap: 4, paddingTop: 2 }}>
+                        <View class="gap-1 pt-0.5">
                           <Separator />
                           {u.parts.map((part) => (
-                            <View
-                              style={{
-                                flexDirection: "row",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                gap: tokens.spacing.sm,
-                              }}
-                            >
-                              <Text
-                                style={{
-                                  flex: 1,
-                                  fontSize: tokens.typography.micro,
-                                  color: palette.text,
-                                }}
-                              >
+                            <View class="flex-row items-center justify-between gap-2">
+                              <Text class="flex-1 text-[11px] text-foreground">
                                 {contextPartLabel(part.kind, part.name)}
                               </Text>
-                              <Text
-                                style={{
-                                  fontSize: tokens.typography.micro,
-                                  color: palette.muted,
-                                }}
-                              >
+                              <Text class="text-[11px] text-muted-foreground">
                                 {`${formatTokenCount(part.tokens)} (${Math.round(part.share * 100)}%)`}
                               </Text>
                             </View>

@@ -120,33 +120,19 @@ export function ComposerCandidateMenu(props: {
             }}
           >
             <CardContent style={{ padding: tokens.spacing.xs, gap: 6 }}>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  paddingLeft: 6,
-                  paddingRight: 2,
-                }}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <View class="flex-row items-center justify-between pl-1.5 pr-0.5">
+                <View class="flex-row items-center gap-1.5">
                   {trig.symbol === "/" ? <Icon icon={Search} size={13} class={iconClassFor(scheme, "muted")} /> : (
                   <Badge variant="outline">
                     {trig.symbol}
                   </Badge>
                   )}
-                  <Text
-                    style={{
-                      fontSize: tokens.typography.micro,
-                      fontWeight: "600",
-                      color: palette.muted,
-                    }}
-                  >
+                  <Text class="text-[11px] font-semibold text-muted-foreground">
                     {recentFirst ? tr("Recent conversations") : triggerHeading(trig.symbol)}
                   </Text>
                   {loading ? <Spinner size="sm" /> : null}
                 </View>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <View class="flex-row items-center gap-1">
                   {truncated ? (
                     <Badge variant="warning" testID="composer.candidateMenu.truncated">
                       {tr("Truncated · refine query")}
@@ -182,7 +168,7 @@ export function ComposerCandidateMenu(props: {
                   }}
                 >
                   <Icon icon={TriangleAlert} size={13} class={iconClassFor(scheme, "muted")} />
-                  <Text style={{ flex: 1, fontSize: tokens.typography.micro, color: palette.muted }}>
+                  <Text class="flex-1 text-[11px] text-muted-foreground">
                     {[...new Set(errors.map(candidateErrorMessage))].join(" · ")}
                   </Text>
                   {props.onRetry ? (
@@ -196,17 +182,13 @@ export function ComposerCandidateMenu(props: {
               {list.length === 0 && !loading && errors.length ? null : list.length === 0 ? (
                 <Text
                   testID="composer.candidateMenu.empty"
-                  style={{
-                    fontSize: tokens.typography.meta,
-                    color: palette.muted,
-                    padding: 8,
-                  }}
+                  class="text-[12px] text-muted-foreground p-2"
                 >
                   {loading ? tr("Searching…") : tr("No matches for \"{0}{1}\"", trig.symbol, trig.query)}
                 </Text>
               ) : (
                 <ScrollArea style={{ maxHeight: 304 }}>
-                  <View style={{ gap: 2 }}>
+                  <View class="gap-0.5">
                     {list.map((item, idx) => {
                       const isActive = idx === active;
                       const ItemIcon = candidateIcon(item.kind, item.dir, item.id);
@@ -215,7 +197,7 @@ export function ComposerCandidateMenu(props: {
                         <View>
                           {trig.symbol === "/" && item.kind === "skill" && list[idx - 1]?.kind !== "skill" ? (
                             <Text testID="composer.candidate.skillsHeading" role="header"
-                              style={{ padding: tokens.spacing.sm, fontSize: tokens.typography.micro, fontWeight: "600", color: palette.muted }}>
+                              class="p-2 text-[11px] font-semibold text-muted-foreground">
                               {tr("Skills")}
                             </Text>
                           ) : null}
@@ -232,20 +214,13 @@ export function ComposerCandidateMenu(props: {
                               justifyContent: "space-between",
                             }}
                           >
-                            <View
-                              style={{
-                                flexDirection: "row",
-                                alignItems: "center",
-                                gap: 6,
-                                flex: 1,
-                              }}
-                            >
+                            <View class="flex-row items-center gap-1.5 flex-1">
                               <Icon
                                 icon={ItemIcon}
                                 size={13}
                                 class={iconClassFor(scheme, isActive ? "default" : "muted")}
                               />
-                              <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
+                              <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
                                 <Text
                                   style={{
                                     flexShrink: 1, maxWidth: detail ? "50%" : "100%",
@@ -258,15 +233,7 @@ export function ComposerCandidateMenu(props: {
                                   {item.kind === "command" && item.id === "swarm" ? tr("/swarm <task>") : item.kind === "command" ? `/${item.label}` : item.label.replace(/\s+/g, " ")}
                                 </Text>
                                 {detail ? (
-                                  <Text
-                                    style={{
-                                      flex: 1, minWidth: 0,
-                                      fontSize: tokens.typography.micro,
-                                      color: palette.muted,
-                                      numberOfLines: 1,
-                                      textOverflow: "ellipsis",
-                                    }}
-                                  >
+                                  <Text class="flex-1 min-w-0 text-[11px] text-muted-foreground line-clamp-1 text-ellipsis">
                                     {detail.replace(/\s+/g, " ")}
                                   </Text>
                                 ) : null}
@@ -277,10 +244,10 @@ export function ComposerCandidateMenu(props: {
                       );
                     })}
                     {trig.symbol === "@" && props.noFiles?.() && !loading ? (
-                      <View style={{ padding: 8, gap: 6 }}>
-                        <Text style={{ fontSize: tokens.typography.micro, color: palette.muted }}>{tr("File")}</Text>
+                      <View class="p-2 gap-1.5">
+                        <Text class="text-[11px] text-muted-foreground">{tr("File")}</Text>
                         <Text testID="composer.candidateMenu.noFiles"
-                          style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+                          class="text-[12px] text-muted-foreground">
                           {tr("No files found. Continue typing a file name or relative path.")}
                         </Text>
                       </View>
@@ -386,7 +353,7 @@ export function ComposerChipStrip(props: {
         const palette = surfacePalette(scheme);
 
         return (
-          <View testID="composer.chipStrip" style={{ gap: 6 }}>
+          <View testID="composer.chipStrip" class="gap-1.5">
             {missing.length > 0 ? (
               <Alert variant="warning" testID="composer.missingAttachments">
                 <AlertTitle>{tr("Missing attachments in draft")}</AlertTitle>
@@ -405,25 +372,13 @@ export function ComposerChipStrip(props: {
               </Alert>
             ) : null}
 
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            <View class="flex-row flex-wrap gap-1.5">
               {chips.map((chip) => (
                 <View
                   testID={`composer.refChip.${chip.kind}.${chip.id}`}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 4,
-                    paddingLeft: 8,
-                    paddingRight: 4,
-                    paddingTop: 3,
-                    paddingBottom: 3,
-                    borderRadius: tokens.radius.sm,
-                    borderWidth: 1,
-                    borderColor: palette.borderStrong,
-                    backgroundColor: palette.surface,
-                  }}
+                  class="flex-row items-center gap-1 pl-2 pr-1 py-[3px] rounded-(--radius-sm) border border-input bg-surface"
                 >
-                  <Text style={{ fontSize: tokens.typography.micro, color: palette.text }}>
+                  <Text class="text-[11px] text-foreground">
                     {`${chip.kind === "skill" ? "$" : "@"}${chip.label}`}
                   </Text>
                   {chip.revision ? (
@@ -446,22 +401,10 @@ export function ComposerChipStrip(props: {
               {blocks.map((block, idx) => (
                 <View
                   testID={`composer.pastedChip.${idx}`}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 6,
-                    paddingLeft: 8,
-                    paddingRight: 4,
-                    paddingTop: 3,
-                    paddingBottom: 3,
-                    borderRadius: tokens.radius.sm,
-                    borderWidth: 1,
-                    borderColor: palette.borderStrong,
-                    backgroundColor: palette.surface,
-                  }}
+                  class="flex-row items-center gap-1.5 pl-2 pr-1 py-[3px] rounded-(--radius-sm) border border-input bg-surface"
                 >
                   <Icon icon={FileText} size={12} class={iconClassFor(scheme, "muted")} />
-                  <Text style={{ fontSize: tokens.typography.micro, color: palette.text }}>
+                  <Text class="text-[11px] text-foreground">
                     {pastedBlockSummary(block)}
                   </Text>
                   <Button
@@ -505,7 +448,7 @@ export function ComposerChipStrip(props: {
                     }}
                   >
                     <Icon icon={File} size={12} class={iconClassFor(scheme, "muted")} />
-                    <Text style={{ fontSize: tokens.typography.micro, color: palette.text }}>
+                    <Text class="text-[11px] text-foreground">
                       {file.name}
                     </Text>
                     <Button
@@ -526,22 +469,10 @@ export function ComposerChipStrip(props: {
                 return (
                   <View
                     testID={`composer.upload.${idx}`}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
-                      paddingLeft: 6,
-                      paddingRight: 4,
-                      paddingTop: 3,
-                      paddingBottom: 3,
-                      borderRadius: tokens.radius.sm,
-                      borderWidth: 1,
-                      borderColor: palette.borderStrong,
-                      backgroundColor: palette.surface,
-                    }}
+                    class="flex-row items-center gap-1.5 pl-1.5 pr-1 py-[3px] rounded-(--radius-sm) border border-input bg-surface"
                   >
                     <Icon icon={File} size={12} class={iconClassFor(scheme, "muted")} />
-                    <Text style={{ fontSize: tokens.typography.micro, color: palette.text }}>
+                    <Text class="text-[11px] text-foreground">
                       {up.name}
                     </Text>
                     <Button
