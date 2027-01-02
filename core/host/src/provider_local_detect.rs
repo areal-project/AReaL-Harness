@@ -169,3 +169,113 @@ pub(super) fn import(home: Option<&Path>, name: &str) -> Result<Value> {
         }}),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[tokio::test]
+    async fn provider_local_sources_are_metadata_only_and_skip_remote_and_symlinks() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(".codex");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("auth.json");
+        for text in [
+            "{",
+            "{}",
+            r#"{"OPENAI_API_KEY":"  "}"#,
+            r#"{"tokens":{"refresh_token":"fake"}}"#,
+        ] {
+            std::fs::write(&path, text).unwrap();
+            assert!(codex(root.path()).is_none());
+        }
+        std::fs::write(
+            &path,
+            r#"{"tokens":{"access_token":"synthetic-access","refresh_token":"synthetic-refresh"}}"#,
+        )
+        .unwrap();
+        let rows = credentials(Some(root.path()), |_| Some("synthetic-env".into()));
+        assert_eq!(rows.len(), 8);
+        assert!(!json!(rows).to_string().contains("synthetic"));
+        for (row, (id, name)) in rows.iter().zip(ENV) {
+            assert_eq!(row, &json!({"providerId":id,"envVar":name}));
+        }
+        assert_eq!(
+            rows[7],
+            json!({"providerId":"chatgpt-siwc","source":"codex-cli"})
+        );
+        assert!(import(Some(root.path()), "codex-cli").is_err());
+        assert!(import(Some(root.path()), "HOME").is_err());
+        assert!(
+            detect("browser-fixture", Some(root.path().into()))
+                .await
+                .is_empty()
+        );
+        std::fs::rename(&path, dir.join("other")).unwrap();
+        std::os::unix::fs::symlink("other", &path).unwrap();
+        assert!(codex(root.path()).is_none());
+    }
+    #[tokio::test]
+    async fn provider_servers_check_exact_paths_and_nonempty_arrays() {
+        let mut ports = [0; 3];
+        let mut tasks = Vec::new();
+        for (idx, (path, body)) in [
+            ("/api/tags", r#"{"models":[{}]}"#),
+            ("/v1/models", r#"{"data":[]}"#),
+            ("/v1/models", r#"{"data":[{}]}"#),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            ports[idx] = listener.local_addr().unwrap().port();
+            tasks.push(tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0; 2048];
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(buf[..n].starts_with(format!("GET {path} HTTP/1.1").as_bytes()));
+                socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            }));
+        }
+        assert_eq!(
+            json!(servers(ports).await),
+            json!([{"providerId":"ollama","source":"server"},{"providerId":"magpie-local","source":"server"}])
+        );
+        for task in tasks {
+            task.await.unwrap();
+        }
+    }
+    #[tokio::test]
+    async fn provider_servers_share_an_800ms_deadline() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let probes = tokio::spawn(servers([port; 3]));
+        let mut sockets = Vec::new();
+        for _ in 0..3 {
+            sockets.push(
+                tokio::time::timeout(TIMEOUT, listener.accept())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            );
+        }
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_millis(800)).await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(5), probes)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

@@ -2432,3 +2432,67 @@ mod reasoning_parameter_tests {
         let _ = server.await;
     }
 }
+
+#[cfg(test)]
+#[tokio::test]
+async fn provider_azure_requests_use_raw_key_and_version_for_both_protocols() {
+    use axum::{
+        Router,
+        http::{HeaderMap, Uri},
+        routing::post,
+    };
+    use futures_util::StreamExt;
+    for (protocol, path, events) in [
+        (
+            ModelProtocol::Responses,
+            "/openai/v1/responses",
+            "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n",
+        ),
+        (
+            ModelProtocol::ChatCompletions,
+            "/openai/deployments/test/chat/completions",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+        ),
+    ] {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = Router::new().route(
+            path,
+            post(move |uri: Uri, headers: HeaderMap| async move {
+                tx.send((uri, headers)).unwrap();
+                ([("content-type", "text/event-stream")], events)
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}{path}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut model = HttpModel::with_protocol(
+            endpoint,
+            "test".into(),
+            Some("synthetic-key".into()),
+            protocol,
+        )
+        .unwrap()
+        .with_provider_api(
+            Some(areal_config::models::ApiKeyHeader::ApiKey),
+            Some("2024-08-01-preview"),
+        )
+        .unwrap();
+        model.client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let _ = model
+            .chat_limited(
+                vec![Message::text("user", "hello")],
+                vec![],
+                RequestPurpose::Solve,
+                None,
+            )
+            .await
+            .unwrap()
+            .collect::<Vec<_>>()
+            .await;
+        let (uri, headers) = rx.try_recv().unwrap();
+        assert_eq!(uri.query(), Some("api-version=2024-08-01-preview"));
+        assert_eq!(headers["api-key"], "synthetic-key");
+        assert!(!headers.contains_key("authorization"));
+        server.abort();
+    }
+}

@@ -2180,3 +2180,50 @@ fn model_poll_checks_bytes_presence_and_canonical_source() {
         assert!(!matches(&input, &document, &config));
     }
 }
+
+#[test]
+fn provider_api_options_round_trip_and_model_capacity_stays_at_64() {
+    let root = tempfile::tempdir().unwrap();
+    let mut i = inputs(root.path());
+    i.overrides = ConfigOverrides::default();
+    let text = "schema_version=1\n[model]\nprovider='azure'\nname='my-deployment'\n[model.providers.azure]\nendpoint='https://example.invalid/openai/v1/responses'\nprotocol='responses'\napi_key_header='api-key'\napi_version='2024-08-01-preview'\n";
+    write(&mut i, text);
+    let doc = models::read(&i, &[]).unwrap();
+    let mut saved = models::write(
+        &i,
+        models::ModelConfigurationUpdate {
+            expected_revision: doc.revision,
+            data: doc.data,
+            default_model: doc.default_model,
+        },
+        &[],
+    )
+    .unwrap();
+    let selected = load_config(&i).unwrap().model;
+    assert_eq!(selected.api_key_header, Some(models::ApiKeyHeader::ApiKey));
+    assert_eq!(selected.api_version.as_deref(), Some("2024-08-01-preview"));
+    for n in 0..64 {
+        let mut m = saved.data[0].models[0].clone();
+        m.id = format!("other-{n}");
+        saved.data[0].models.push(m);
+    }
+    assert!(
+        models::write(
+            &i,
+            models::ModelConfigurationUpdate {
+                expected_revision: saved.revision,
+                data: saved.data,
+                default_model: saved.default_model
+            },
+            &[]
+        )
+        .is_err()
+    );
+    for invalid in [
+        text.replace("api-key", "Cookie"),
+        text.replace("2024-08-01-preview", "v1&key=x"),
+    ] {
+        write(&mut i, &invalid);
+        assert!(load_config(&i).is_err());
+    }
+}
