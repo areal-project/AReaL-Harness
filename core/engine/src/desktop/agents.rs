@@ -16,7 +16,7 @@ impl Engine {
                 && config.allow_plugin_skills
             {
                 self.freeze_plugin_skills(config);
-                config.selected_skills = Some(self.effective_skill_refs(config, true));
+                config.selected_skills = Some(self.effective_skill_refs(config, SkillScope::Model));
             }
             if let Some(configuration) = &config {
                 self.check_configuration_plugin_profile(configuration)?;
@@ -103,7 +103,7 @@ impl Engine {
         } else {
             config.tool_allowlist = previous.tool_allowlist.clone();
         }
-        let parent_skills = self.effective_skill_refs(&previous, true);
+        let parent_skills = self.effective_skill_refs(&previous, SkillScope::Model);
         config.allow_plugin_skills = previous.allow_plugin_skills
             && (request.agent_profile.is_none()
                 || config
@@ -115,14 +115,17 @@ impl Engine {
             // An explicit empty list means "use no additional skills". It is
             // valid for model-only child configurations that have no profile.
             if skills.iter().any(|s| {
-                !parent_skills.contains(s) || !self.effective_skill_refs(&config, false).contains(s)
+                !parent_skills.contains(s)
+                    || !self
+                        .effective_skill_refs(&config, SkillScope::Profile)
+                        .contains(s)
             }) {
                 return Err(invalid("child skills exceed parent or selected profile"));
             }
             config.selected_skills = Some(skills.clone());
         } else {
             config.selected_skills = Some(
-                self.effective_skill_refs(&config, true)
+                self.effective_skill_refs(&config, SkillScope::Model)
                     .into_iter()
                     .filter(|s| parent_skills.contains(s))
                     .collect(),
@@ -280,10 +283,11 @@ impl Engine {
             configuration.options.max_model_rounds = Some(rounds);
         }
         if let Some(skills) = &task.skills {
-            if skills
-                .iter()
-                .any(|s| !self.effective_skill_refs(&configuration, false).contains(s))
-            {
+            if skills.iter().any(|s| {
+                !self
+                    .effective_skill_refs(&configuration, SkillScope::Profile)
+                    .contains(s)
+            }) {
                 return Err(invalid("worker skill outside profile"));
             }
             configuration.selected_skills = Some(skills.clone());

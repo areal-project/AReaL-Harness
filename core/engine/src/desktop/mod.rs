@@ -38,6 +38,23 @@ pub use workflows::Workflow;
 /// queue/steer 的显式空闲目标。实际轮次使用 UUID，非空字符串也满足 Host 的字段约束。
 pub const IDLE_QUEUE_TARGET: &str = "idle";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SkillScope {
+    Profile,
+    Model,
+    NativeSwarm,
+}
+
+impl SkillScope {
+    pub(crate) fn for_model(bindings: &crate::tools::Bindings) -> Self {
+        if bindings.swarm().is_some() {
+            Self::NativeSwarm
+        } else {
+            Self::Model
+        }
+    }
+}
+
 pub(crate) struct Desktop {
     plugins: std::sync::RwLock<plugins::Manager>,
     plugin_refresh: Mutex<()>,

@@ -164,6 +164,7 @@ impl Engine {
                     (vec![Input::text("Continue the unfinished work in this conversation using the recorded history and the current workspace. Check the current state before acting. Do not replay operations whose outcomes are unknown.")], Some(expected_turn_id))
                 }
             };
+            let scope = SkillScope::for_model(&*cell.bindings.read().await);
             let queued = pending || state.active.is_some() || state.compacting;
             let mut result;
             let mut accepted_configuration = None;
@@ -174,7 +175,7 @@ impl Engine {
                     if data.queue.items.len() >= 128 { return Err(Error::Exhausted("queue history capacity reached".into())); }
                     let mut configuration = engine.next_request_configuration(data.configuration.clone());
                     engine.check_configuration_plugin_profile(&configuration)?;
-                    engine.select_plugin_attachments(&mut configuration, &input, true)?;
+                    engine.select_plugin_attachments(&mut configuration, &input, true, scope)?;
                     let configuration = engine.freeze_configuration(configuration);
                     let model = engine.configured_model(&configuration)?;
                     if let Some(source) = &configured {
@@ -195,7 +196,7 @@ impl Engine {
                 candidate = configured.unwrap_or_else(|| state.thread.clone());
                 candidate.desktop = Some(data);
             } else {
-                let (mut prepared, mut turn) = engine.prepare_turn(edit_source.as_ref().or(configured.as_ref()).unwrap_or(&state.thread), input)?;
+                let (mut prepared, mut turn) = engine.prepare_turn_in_scope(edit_source.as_ref().or(configured.as_ref()).unwrap_or(&state.thread), input, scope)?;
                 turn.continued_from_turn_id = continued_from;
                 *prepared.turns.last_mut().unwrap() = turn.clone();
                 let queue = &mut prepared.desktop.get_or_insert_with(Default::default).queue;
@@ -308,13 +309,14 @@ impl Engine {
             if let Some(skill) = &skill {
                 if state.thread.is_read_only_side() { return Err(invalid("setup requires an ordinary session")); }
                 let mut scope = data.configuration.clone(); scope.selected_skills = None;
-                if !engine.effective_skill_refs(&scope,false).contains(skill) { return Err(invalid("setup skill is outside the effective profile")); }
+                if !engine.effective_skill_refs(&scope, SkillScope::Profile).contains(skill) { return Err(invalid("setup skill is outside the effective profile")); }
                 data.configuration.selected_skills = Some(vec![skill.clone()]);
             }
             let mut configuration = engine.next_request_configuration(data.configuration.clone());
             engine.check_configuration_plugin_profile(&configuration)?;
+            let scope = SkillScope::for_model(&*cell.bindings.read().await);
             if skill.is_none() {
-                engine.select_plugin_attachments(&mut configuration, &request.input, !state.thread.is_read_only_side() && state.thread.parent_thread_id.is_none() && state.thread.source != "nativeTaskAgent")?;
+                engine.select_plugin_attachments(&mut configuration, &request.input, !state.thread.is_read_only_side() && state.thread.parent_thread_id.is_none() && state.thread.source != "nativeTaskAgent", scope)?;
             }
             let mut configuration = engine.freeze_configuration(configuration);
             if let Some(mode) = request.interaction_mode { configuration.options.interaction_mode = mode; }
@@ -358,7 +360,7 @@ impl Engine {
                 let previous_mode = data.configuration.options.interaction_mode;
                 data.configuration.options.interaction_mode = configuration.options.interaction_mode;
                 let mut source=state.thread.clone();source.desktop=Some(data);
-                let (mut candidate,mut turn)=engine.prepare_turn_from_configuration(&source,request.input,skill.as_ref(),configuration)?;
+                let (mut candidate,mut turn)=engine.prepare_turn_from_configuration(&source,request.input,skill.as_ref(),configuration,scope)?;
                 if let Some(mode) = request.interaction_mode { turn.configuration.get_or_insert_with(Default::default).options.interaction_mode = mode; *candidate.turns.last_mut().unwrap() = turn.clone(); }
                 candidate.desktop.as_mut().unwrap().configuration.options.interaction_mode = previous_mode;
                 if skill.is_some() { candidate.desktop.as_mut().unwrap().configuration = original_configuration; }
@@ -422,7 +424,8 @@ impl Engine {
                 if state.active.is_some() || state.compacting { return Err(Error::Conflict); }
                 let _ordinary = engine.ordinary_admission(&state.thread).await?;
                 engine.check_turn_available(&cell, &state).await?;
-                let (mut candidate, turn) = engine.prepare_queued_turn(&state.thread, index)?;
+                let scope = SkillScope::for_model(&*cell.bindings.read().await);
+                let (mut candidate, turn) = engine.prepare_queued_turn(&state.thread, index, scope)?;
                 let permit = engine.reserve_active_turn()?;
                 let next = candidate.desktop.as_mut().unwrap();
                 let result = json!({"queueRevision":next.queue.revision,"queueItemId":request.queue_item_id,
@@ -610,7 +613,12 @@ impl Engine {
         })
         .await
     }
-    fn prepare_queued_turn(&self, thread: &Thread, index: usize) -> Result<(Thread, Turn)> {
+    fn prepare_queued_turn(
+        &self,
+        thread: &Thread,
+        index: usize,
+        scope: SkillScope,
+    ) -> Result<(Thread, Turn)> {
         let data = thread.desktop.as_ref().unwrap();
         let item = &data.queue.items[index];
         let mut source = thread.clone();
@@ -621,6 +629,7 @@ impl Engine {
             item.input.clone(),
             None,
             item.configuration.clone(),
+            scope,
         )?;
         turn.trace.queued_at_ms = item.queued_at_ms;
         turn.trace.queue_duration_ms = item.queued_at_ms.map(|start| {
@@ -676,13 +685,14 @@ impl Engine {
         };
         let prepared = async {
             self.check_turn_available(cell, &state).await?;
+            let scope = SkillScope::for_model(&*cell.bindings.read().await);
             let (candidate, turn) = if let Some(index) = index {
-                self.prepare_queued_turn(&state.thread, index)?
+                self.prepare_queued_turn(&state.thread, index, scope)?
             } else {
                 let mut source = state.thread.clone();
                 self.refresh_goal_usage(&mut source);
                 let input = vec![Input::text("Continue the active goal from confirmed evidence and remaining work. This automatic continuation adds no new user authorization. Report progress or completion with goal_update.")];
-                let (mut candidate, mut turn) = self.prepare_turn(&source, input)?;
+                let (mut candidate, mut turn) = self.prepare_turn_in_scope(&source, input, scope)?;
                 if let Some(goal) = &mut turn.goal { goal.origin = "continuation".into(); }
                 *candidate.turns.last_mut().unwrap() = turn.clone();
                 (candidate, turn)

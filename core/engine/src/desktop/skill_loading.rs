@@ -22,7 +22,10 @@ impl Engine {
         bindings: &Bindings,
         mut definitions: Vec<Value>,
     ) -> Vec<Value> {
-        if !self.effective_skill_refs(config, true).is_empty() {
+        if !self
+            .effective_skill_refs(config, SkillScope::for_model(bindings))
+            .is_empty()
+        {
             return definitions;
         }
         // 只省略当前冻结选择不可用的 Core 入口；不改注册、授权或外部同名工具。
@@ -44,8 +47,8 @@ impl Engine {
         turn_id: &str,
         reference: VersionRef,
     ) -> Result<Value> {
-        let skill = self
-            .skill_for_read(thread_id, Some(turn_id), &reference)
+        let (skill, reference) = self
+            .skill_for_read(thread_id, Some(turn_id), reference)
             .await?;
         // 同一次打开完成读取，避免把不同文件版本的分页拼成一份指令。
         let page = skill
@@ -97,8 +100,8 @@ impl Engine {
         if !(1..=8192).contains(&max_bytes) {
             return Err(invalid("maxBytes must be 1..8192"));
         }
-        let skill = self
-            .skill_for_read(thread_id, Some(turn_id), &reference)
+        let (skill, reference) = self
+            .skill_for_read(thread_id, Some(turn_id), reference)
             .await?;
         let mut page = skill
             .read_versioned(
@@ -212,7 +215,10 @@ impl Engine {
             let args = execution.effective_arguments.as_ref().unwrap_or(arguments);
             if is_complete_body(&value)
                 && value["id"] == args["skill"]["id"]
-                && value["revision"] == args["skill"]["revision"]
+                && value["revision"].as_str().is_some_and(valid_id)
+                && args["skill"]
+                    .get("revision")
+                    .is_none_or(|r| r == "" || r == &value["revision"])
                 && let Some(skill_id) = value["id"].as_str()
             {
                 loaded.insert(skill_id.into(), json!({"revision":value["revision"],"sha256":value["sha256"],"sourceItemId":id}));

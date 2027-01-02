@@ -1,6 +1,7 @@
 //! Turn 准入、追加输入、取消与终态结算。
 
 use super::*;
+use crate::desktop::SkillScope;
 
 impl Cell {
     pub(super) fn ensure_unarchived(&self, state: &State) -> Result<()> {
@@ -124,7 +125,8 @@ impl Engine {
                 "UNKNOWN hook requires operator inspection; refusing replay".into(),
             ));
         }
-        let (candidate, turn) = self.prepare_turn(&state.thread, input)?;
+        let scope = SkillScope::for_model(&*cell.bindings.read().await);
+        let (candidate, turn) = self.prepare_turn_in_scope(&state.thread, input, scope)?;
         let admission = self.reserve_active_turn()?;
         self.persist(&candidate).await?;
         state.thread = candidate;
@@ -137,16 +139,14 @@ impl Engine {
         thread: &Thread,
         input: Vec<Input>,
     ) -> Result<(Thread, Turn)> {
-        self.prepare_turn_with_skill(thread, input, None)
+        self.prepare_turn_in_scope(thread, input, SkillScope::Model)
     }
 
-    /// Setup's Core-selected skill is the complete selection. Package text is not
-    /// a user Composer attachment and must never be parsed for additional refs.
-    pub(super) fn prepare_turn_with_skill(
+    pub(super) fn prepare_turn_in_scope(
         &self,
         thread: &Thread,
         input: Vec<Input>,
-        skill: Option<&areal_protocol::desktop::VersionRef>,
+        scope: SkillScope,
     ) -> Result<(Thread, Turn)> {
         let configuration = self.next_request_configuration(
             thread
@@ -156,15 +156,18 @@ impl Engine {
                 .unwrap_or_default(),
         );
         self.check_configuration_plugin_profile(&configuration)?;
-        self.prepare_turn_from_configuration(thread, input, skill, configuration)
+        self.prepare_turn_from_configuration(thread, input, None, configuration, scope)
     }
 
+    /// Setup's Core-selected skill is the complete selection. Package text is not
+    /// a user Composer attachment and must never be parsed for additional refs.
     pub(super) fn prepare_turn_from_configuration(
         &self,
         thread: &Thread,
         input: Vec<Input>,
         skill: Option<&areal_protocol::desktop::VersionRef>,
         mut configuration: areal_protocol::desktop::EffectiveConfig,
+        scope: SkillScope,
     ) -> Result<(Thread, Turn)> {
         if let Some(skill) = skill {
             configuration.selected_skills = Some(vec![skill.clone()]);
@@ -175,6 +178,7 @@ impl Engine {
                 !thread.is_read_only_side()
                     && thread.parent_thread_id.is_none()
                     && thread.source != "nativeTaskAgent",
+                scope,
             )?;
         }
         self.check_selected_plugin_tools(thread, &configuration)?;

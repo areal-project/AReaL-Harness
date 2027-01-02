@@ -36,7 +36,7 @@ impl Model for Recorder {
         )])))
     }
 }
-fn fixture() -> tempfile::TempDir {
+pub(super) fn fixture() -> tempfile::TempDir {
     let t = tempfile::tempdir().unwrap();
     write(
         t.path(),
@@ -66,13 +66,13 @@ fn fixture() -> tempfile::TempDir {
     write(t.path(), "pkg/shared/data.txt", "original asset");
     t
 }
-async fn install(e: &Arc<Engine>, s: &Store) -> Value {
+pub(super) async fn install(e: &Arc<Engine>, s: &Store) -> Value {
     let d = s.read("sample@local").unwrap();
     e.plugin_install(d.id, "user".into(), d.revision, d.source, d.source_digest)
         .await
         .unwrap()
 }
-fn reference(v: &Value) -> VersionRef {
+pub(super) fn reference(v: &Value) -> VersionRef {
     serde_json::from_value(json!({"id":v["id"],"revision":v["revision"]})).unwrap()
 }
 // Slow external Git transport must not hold the Engine's authority publication lock.

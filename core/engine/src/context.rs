@@ -748,7 +748,12 @@ impl Engine {
             }
             return Ok(Some(instructions));
         }
-        if self.runtime.is_none() && cell.state.lock().await.thread.desktop.is_none() {
+        let skill_scope = desktop::SkillScope::for_model(&*cell.bindings.read().await);
+        let native_swarm = skill_scope == desktop::SkillScope::NativeSwarm;
+        if !native_swarm
+            && self.runtime.is_none()
+            && cell.state.lock().await.thread.desktop.is_none()
+        {
             return Ok(
                 chat_runtime.then(|| InstructionText::new(model::CHAT_RUNTIME_STATUS.to_owned()))
             );
@@ -835,7 +840,7 @@ impl Engine {
                 instructions.push(Kind::Rules, &profile.display_name, &profile.instructions);
             }
             // 仅在确有已生效技能时追加动态技能目录；无技能时与 project_skill_tools 同步省略技能加载说明。
-            dynamic_skill_refs = self.effective_skill_refs(config, true);
+            dynamic_skill_refs = self.effective_skill_refs(config, skill_scope);
             instructions.push(Kind::Rules, "会话规则", &config.instructions);
             instructions.push(Kind::Rules, "附加规则", "\nClient appended instructions:\n");
             instructions.push(Kind::Rules, "附加规则", &config.options.append_instructions);
@@ -868,13 +873,16 @@ impl Engine {
                 &format!("\n\n{}", agents::INSTRUCTIONS),
             );
         }
+        if native_swarm {
+            instructions.push(Kind::Other, "原生 Swarm", "\nNative Swarm is active for this thread. Its tools (board_read, board_post, swarm_wait, and swarm_manage when available) take precedence over external swarm skills or CLIs.\n");
+        }
         if configuration.is_some() {
             if !dynamic_skill_refs.is_empty() {
                 instructions.push(
                     Kind::Skills,
                     "技能目录",
                     &format!(
-                        "\nAvailable skills: {}\nBefore applying a selected skill, use skill_load to load its complete SKILL.md. Read required supporting instructions before acting on them; skill_resource_read pages are for resource inspection, not complete skill activation. If loading fails, state the limitation; never assume a partial page contains all rules.",
+                        "\nAvailable skills: {}\nBefore applying a selected skill, use skill_load to load its complete SKILL.md. Pass skill.id alone unless multiple revisions are selected for that ID. Read required supporting instructions before acting on them; skill_resource_read pages are for resource inspection, not complete skill activation. If loading fails, state the limitation; never assume a partial page contains all rules.",
                         serde_json::to_string(&self.skill_summaries(&dynamic_skill_refs))?
                     ),
                 );

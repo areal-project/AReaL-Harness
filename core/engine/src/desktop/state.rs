@@ -1085,7 +1085,7 @@ impl Engine {
                 drop(catalog);
                 if !skills.iter().all(|skill| {
                     engine
-                        .effective_skill_refs(&configuration, false)
+                        .effective_skill_refs(&configuration, SkillScope::Profile)
                         .contains(skill)
                 }) {
                     return Err(invalid("selected skill is outside the effective profile"));
