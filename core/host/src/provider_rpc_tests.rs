@@ -79,7 +79,7 @@ async fn provider_import_checks_local_authority_and_keeps_keys_out_of_receipts()
 #[tokio::test(flavor = "current_thread")]
 async fn sqlite_provider_save_reveal_authorize_reset_and_remove() {
     tokio::task::LocalSet::new()
-        .run_until(async {
+        .run_until(Box::pin(async {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path().canonicalize().unwrap();
             let (host, save) =
@@ -179,6 +179,6 @@ async fn sqlite_provider_save_reveal_authorize_reset_and_remove() {
             );
             assert_eq!(host.registry.vault.backend_read_count(), 0);
             assert!(!host.home.join("host/vault-sealed").exists());
-        })
+        }))
         .await;
 }

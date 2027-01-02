@@ -75,10 +75,13 @@ pub(super) fn read(db: &Connection, entry: &str) -> Result<Option<Value>> {
 impl Vault {
     pub(super) fn sqlite_credentials(&self) -> bool {
         #[cfg(test)]
-        if self.isolated_files {
-            return false;
+        {
+            !self.isolated_files
         }
-        true
+        #[cfg(not(test))]
+        {
+            true
+        }
     }
 
     pub(super) fn credential_db(&self) -> Result<Connection> {
