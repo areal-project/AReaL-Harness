@@ -251,13 +251,12 @@ impl Session {
         if let Some(row) = existing {
             return self.bound_retry(project, request, &row).await;
         }
-        if !matches!(method, "session.open" | "subscription.close") {
-            if let Some(row) = self
+        if !matches!(method, "session.open" | "subscription.close")
+            && let Some(row) = self
                 .command_record(project, text(request, "commandId")?)
                 .await?
-            {
-                return self.bound_retry(project, request, &row).await;
-            }
+        {
+            return self.bound_retry(project, request, &row).await;
         }
         let adapter = self.adapter(&binding.backend_id)?;
         let caps = self.effective(project, &binding.backend_id, adapter.as_ref())?;

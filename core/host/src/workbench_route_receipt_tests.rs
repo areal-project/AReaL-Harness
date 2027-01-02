@@ -600,10 +600,12 @@ async fn native_connect_keeps_schedule_pause_while_waiting_on_the_live_gate() {
             let connect=desktop_command(&host,"local","native-connection",&request);
             tokio::pin!(connect);
             assert!(futures_util::poll!(&mut connect).is_pending());
-            let slots=host.slots.borrow();
-            let live=slots["project"].live_ensure.as_ref().unwrap();
-            assert_ne!(live.request_id,original);
-            assert!(!live.admitted.get());
+            // Explicit resume holds a permit while waiting for the gate. It
+            // publishes an activation ID only after it has been admitted.
+            assert!(host.stop_admission.busy());
+            assert!(host.slots.borrow()["project"].live_ensure.is_none());
+            assert!(host.schedules.suppressed("project"));
+            assert_eq!(host.read_operation(&original).unwrap().unwrap().receipt["requestId"],original);
         }
         assert!(!host.stop_admission.busy());
         assert_eq!(host.read_operation(&original).unwrap().unwrap().receipt["state"],"acceptedPending");
