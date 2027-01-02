@@ -75,3 +75,33 @@ export function createNativeSettings(bridge = desktop): NonNullable<SettingsCont
     },
   };
 }
+
+export function windowSettingsBridge(restartHostWhenIdle?: () => void | Promise<void>): SettingsContext["native"] {
+  const readPerms = () => {
+    try {
+      const parsed = JSON.parse(SessionBridge.checkMacosPermissions()) as {
+        screenAccess?: boolean;
+        accessibility?: boolean;
+      };
+      return {
+        screenAccess: parsed.screenAccess === true,
+        accessibility: parsed.accessibility === true,
+      };
+    } catch {
+      return { screenAccess: false, accessibility: false };
+    }
+  };
+  return {
+    ...createNativeSettings(),
+    ...(restartHostWhenIdle
+      ? {
+          relaunch: async () => {
+            await restartHostWhenIdle();
+            return { restarted: true };
+          },
+        }
+      : {}),
+    screenAccess: async () => ({ granted: readPerms().screenAccess }),
+    accessibility: async () => ({ granted: readPerms().accessibility }),
+  };
+}

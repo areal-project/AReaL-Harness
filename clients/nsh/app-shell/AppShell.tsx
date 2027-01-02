@@ -1,24 +1,20 @@
 import { watchProjectWorktrees, workbench, type Workbench } from "../features/worktree/model";
 import type { WorktreeItem } from "../generated/domains/worktree";
-import { LandingBar } from "../features/worktree/WorktreeBar";
 import { NativeTrajectoryWorkspace } from "../features/trajectory/NativeTrajectoryWorkspace";
 import { createStandaloneUpdater } from "./updater";
-import { createNativeSettings } from "./nativeSettings";
+import { OverlayLayer, WindowOverlays, WorkspaceWithNotices, overviewContent } from "./OverlayLayer";
 import { hostDiagnosticText, statusText, tr, uiLocale } from "../shared/i18n";
 import { restartConnectedHost } from "./hostRestart";
 import type { StopDiagnostic } from "../shared/stopDiagnostic";
-import { BrowserSlot } from "./BrowserSlot";
 import { applyThreadDraftMutation, receiveCreatedDraft } from "../features/chat/drafts";
 import type { DeferredMessage, PendingSend, ThreadDraftMutation } from "../features/chat/types";
 import { LOWERCASE_UUID_PATTERN } from "../shared/commandIdentity";
 import { isPlainRecord } from "../shared/hostRpcError";
 import type { BrowserProviderEffective } from "../../client-ts/generated/host-protocol";
 import { Application, FileDialog, Window, titleBar, windowState } from "nsh/desktop";
-import { SessionBridge } from "areal-nsh-native";
 import { ShellProjection } from "../../client-ts/src/session/navigation.ts";
 import {
   Notifications,
-  Scroll,
   Storage,
   wakeCount,
   Text,
@@ -29,46 +25,21 @@ import {
   effect,
   untracked,
   colorScheme,
-  perfStats,
   setColorScheme,
   setFpsEnabled,
   setFpsMode,
   signal,
   type ViewRef,
 } from "nsh";
-import { Button as BaseButton, Input, ResizablePanel, ResizablePanelGroup, TitleBar } from "nsh/base";
-import { Icon } from "nsh-icon";
-import {
-  Cloud,
-  Folder,
-  MoreHorizontal,
-  PanelLeft,
-  PanelRight,
-  Settings,
-  WifiOff,
-} from "nsh-icon-lucide";
-import {
-  Accordion,
-  AccordionItem,
-  AccordionPanel,
-  AccordionTrigger,
-  Button,
-  DropdownMenu,
-  DropdownMenuItem,
-  DropdownMenuShortcut,
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-  Tooltip,
-} from "nsh-longbridge";
+import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import { ChatSlots, renderEmptyWorkspace } from "./WorkspaceContent";
 import { installActions, shellActions } from "./actions";
 import { commands } from "./commands";
 import { keyOf, type Anchor, type ChatActions, type WorkbenchHost, type Target } from "./contracts";
 import { WindowFocusGuard, type FocusRequest, type FocusToken } from "../shared/focusGuard";
 import { createDesktopChrome } from "./desktopChrome";
+import { panelLayout, RightWorkbenchShell } from "./RightWorkbenchShell";
+import { WorkspaceTitleBar } from "./WorkspaceTitleBar";
 import {
   NotificationDispatcher,
   createHostNoticeGate,
@@ -76,6 +47,7 @@ import {
 } from "./notifications";
 import type { HostNotice } from "../transports/nativeDesktop";
 import { Sidebar, RestartNotice } from "../features/sidebar/Sidebar";
+import { SidebarShell, clampSidebarWidth } from "./SidebarShell";
 import {
   locate,
   ordered,
@@ -85,9 +57,8 @@ import {
   type ShellProjectRow,
 } from "../features/sidebar/index";
 import { windowChannel } from "../features/terminal/windowChannel";
-import { TerminalPane, type TerminalChannelLike } from "../features/terminal/TerminalPane";
+import type { TerminalPane, TerminalChannelLike } from "../features/terminal/TerminalPane";
 import {
-  ReviewPane,
   readReview,
   summarizeReviewFiles,
   type ReviewFileStats,
@@ -143,26 +114,24 @@ function summarizeTurnForReview(
     hasChanges: mayHaveChanges ? undefined : false,
   };
 }
-import { FilesPane } from "../features/files/FilesPane";
 import type {
   ExternalFileOps,
   StreamFileTarget,
   StreamReviewTarget,
 } from "../features/files/fileRouting";
 import type { fetchHostWorkspaceMedia } from "../features/chat/hostMedia";
-import { SidePane, type SidePaneObserver } from "../features/side/SidePane";
+import type { SidePaneObserver } from "../features/side/SidePane";
 import {
   createSideChatStore,
   createSideParentOwner,
   type SideChatStore,
   type SideParentOwner,
 } from "../features/side/sideController";
-import { ManageUnavailableCard, type ManageSurface } from "./ManageUnavailableCard";
+import type { ManageSurface } from "./ManageUnavailableCard";
 import type { ScopedAppearancePreference } from "../features/settings/settingsController";
 type WorkspaceSurfaceOwner = "chat" | "tasks" | "trajectory";
 import {
   NATIVE_SETTINGS_WINDOW_ID,
-  NativeSettingsWindow,
   type ActiveSettingsPageId,
   type NativeSettingsSnapshot,
   type SkillDraftBinding,
@@ -170,24 +139,15 @@ import {
 import type { SettingsPageId } from "../features/settings/copy";
 import {
   ScheduledTasksWorkspace,
-  formatScheduleLabel,
   hasHostSchedules,
   watchSchedules,
 } from "../features/tasks";
 import { listSchedules, scheduleDomain, watchScheduleDomain } from "../features/tasks/scheduleDomain";
 import { projectAutomations, scheduleRow, type NormalizedScheduleTask } from "../../client-ts/src/schedules/index.ts";
 import {
-  OverviewTitlebarTrigger,
-  OverviewPanel,
   dismissOverviewState,
-  filterContextualSchedules,
-  projectContextualBackgroundTasks,
   resolveOverviewPresentation,
-  resolveOverviewWorktreeChip,
-  shouldShowOverviewAttentionDot,
-  summarizeOverviewDiff,
   toggleOverviewState,
-  type OverviewDiffSummary,
 } from "../features/overview";
 import { layerStack, useLayerEntry } from "../ui-kit/layerStack";
 import { keymap } from "nsh";
@@ -204,11 +164,11 @@ import {
 } from "../shared/slotRegistry";
 import { createProjectlessDraft, ProjectlessEmptyComposer } from "../features/chat/ProjectlessEmptyComposer";
 import type { SettingsLocale } from "../components/settings-kit/types";
-import { createWorktreeController, type SettingsContext } from "../features/settings/controls";
+import { createWorktreeController } from "../features/settings/controls";
 import { buildSettingsContext } from "../features/settings/pages/slice5aSupport";
-import { Notices, notify } from "../ui-kit/Workbench";
+import { notify } from "../ui-kit/Workbench";
 import { createDesktopSwarm, resolveSwarmLogicalProjectId } from "../features/swarm/desktop";
-import { SwarmHeader, Sidecar } from "../features/swarm/Sidecar";
+import { SwarmHeader } from "../features/swarm/Sidecar";
 import { threadDrafts } from "../../client-ts/src/swarm/index.ts";
 import {
   ChatFeature,
@@ -220,24 +180,9 @@ import { creationParams, DraftComposer } from "../features/chat/composer/draft";
 import { loadCatalog, type Catalog, type Project as ComposerProject } from "../features/chat/composer/catalog";
 import type { BenchmarkMetrics } from "../features/chat/benchmarkFixtures";
 import type { SessionCapabilities, ShellHostAdapter, ThreadPersistenceStore } from "../features/chat/types";
-import { SurfaceButton, MetricRow, StatusPill } from "../ui-kit/SurfacePrimitives";
-import {
-  RIGHT_WORKBENCH_WIDTHS,
-  RightWorkbenchTabBar,
-  computeRightWorkbenchDefaultWidth,
-  computeRightWorkbenchMaxWidth,
-  shouldAutoCollapseRightWorkbench,
-  type RightWorkbenchMode,
-} from "./RightWorkbenchTabBar";
-import {
-  BREAKPOINTS,
-  SIDEBAR_BACKDROP,
-  SUBTLE_COLOR_TRANSITION,
-  TITLE_BAR_HEIGHT,
-  iconClassFor,
-  sidebarSurfaceTint,
-  workspaceHeaderPaddingLeft,
-} from "../ui-kit/design";
+import { SurfaceButton } from "../ui-kit/SurfacePrimitives";
+import { shouldAutoCollapseRightWorkbench, type RightWorkbenchMode } from "./RightWorkbenchTabBar";
+import { BREAKPOINTS, workspaceHeaderPaddingLeft } from "../ui-kit/design";
 import { surfacePalette, tokens } from "../ui-kit/desktopTokens";
 
 export type ShellSlotProps = {
@@ -323,46 +268,7 @@ export type AppShellProps = {
 };
 
 export type { ShellProjectRow };
-const MIN_SIDEBAR_WIDTH = 180;
-const MAX_SIDEBAR_WIDTH = 420;
-
-/** 仅在超窄窗口物理上无法容纳三栏最小宽度时，临时隐藏侧栏而不改写用户折叠开关。 */
-export function canFitSidebarWithInspector(options: {
-  windowWidth: number;
-  sidebarWidth?: number;
-  inspectorWidth?: number;
-  demo: boolean;
-}): boolean {
-  if (options.demo) return options.windowWidth >= BREAKPOINTS.compactWidth;
-  const minSidebar = BREAKPOINTS.prodMinSidebarWidth;
-  const minInspector = Math.min(
-    options.inspectorWidth ?? RIGHT_WORKBENCH_WIDTHS.min,
-    RIGHT_WORKBENCH_WIDTHS.min,
-  );
-  return (
-    options.windowWidth >=
-    minSidebar + minInspector + RIGHT_WORKBENCH_WIDTHS.minChat
-  );
-}
-
-/** 三栏并排时按可用空间弹性夹紧实际渲染侧栏宽度，保留用户偏好宽度以便收起右侧栏或拉宽窗口后自动恢复。 */
-export function computeEffectiveSidebarWidth(options: {
-  windowWidth: number;
-  preferredWidth: number;
-  inspectorOpen: boolean;
-  demo: boolean;
-}): number {
-  const minSidebar = options.demo ? MIN_SIDEBAR_WIDTH : BREAKPOINTS.prodMinSidebarWidth;
-  const preferred = Math.max(minSidebar, clampSidebarWidth(options.preferredWidth));
-  if (options.demo || !options.inspectorOpen) return preferred;
-  const maxAvailable =
-    options.windowWidth - RIGHT_WORKBENCH_WIDTHS.min - RIGHT_WORKBENCH_WIDTHS.minChat;
-  return Math.max(minSidebar, Math.min(preferred, Math.floor(maxAvailable)));
-}
-
-export function clampSidebarWidth(width: number): number {
-  return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, Math.round(width)));
-}
+export { canFitSidebarWithInspector, computeEffectiveSidebarWidth, clampSidebarWidth } from "./SidebarShell";
 
 function parseShellProjects(raw: string): ShellProjectRow[] {
   try {
@@ -371,11 +277,6 @@ function parseShellProjects(raw: string): ShellProjectRow[] {
   } catch {
     return [];
   }
-}
-
-function formatMemoryMiB(bytes: number | null | undefined): string {
-  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return "measuring…";
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
 function isDeferredMessage(value: unknown): value is DeferredMessage {
@@ -2006,10 +1907,6 @@ export function AppShell(props: AppShellProps) {
     props.adapter.close();
   });
 
-  const adjustSidebar = (delta: number) => {
-    sidebarWidth.set(clampSidebarWidth(sidebarWidth() + delta));
-  };
-
   const toggleTheme = () => {
     try {
       applySettingsAppearance({ ...settingsAppearance(), theme: colorScheme() === "dark" ? "light" : "dark" });
@@ -2450,52 +2347,11 @@ export function AppShell(props: AppShellProps) {
     inspectorVisible();
     untracked(() => inspectorMeasuredWidth.set(undefined));
   });
-  const noticeRightOffset = () => {
-    if (!inspectorVisible()) return tokens.spacing.lg;
-    const width =
-      inspectorMeasuredWidth() ?? Math.min(inspectorDefaultWidth(), inspectorMaxWidth());
-    return width + tokens.spacing.lg;
-  };
-  const inspectorDefaultWidth = () =>
-    computeRightWorkbenchDefaultWidth({
-      mode: inspectorMode(),
-      expanded: inspectorExpanded(),
-      windowWidth: windowState()?.contentBounds.size.width ?? 1120,
-      swarmWide: swarmPatchVisible(),
-      demo: props.demo,
-      preferredWidth: inspectorPreferredWidth(),
-    });
-
-  const sidebarFitsWithInspector = () =>
-    canFitSidebarWithInspector({
-      windowWidth: windowState()?.contentBounds.size.width ?? 1120,
-      sidebarWidth: sidebarWidth(),
-      inspectorWidth: inspectorDefaultWidth(),
-      demo: props.demo,
-    });
-
-  const sidebarVisible = () => {
-    if (sidebarCollapsed()) return false;
-    if (!inspectorVisible()) return true;
-    return sidebarFitsWithInspector();
-  };
-
-  const renderedSidebarWidth = () =>
-    computeEffectiveSidebarWidth({
-      windowWidth: windowState()?.contentBounds.size.width ?? 1120,
-      preferredWidth: sidebarWidth(),
-      inspectorOpen: inspectorVisible(),
-      demo: props.demo,
-    });
-
-  const inspectorMaxWidth = () =>
-    !inspectorVisible()
-      ? RIGHT_WORKBENCH_WIDTHS.max
-      : computeRightWorkbenchMaxWidth({
-          windowWidth: windowState()?.contentBounds.size.width ?? 1120,
-          sidebarWidth: renderedSidebarWidth(),
-          sidebarVisible: sidebarVisible(),
-        });
+  const { noticeRightOffset, inspectorDefaultWidth, inspectorMaxWidth,
+    sidebarFitsWithInspector, sidebarVisible, renderedSidebarWidth } = panelLayout({
+    demo: props.demo, inspectorMode, inspectorExpanded, inspectorVisible, inspectorMeasuredWidth,
+    inspectorPreferredWidth, swarmPatchVisible, sidebarWidth, sidebarCollapsed,
+  });
 
   const overviewAvailable = () => !props.demo && threadVisible() && !startupVisible();
 
@@ -2598,6 +2454,15 @@ export function AppShell(props: AppShellProps) {
     },
   });
 
+  const closeOverviewFromEscape = () => {
+    if (disposed || focusGuard.isComposing()) return;
+    if (layerStack.top()?.id === overviewLayer.id) {
+      layerStack.dismissTop("escape-key");
+    } else {
+      dismissOverviewPopover(true);
+    }
+  };
+
   const unbindOverviewShortcuts: Array<() => void> = [];
   if (!props.demo) {
     try {
@@ -2646,14 +2511,7 @@ export function AppShell(props: AppShellProps) {
     try {
       stopEscape = keymap.bind(
         "escape",
-        () => {
-          if (disposed || focusGuard.isComposing()) return;
-          if (layerStack.top()?.id === overviewLayer.id) {
-            layerStack.dismissTop("escape-key");
-          } else {
-            dismissOverviewPopover(true);
-          }
-        },
+        closeOverviewFromEscape,
         { when: "always" },
       );
     } catch {
@@ -2823,80 +2681,23 @@ export function AppShell(props: AppShellProps) {
     });
   });
 
-  const overviewWorktree = () =>
-    resolveOverviewWorktreeChip(
-      workspaceProject(),
-      worktreeModel()?.tree()?.branchName ?? swarm.member()?.target.worktreeRef,
-    );
-  const overviewDiffSummary = (): OverviewDiffSummary => {
-    const scopeKey = currentOverviewReviewScopeKey();
-    const ws = overviewWorkspaceReview();
-    if (ws && scopeKey && ws.scopeKey === scopeKey) {
-      return {
-        additions: ws.additions,
-        deletions: ws.deletions,
-        changedFiles: ws.fileCount,
-        changedTurns: 0,
-      };
-    }
-    return summarizeOverviewDiff(turns());
-  };
-  const overviewScheduledSection = () => {
-    const target = active();
-    const locale = settingsLocale();
-    return filterContextualSchedules({
-      scheduledTasks: overviewSchedules().map((task) => ({
-        id: task.id,
-        title: task.title,
-        projectId: task.projectId,
-        sourceThreadId: task.sourceThreadId,
-        boundThreadId: task.threadId,
-        paused: task.paused,
-        healthState: task.healthState,
-        cancelled: task.cancelled,
-        deleteRequested: task.deleteRequested,
-        completionState: task.completionState,
-        progressSeq: task.progressSeq,
-        readProgressSeq: task.readProgressSeq,
-        cadenceLabel: formatScheduleLabel(task, locale),
-        activeRunStatus: task.activeRun?.status ?? null,
-      })),
-      currentProjectId: target?.projectId ?? null,
-      currentThreadId: target?.threadId ?? null,
-    });
-  };
-  const overviewBackgroundSection = (expanded: boolean) => {
-    const snap = swarm.current();
-    const term = terminalSummary();
-    return projectContextualBackgroundTasks({
-      swarmState: snap
-        ? {
-            status: snap.status,
-            members: snap.members.map((m) => ({
-              memberId: m.memberId,
-              role: m.role,
-              state: m.state,
-            })),
-            openAsks: snap.openAsks.map((a) => ({
-              askId: a.source === "board_ask" ? a.askId : a.interactionId,
-              summary: a.summary,
-              targetMemberId: a.source === "board_ask" ? a.targetMemberId : a.memberId,
-            })),
-          }
-        : null,
-      turnActive: Boolean(metrics().streaming || activeRowInfo()?.row.running),
-      terminalRunningCount: term.runningCount,
-      expanded,
-    });
-  };
-  const showOverviewAttentionDot = () =>
-    shouldShowOverviewAttentionDot({
-      overviewOpen: overviewOpen(),
-      overviewPresentation: overviewPresentation(),
-      swarmOpenAsks: swarm.current()?.openAsks.length ?? 0,
-      swarmRunning: swarmRunning(),
-      contextualSchedulesAttention: overviewScheduledSection().attentionCount,
-    });
+  const overview = overviewContent({
+    active, workspaceProject, branchName: () => worktreeModel()?.tree()?.branchName,
+    currentOverviewReviewScopeKey, overviewWorkspaceReview, turns, overviewSchedules, settingsLocale,
+    swarm, swarmRunning, swarmAvailable, turnActive: () => Boolean(metrics().streaming || activeRowInfo()?.row.running),
+    terminalSummary, terminalDisabled, browserSummary, overviewOpen, overviewPresentation,
+    anchor: overviewAnchorRef, openOverviewTool, openTerminal,
+    openSwarm: () => {
+      overviewOpen.set(false);
+      expandSwarm();
+    },
+    openTasks: (taskId) => {
+      overviewOpen.set(false);
+      void openNativeTasksView(taskId);
+    },
+    onClose: closeOverviewFromEscape,
+    onDismissOverlay: () => dismissOverviewPopover(false),
+  });
 
   const activeRowInfo = () => {
     const target = active();
@@ -3021,129 +2822,331 @@ export function AppShell(props: AppShellProps) {
     }
   };
 
-  const renderEmptyWorkspace = () => {
-    const phase = connectionPhase();
-    const scheme = colorScheme();
-    const palette = surfacePalette(scheme);
-    if (phase === "offline") {
-      return (
-        <View
-          testID="workspace.offline"
-          style={{
-            flex: 1,
-            alignItems: "center",
-            justifyContent: "center",
-            padding: tokens.spacing.xl,
-          }}
-        >
-          <View style={{ width: "100%", maxWidth: 420, gap: tokens.spacing.md }}>
-            <Empty>
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <Icon icon={WifiOff} size={20} class={iconClassFor(scheme, "muted")} />
-                </EmptyMedia>
-                <EmptyTitle>{tr("AReaL background service is offline")}</EmptyTitle>
-                <EmptyDescription>
-                  {tr("Unable to reach the local AReaL service right now. Your conversations and unsent drafts are safely preserved on disk. Reconnect to resume.")}</EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <View style={{ flexDirection: "row", justifyContent: "center" }}>
-                  <Button
-                    variant="default"
-                    size="md"
-                    testID="connection.reconnect"
-                    onPress={reconnect}
-                  >
-                    {tr("Reconnect")}</Button>
-                </View>
-              </EmptyContent>
-            </Empty>
-            {rawError() ? (
-              <View style={{ width: "100%", maxWidth: 340, alignSelf: "center" }}>
-                <Accordion
-                  value={detailsOpen()}
-                  onChange={(e) => detailsOpen.set(e.value)}
-                >
-                  <AccordionItem value="details">
-                    <AccordionTrigger
-                      testID="connection.details.toggle"
-                      labelStyle={{ fontSize: tokens.typography.meta, color: palette.muted }}
-                    >
-                      {tr("Technical details")}</AccordionTrigger>
-                    <AccordionPanel>
-                      <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
-                        {statusText(rawError())}
-                      </Text>
-                    </AccordionPanel>
-                  </AccordionItem>
-                </Accordion>
-              </View>
-            ) : null}
-          </View>
-        </View>
+  const renderChatSlot = () => {
+    const currentDraft = draftTarget();
+    if (currentDraft && !props.demo) {
+      activeChatInstanceId = 0;
+      openedThreadIdentity = null;
+      // 新建回执前可能先收到侧栏快照。引用候选只在打开草稿时取样，避免重挂载中断首发。
+      const draftProject = () => projects().find(p => p.projectId === currentDraft.project.projectId);
+      const draftGroup = untracked(() => groups()).find(
+        (g) => g.project.projectId === currentDraft.project.projectId,
       );
-    }
-    const primaryProject = groups()[0]?.name;
-    const hasAnyProject = groups().length > 0;
-    if (isProjectlessEmpty()) {
       return (
-        <ProjectlessEmptyComposer
+        <DraftComposerView
+          swarm={swarm}
           host={host}
-          canAddProject={canAddProject()}
-          busy={!!busy()}
-          onAddProject={() => void addProject()}
+          healthyConnection={() => connectionPhase() === "connected" ? connection : undefined}
+          project={currentDraft.project}
+          currentGeneration={() => draftProject() ? getLiveServiceGeneration(currentDraft.project.projectId) : null}
+          projectName={currentDraft.name}
+          sourceRoot={currentDraft.sourceRoot}
+          initialWorktreeOpen={!!currentDraft.project.continuedFrom}
+          initialText={currentDraft.initialText}
+          initialSubmission={currentDraft.initialSubmission}
+          initialSkillBinding={currentDraft.initialSkillBinding}
+          projectThreads={ordered(draftGroup?.rows ?? [], false, "updated_at").map((row) => ({
+            threadId: row.summary.id,
+            title: row.title,
+          }))}
+          projectCatalogRevision={() => draftProject()?.modelCatalogRevision}
+          modelsCatalogRevision={() => modelsCatalogRevision()}
           onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
-          state={projectless}
-          pickUploads={props.pickUploads}
-          onSubmit={submitProjectless}
+          onOpenWorktreeSettings={() => void openNativeSettingsWindow("worktree")}
+          onCancel={() => draftTarget.set(null)}
+          onCreated={async (created, preservedDraft, isCurrent, revealSwarm) => {
+            if (disposed) return false;
+            const remainder = currentDraft.initialSubmission?.remainder;
+            if (remainder) {
+              const draft = typeof preservedDraft === "string" ? { text: preservedDraft } : preservedDraft;
+              preservedDraft = { ...draft, text: (draft?.text ?? "") + remainder };
+            }
+            if (preservedDraft) await receiveCreatedDraft(threadStore, created, preservedDraft);
+            if (!isCurrent()) return false;
+            if (disposed || draftTarget() !== currentDraft) return true;
+            if (navEpoch === currentDraft.navEpoch && surfaceOwner() === "chat") {
+              if (revealSwarm) {
+                const launched = swarm.state().snapshot;
+                if (!revealNewSwarm(launched)) expandSwarm();
+              }
+              if (locate(groups(), created)) {
+                // flush 期间仍可输入或入队。旧修订不能卸载编辑器，交给同一次创建重新移交。
+                await select(created, () => {
+                  if (isCurrent()) return true;
+                  currentDraft.navEpoch = navEpoch;
+                  return false;
+                });
+                return isCurrent();
+              } else {
+                const serviceGeneration = getLiveServiceGeneration(created.projectId);
+                if (serviceGeneration) awaitingSummary = { target: created, nav: navEpoch, serviceGeneration };
+                openedThreadIdentity = null;
+                turns.set([]);
+                active.set(created);
+                syncActiveThreadGuard(keyOf(created));
+                draftTarget.set(null);
+                requestComposerFocus();
+                void host.refreshShell?.().catch(error => {
+                  if (!disposed && active() === created) notify(String(error));
+                });
+                return true;
+              }
+            }
+            draftTarget.set(null);
+            return true;
+          }}
         />
       );
     }
-    return (
-      <View
-        testID="workspace.empty"
-        style={{
-          flex: 1,
-          alignItems: "center",
-          justifyContent: "center",
-          padding: tokens.spacing.xl,
-        }}
-      >
-        <View style={{ width: "100%", maxWidth: 420 }}>
-          <Empty>
-            <EmptyHeader>
-              <Text style={{ fontSize: 26, fontWeight: "500", color: palette.text, textAlign: "center" }}>
-                {primaryProject ? tr("What should we build in {0}?", primaryProject) : tr("What would you like to build?")}
-              </Text>
-            </EmptyHeader>
-            <EmptyContent>
-              <View style={{ flexDirection: "row", justifyContent: "center", gap: tokens.spacing.sm }}>
-                {hasAnyProject ? (
-                  <Button
-                    variant="default"
-                    size="md"
-                    testID="empty.newConversation"
-                    disabled={!!busy()}
-                    onPress={newConversation}
-                  >
-                    {tr("New conversation")}
-                  </Button>
-                ) : (
-                  <Button
-                    variant="default"
-                    size="md"
-                    testID="empty.addProject"
-                    disabled={!canAddProject() || !!busy()}
-                    onPress={() => void addProject()}
-                  >
-                    {tr("Open project")}
-                  </Button>
-                )}
-              </View>
-            </EmptyContent>
-          </Empty>
+    if (!props.demo && startupVisible()) return null;
+    const target = active();
+    const _openNonce = chatOpenNonce();
+    void _openNonce;
+    if (!target) {
+      activeChatInstanceId = 0;
+      openedThreadIdentity = null;
+      return props.demo ? (
+        <View style={{ flex: 1, padding: tokens.spacing.lg }}>
+          <Text style={{ color: surfacePalette(colorScheme()).muted }}>{statusText(status())}</Text>
+          <SurfaceButton label={tr("Reconnect")} onPress={reconnect} />
         </View>
-      </View>
+      ) : (
+        renderEmptyWorkspace({
+          connectionPhase, groups, newConversation, rawError, detailsOpen, reconnect,
+          busy, canAddProject, addProject, isProjectlessEmpty,
+          projectlessComposer: () => (
+            <ProjectlessEmptyComposer
+              host={host}
+              canAddProject={canAddProject()}
+              busy={!!busy()}
+              onAddProject={() => void addProject()}
+              onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
+              state={projectless}
+              pickUploads={props.pickUploads}
+              onSubmit={submitProjectless}
+            />
+          ),
+        })
+      );
+    }
+    const chatInstanceId = ++nextChatInstanceId;
+    activeChatInstanceId = chatInstanceId;
+    openedThreadIdentity = null;
+    openedThreadKey.set("");
+    // 工作台增量只更新候选列表，不能卸载正在激活的历史会话。
+    const activeGroup = () => groups().find((g) => g.project.projectId === target.projectId);
+    const targetThreadKey = keyOf(target);
+    // The list contains only the latest run. Read the selected task for older history jumps.
+    const scheduleId = pendingCoreJump?.navEpoch === navEpoch &&
+      pendingCoreJump.projectId === target.projectId && pendingCoreJump.threadId === target.threadId
+      ? pendingCoreJump.scheduleTaskId : undefined;
+    const schedules = hasHostSchedules(host) ? host.schedules : undefined;
+    const exactChrome = threadComposerChrome.get(targetThreadKey);
+    const fallbackChrome = projectComposerChrome.get(target.projectId) ?? lastComposerChrome;
+    const initialComposerChrome: ComposerChromeSnapshot | undefined = exactChrome
+      ? exactChrome
+      : fallbackChrome
+        ? {
+            permission: fallbackChrome.permission,
+            model: fallbackChrome.model,
+            effort: fallbackChrome.effort,
+            tier: fallbackChrome.tier,
+            catalog: fallbackChrome.catalog,
+            usage: { kind: "idle" },
+          }
+        : undefined;
+    return (
+      <Chat
+        worktreeModel={worktreeModel}
+        continueWorktree={() => openProjectDraft(workspaceProject()?.logicalProjectId ?? target.projectId, target.threadId)}
+        adapter={chatAdapter(target)}
+        onOpenScheduledTask={id => void openNativeTasksView(id)}
+        loadScheduledTasks={schedules && !scheduleDomain(host) ? async () => {
+          const rows = scheduleId
+            ? [(await schedules.call("schedules.read", { taskId: scheduleId })).task]
+            : (await schedules.call("schedules.list", {})).tasks;
+          return rows.filter(row => row.scopeKind === "project" && row.projectId === target.projectId &&
+            (!scheduleId || row.taskId === scheduleId) && row.runs.some(run => run.threadId === target.threadId))
+            .map(row => scheduleRow(row));
+        } : undefined}
+        initialComposerChrome={initialComposerChrome}
+        onComposerChromeChange={(chrome) => {
+          threadComposerChrome.set(targetThreadKey, chrome);
+          projectComposerChrome.set(target.projectId, chrome);
+          lastComposerChrome = chrome;
+        }}
+        swarm={swarm}
+        swarmAvailable={swarmAvailable}
+        expandSwarm={expandSwarm}
+        onSwarmLaunched={() => {
+          revealNewSwarm();
+        }}
+        coldProject={host.deferred?.() ? {
+          logicalProjectId: activeGroup()?.project.logicalProjectId,
+          kind: activeGroup()?.project.kind,
+          executionReady: activeGroup()?.project.executionReady,
+          summary: activeGroup()?.project.summaries?.items?.find((item) => item.id === target.threadId),
+        } : undefined}
+        host={host}
+        projectAlias={activeGroup()?.project.alias}
+        workbenchSourceId={chatSource()}
+        busyEnter={settingsNavigation()?.settings?.busyEnter === "steer" ? "steer" : "queue"}
+        projectThreads={ordered(activeGroup()?.rows ?? [], false, "updated_at").map((row) => ({
+          threadId: row.summary.id,
+          title: row.title,
+        }))}
+        modelsCatalogRevision={() => modelsCatalogRevision()}
+        onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
+        onOpenForkThread={async ({ projectId, threadId, sourceThreadId }) => {
+          const serviceGeneration = getLiveServiceGeneration(projectId);
+          if (!serviceGeneration || activeChatInstanceId !== chatInstanceId || sourceThreadId !== target.threadId) return false;
+          const nav = ++navEpoch;
+          const child = { projectId, threadId };
+          awaitingSummary = { target: child, nav, serviceGeneration };
+          const opened = await openResolvedThreadFromNativeTasks({
+            ...child, serviceGeneration, expectedNavEpoch: nav,
+          }).catch(() => false);
+          if (!opened && !disposed && navEpoch === nav && active()?.threadId === threadId && active()?.projectId === projectId) {
+            awaitingSummary = undefined;
+            active.set(target);
+            syncActiveThreadGuard(keyOf(target));
+          }
+          return opened;
+        }}
+        onOpenSideThread={({ threadId }) => {
+          const key = keyOf(target);
+          const parent = getSideParentOwner(key);
+          const prev = parent.getSelection();
+          parent.setSelection({
+            mode: "thread",
+            sideId: threadId,
+          });
+          if (mountedSide() && (prev?.mode !== "thread" || prev.sideId !== threadId)) {
+            sideMountNonce.update((n) => n + 1);
+          }
+          inspectorMode.set("side");
+          inspectorOpen.set(true);
+        }}
+        workspaceRoot={activeGroup()?.project.workspace}
+        hostMediaLoader={props.hostMediaLoader}
+        externalFileOps={threadFileOps(target)}
+        onOpenFile={(filePath, line) => {
+          filesTarget.set({ path: filePath, line, requestId: ++fileSelection.id });
+          inspectorMode.set("files");
+          inspectorOpen.set(true);
+        }}
+        onOpenReview={(turnId, filePath) => {
+          fileSelection.id++;
+          reviewTarget.set({ turnId, path: filePath, requestId: ++targetRequestSeq });
+          inspectorMode.set("changes");
+          inspectorOpen.set(true);
+        }}
+        findOpen={findOpen()}
+        findStepSignal={step()}
+        onFindOpen={() => {
+          preOverlayToken = focusGuard.captureToken();
+          focusGuard.setFirstResponder("find");
+          findOpen.set(true);
+        }}
+        onFindClose={() => {
+          findOpen.set(false);
+          focusGuard.setFirstResponder("other");
+          const token = preOverlayToken ?? focusGuard.captureToken();
+          preOverlayToken = undefined;
+          requestComposerFocus(token);
+        }}
+        focusComposerSignal={focus()}
+        focusComposerRequest={focusRequest()}
+        focusGuard={focusGuard}
+        onComposingChange={(composing, owner = "composer") =>
+          focusGuard.setComposing(composing, owner)
+        }
+        onFocusAreaChange={(area) => {
+          focusGuard.setFirstResponder(area);
+          if (area === "composer") {
+            overviewOpen.set(false);
+          }
+        }}
+        onAnchorChange={(anchor) => {
+          if (active() === target) anchors.set(keyOf(target), anchor);
+        }}
+        restoreAnchor={
+          anchors.has(keyOf(target))
+            ? { threadId: target.threadId, ...anchors.get(keyOf(target))! }
+            : null
+        }
+        projectId={target.projectId}
+        threadId={target.threadId}
+        onComposerObserver={(handle) => {
+          if (activeChatInstanceId === chatInstanceId) composerMountGen++;
+          if (handle && activeChatInstanceId === chatInstanceId)
+            activeComposer = { instance: chatInstanceId, key: keyOf(target), handle };
+          else if (!handle && activeComposer?.instance === chatInstanceId)
+            activeComposer = undefined;
+          props.browserObserver?.onComposerReady?.(keyOf(target), handle);
+        }}
+        onDispose={() => {
+          if (openedThreadIdentity?.chatInstanceId === chatInstanceId) {
+            openedThreadIdentity = null;
+          }
+          if (activeChatInstanceId === chatInstanceId) {
+            openedThreadKey.set("");
+            activeChatInstanceId = 0;
+          }
+        }}
+        onSessionOpened={(res) => {
+          if (
+            !disposed &&
+            activeChatInstanceId === chatInstanceId &&
+            surfaceOwner() === "chat"
+          ) {
+            openedThreadKey.set(
+              res.ok ? keyOf({ projectId: res.projectId, threadId: res.threadId }) : "",
+            );
+            if (
+              res.ok &&
+              res.serviceGeneration &&
+              res.connectionId &&
+              res.gatewayGeneration
+            ) {
+              openedThreadIdentity = {
+                chatInstanceId,
+                projectId: res.projectId,
+                serviceGeneration: res.serviceGeneration,
+                threadId: res.threadId,
+                connectionId: res.connectionId,
+                gatewayGeneration: res.gatewayGeneration,
+              };
+            } else {
+              openedThreadIdentity = null;
+            }
+          }
+          if (
+            pendingCoreJump &&
+            !pendingCoreJump.settled &&
+            pendingCoreJump.projectId === res.projectId &&
+            pendingCoreJump.threadId === res.threadId
+          ) {
+            const matched =
+              res.ok &&
+              activeChatInstanceId === chatInstanceId &&
+              res.serviceGeneration === pendingCoreJump.serviceGeneration &&
+              navEpoch === pendingCoreJump.navEpoch &&
+              surfaceOwner() === "chat";
+            settleCoreJump(pendingCoreJump, matched);
+          }
+        }}
+        demo={props.demo}
+        store={threadStore}
+        onBenchmarkMetrics={(next) => metrics.set(next)}
+        capabilities={
+          props.adapter.authority?.()?.capabilities ?? {
+            canSend: true,
+            canLoadHistory: false,
+            canCheckReceipt: true,
+          }
+        }
+      />
     );
   };
 
@@ -3162,59 +3165,14 @@ export function AppShell(props: AppShellProps) {
         backgroundColor: surfacePalette(colorScheme()).bg,
       }}
     >
-      <ResizablePanel
-        fixed
-        testID="sidebar.root"
-        role="navigation"
-        accessibilityLabel={tr("Conversations")}
-        macos={{ backdrop: SIDEBAR_BACKDROP }}
-        visible={sidebarVisible()}
-        size={renderedSidebarWidth()}
-        minSize={props.demo ? MIN_SIDEBAR_WIDTH : BREAKPOINTS.prodMinSidebarWidth}
-        maxSize={Math.max(
-          props.demo ? MIN_SIDEBAR_WIDTH : BREAKPOINTS.prodMinSidebarWidth,
-          Math.min(
-            MAX_SIDEBAR_WIDTH,
-            (windowState()?.contentBounds.size.width ?? 1120) -
-              (inspectorVisible() && !props.demo
-                ? RIGHT_WORKBENCH_WIDTHS.min + RIGHT_WORKBENCH_WIDTHS.minChat
-                : BREAKPOINTS.minMainWidth),
-          ),
-        )}
-        onResize={(event) => {
-          const next = clampSidebarWidth(event.size);
-          // 仅当不是受三栏弹性上限被动夹紧时更新用户偏好宽度，保留关闭右侧栏或拉宽窗口后的自动恢复。
-          if (inspectorVisible() && !props.demo && next === renderedSidebarWidth() && sidebarWidth() > next) {
-            return;
-          }
-          sidebarWidth.set(next);
-        }}
-        style={
-          props.demo
-            ? {
-                padding: tokens.spacing.md,
-                gap: tokens.spacing.sm,
-                backgroundColor: sidebarSurfaceTint(colorScheme(), windowState()?.focused ?? true),
-              }
-            : {
-                padding: 0,
-                backgroundColor: colorScheme() === "light" ? surfacePalette("light").sidebarPanel : sidebarSurfaceTint(colorScheme(), windowState()?.focused ?? true),
-              }
-        }
-      >
-        {props.demo && (
-          <Text
-            style={{
-              fontSize: tokens.typography.title,
-              fontWeight: "700",
-              color: surfacePalette(colorScheme()).text,
-            }}
-          >
-            AReaL Demo
-          </Text>
-        )}
-        {props.demo && <StatusPill label={tr("Sidebar: {0}px", sidebarWidth())} />}
-        {props.slots?.sidebar ? (
+      <SidebarShell
+        demo={props.demo}
+        sidebarVisible={sidebarVisible} renderedSidebarWidth={renderedSidebarWidth} sidebarWidth={sidebarWidth}
+        inspectorVisible={inspectorVisible} inspectorOpen={inspectorOpen} inspectorMode={inspectorMode}
+        browserOpen={browserOpen} sideOpen={sideOpen}
+        toggleTheme={toggleTheme} fpsOverlay={fpsOverlay} toggleFpsOverlay={toggleFpsOverlay}
+        settingsSurfaceUnavailable={settingsSurfaceUnavailable} onOpenSettings={() => void openSurface("settings")}
+        list={() => props.slots?.sidebar ? (
           () => props.slots!.sidebar!(slotProps())
         ) : (
           <Sidebar
@@ -3270,7 +3228,7 @@ export function AppShell(props: AppShellProps) {
             }}
           />
         )}
-        {() =>
+        restartNotice={() =>
           !manageUnavailable() &&
           diagnostic()?.diagnostic ? (
             <RestartNotice
@@ -3286,56 +3244,7 @@ export function AppShell(props: AppShellProps) {
             />
           ) : null
         }
-        {props.demo ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.xs }}>
-            <SurfaceButton
-              label={
-                inspectorOpen() && !browserOpen() && !sideOpen()
-                  ? tr("Hide Inspector")
-                  : tr("Show Inspector")
-              }
-              active={inspectorOpen() && !browserOpen() && !sideOpen()}
-              onPress={() => {
-                if (inspectorOpen() && inspectorMode() === "changes") {
-                  inspectorOpen.set(false);
-                } else {
-                  inspectorMode.set("changes");
-                  inspectorOpen.set(true);
-                }
-              }}
-            />
-            <SurfaceButton
-              label={colorScheme() === "dark" ? tr("Light Theme") : tr("Dark Theme")}
-              onPress={toggleTheme}
-            />
-            <SurfaceButton label={tr("Narrow")} onPress={() => adjustSidebar(-24)} />
-            <SurfaceButton testID="sidebar.resize" label={tr("Widen")} onPress={() => adjustSidebar(24)} />
-            <SurfaceButton
-              label={fpsOverlay() ? tr("Hide FPS Pill") : tr("FPS Overlay")}
-              onPress={toggleFpsOverlay}
-            />
-          </View>
-        ) : (
-          <View
-            testID="sidebar.footer"
-            class="shrink-0 px-2 pb-2.5"
-          >
-            <View class="h-px mx-1 mb-2 bg-border" />
-            <BaseButton
-              testID="surface.settings"
-              accessibilityLabel={tr("Settings")}
-              onPress={() => void openSurface("settings")}
-              class={`flex-row items-center gap-2 h-8 rounded-(--radius-nav) px-2.5 hover:bg-nav-hover ${SUBTLE_COLOR_TRANSITION}`}
-              classList={{ "opacity-65": settingsSurfaceUnavailable() }}
-            >
-              <Icon icon={Settings} size={15} class={iconClassFor(colorScheme(), "muted")} />
-              <Text class="flex-1 text-[13px] text-foreground truncate">
-                {tr("Settings")}
-              </Text>
-            </BaseButton>
-          </View>
-        )}
-      </ResizablePanel>
+      />
 
       <ResizablePanel class="flex-1 relative">
         {() => {
@@ -3403,1216 +3312,261 @@ export function AppShell(props: AppShellProps) {
           return (
             <View style={{ flex: 1 }}>
               {!props.demo ? (
-                <TitleBar
-                  testID="workspace.titlebar"
-            style={{
-              height: TITLE_BAR_HEIGHT,
-              borderBottomWidth: active() || draftTarget() ? 1 : 0,
-              borderColor: surfacePalette(colorScheme()).border,
-              backgroundColor: surfacePalette(colorScheme()).bg,
-              paddingLeft: workspaceHeaderPaddingLeft({
-                nativeTitleBar: true,
-                sidebarVisible: sidebarVisible(),
-                windowMode: windowState()?.mode,
-                titleBarLeftInset: titleBar()?.left,
-              }),
-              paddingRight: 12,
-              alignItems: "center",
-              gap: 8,
-            }}
-          >
-            <View
-              style={{
-                flex: 1,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 8,
-                minWidth: 0,
-              }}
-            >
-              {() =>
-                !sidebarVisible() ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    iconOnly
-                    testID="sidebar.expand"
-                    accessibilityLabel={tr("Show sidebar")}
-                    tooltip={<Tooltip>{tr("Show sidebar")}</Tooltip>}
-                    onPress={() => {
-                      overviewOpen.set(false);
-                      sidebarCollapsed.set(false);
-                      if (inspectorVisible() && !sidebarFitsWithInspector()) {
-                        inspectorOpen.set(false);
-                      }
-                    }}
-                  >
-                    <Icon icon={PanelLeft} size={15} class={iconClassFor(colorScheme(), "muted")} />
-                  </Button>
-                ) : null
-              }
-              {() => {
-                const target = active();
-                if (!target) return null;
-                const info = activeRowInfo();
-                const member = !draftTarget() ? swarm.member(target) : undefined;
-                const projectGroup =
-                  info?.group ??
-                  (member
-                    ? groups().find((g) => g.project.projectId === member.target.logicalProjectId)
-                    : undefined);
-                const isCloud = Boolean(projectGroup?.project.alias);
-                const title = draftTarget()
-                  ? tr("New conversation")
-                  : info?.row.title?.trim() || member?.memberId || tr("New conversation");
-                return (
-                  <View
-                    style={{
-                      flex: 1,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
-                      minWidth: 0,
-                    }}
-                  >
-                    <Icon
-                      icon={isCloud ? Cloud : Folder}
-                      size={15}
-                      class={iconClassFor(colorScheme(), "muted")}
-                    />
-                    {!(swarmVisible() && swarm.wide()) && (draftTarget()?.name || projectGroup?.name) ? (
-                      <Text testID="workspace.project" style={{fontSize: 13, color: surfacePalette(colorScheme()).muted, maxWidth: 150, numberOfLines: 1, textOverflow: "ellipsis"}}>
-                        {draftTarget()?.name ?? projectGroup?.name} /
-                      </Text>
-                    ) : null}
-                    <Text
-                      testID="workspace.title"
-                      style={{
-                        flex: 1,
-                        fontSize: 14,
-                        fontWeight: "500",
-                        color: surfacePalette(colorScheme()).text,
-                        numberOfLines: 1,
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {title}
-                    </Text>
-                  </View>
-                );
-              }}
-            </View>
-            <View
-              testID="workspace.toolbar"
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 2,
-              }}
-            >
-              {() =>
-                overviewAvailable() ? (
-                  <OverviewTitlebarTrigger
-                    open={() => overviewPresentation() === "popover"}
-                    showAttentionDot={showOverviewAttentionDot}
-                    onToggle={toggleOverview}
-                    anchorRef={(node) => overviewAnchorRef.set(node)}
-                  />
-                ) : null
-              }
-              {() =>
-                !isProjectlessEmpty() ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    iconOnly
-                    class="w-7 h-7"
-                    testID="workbench.toggle"
-                    accessibilityLabel={tr("Workbench")}
-                    tooltip={<Tooltip>{`${tr("Workbench")} (⌘⇧B)`}</Tooltip>}
-                    selected={inspectorVisible()}
-                    disabled={!threadVisible()}
-                    onPress={toggleWorkbench}
-                  >
-                    <Icon
-                      icon={PanelRight}
-                      size={16}
-                      class={iconClassFor(colorScheme(), inspectorVisible() ? "default" : "muted")}
-                    />
-                  </Button>
-                ) : null
-              }
-              <DropdownMenu
-                placement="bottom"
-                align="end"
-                contentStyle={{
-                  backgroundColor: surfacePalette(colorScheme()).surfaceElevated,
-                  borderColor: surfacePalette(colorScheme()).borderStrong,
-                  borderWidth: 1,
-                }}
-                trigger={
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    iconOnly
-                    class="w-7 h-7"
-                    testID="workspace.more"
-                    accessibilityLabel={tr("More options")}
-                    tooltip={<Tooltip>{tr("More")}</Tooltip>}
-                  >
-                    <Icon
-                      icon={MoreHorizontal}
-                      size={15}
-                      class={iconClassFor(colorScheme(), "muted")}
-                    />
-                  </Button>
-                }
-              >
-                <DropdownMenuItem
-                  testID="surface.trajectory"
-                  disabled={!active()}
-                  labelStyle={{ color: surfacePalette(colorScheme()).text }}
-                  onSelect={() => void openSurface("trajectory")}
-                >
-                  {tr("View Trajectory")}</DropdownMenuItem>
-                <DropdownMenuItem
-                  testID="workspace.find"
-                  disabled={!active()}
-                  labelStyle={{ color: surfacePalette(colorScheme()).text }}
-                  onSelect={() => {
+                <WorkspaceTitleBar
+                  active={active} activeRowInfo={activeRowInfo} draftTarget={draftTarget} groups={groups}
+                  member={(target) => swarm.member(target)} swarmWide={() => swarmVisible() && swarm.wide()}
+                  sidebarVisible={sidebarVisible}
+                  onExpandSidebar={() => {
+                    overviewOpen.set(false);
+                    sidebarCollapsed.set(false);
+                    if (inspectorVisible() && !sidebarFitsWithInspector()) inspectorOpen.set(false);
+                  }}
+                  overviewAvailable={overviewAvailable}
+                  overview={{
+                    open: () => overviewPresentation() === "popover",
+                    showAttentionDot: overview.showOverviewAttentionDot,
+                    onToggle: toggleOverview,
+                    anchorRef: (node) => overviewAnchorRef.set(node),
+                  }}
+                  isProjectlessEmpty={isProjectlessEmpty} inspectorVisible={inspectorVisible}
+                  threadVisible={threadVisible} toggleWorkbench={toggleWorkbench}
+                  onViewTrajectory={() => void openSurface("trajectory")}
+                  onFind={() => {
                     overviewOpen.set(false);
                     preOverlayToken = focusGuard.captureToken();
                     focusGuard.setFirstResponder("find");
                     findOpen.set(true);
                   }}
-                >
-                  {tr("Find in thread")}<DropdownMenuShortcut>⌘F</DropdownMenuShortcut>
-                </DropdownMenuItem>
-              </DropdownMenu>
-            </View>
-          </TitleBar>
-        ) : null}
-        <View class={props.demo ? "flex-1 relative" : "flex-1 relative flex-col min-h-0"}>
-        {() => threadVisible() && swarm.current() ? (
-          <SwarmHeader swarm={swarm} expand={swarmVisible() ? undefined : expandSwarm} />
-        ) : null}
-        <View class="flex-1 min-w-0 min-h-0 relative">
-        {/* 固定双槽位（生产态由持久化 Chat 槽在前、启动草稿槽在后；demo 态直出不增包装层以守住布局预算）：
-            配合 batch() 原子提交，确保逆序 AX 遍历与首帧交接在任意时序交错下均不会丢失输入框。 */}
-        {(() => {
-          const renderChatSlot = () => {
-          const currentDraft = draftTarget();
-          if (currentDraft && !props.demo) {
-            activeChatInstanceId = 0;
-            openedThreadIdentity = null;
-            // 新建回执前可能先收到侧栏快照。引用候选只在打开草稿时取样，避免重挂载中断首发。
-            const draftProject = () => projects().find(p => p.projectId === currentDraft.project.projectId);
-            const draftGroup = untracked(() => groups()).find(
-              (g) => g.project.projectId === currentDraft.project.projectId,
-            );
-            return (
-              <DraftComposerView
-                swarm={swarm}
-                host={host}
-                healthyConnection={() => connectionPhase() === "connected" ? connection : undefined}
-                project={currentDraft.project}
-                currentGeneration={() => draftProject() ? getLiveServiceGeneration(currentDraft.project.projectId) : null}
-                projectName={currentDraft.name}
-                sourceRoot={currentDraft.sourceRoot}
-                initialWorktreeOpen={!!currentDraft.project.continuedFrom}
-                initialText={currentDraft.initialText}
-                initialSubmission={currentDraft.initialSubmission}
-                initialSkillBinding={currentDraft.initialSkillBinding}
-                projectThreads={ordered(draftGroup?.rows ?? [], false, "updated_at").map((row) => ({
-                  threadId: row.summary.id,
-                  title: row.title,
-                }))}
-                projectCatalogRevision={() => draftProject()?.modelCatalogRevision}
-                modelsCatalogRevision={() => modelsCatalogRevision()}
-                onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
-                onOpenWorktreeSettings={() => void openNativeSettingsWindow("worktree")}
-                onCancel={() => draftTarget.set(null)}
-                onCreated={async (created, preservedDraft, isCurrent, revealSwarm) => {
-                  if (disposed) return false;
-                  const remainder = currentDraft.initialSubmission?.remainder;
-                  if (remainder) {
-                    const draft = typeof preservedDraft === "string" ? { text: preservedDraft } : preservedDraft;
-                    preservedDraft = { ...draft, text: (draft?.text ?? "") + remainder };
-                  }
-                  if (preservedDraft) await receiveCreatedDraft(threadStore, created, preservedDraft);
-                  if (!isCurrent()) return false;
-                  if (disposed || draftTarget() !== currentDraft) return true;
-                  if (navEpoch === currentDraft.navEpoch && surfaceOwner() === "chat") {
-                    if (revealSwarm) {
-                      const launched = swarm.state().snapshot;
-                      if (!revealNewSwarm(launched)) expandSwarm();
-                    }
-                    if (locate(groups(), created)) {
-                      // flush 期间仍可输入或入队。旧修订不能卸载编辑器，交给同一次创建重新移交。
-                      await select(created, () => {
-                        if (isCurrent()) return true;
-                        currentDraft.navEpoch = navEpoch;
-                        return false;
-                      });
-                      return isCurrent();
-                    } else {
-                      const serviceGeneration = getLiveServiceGeneration(created.projectId);
-                      if (serviceGeneration) awaitingSummary = { target: created, nav: navEpoch, serviceGeneration };
-                      openedThreadIdentity = null;
-                      turns.set([]);
-                      active.set(created);
-                      syncActiveThreadGuard(keyOf(created));
-                      draftTarget.set(null);
-                      requestComposerFocus();
-                      void host.refreshShell?.().catch(error => {
-                        if (!disposed && active() === created) notify(String(error));
-                      });
-                      return true;
-                    }
-                  }
-                  draftTarget.set(null);
-                  return true;
-                }}
-              />
-            );
-          }
-          if (!props.demo && startupVisible()) return null;
-          const target = active();
-          const _openNonce = chatOpenNonce();
-          void _openNonce;
-          if (!target) {
-            activeChatInstanceId = 0;
-            openedThreadIdentity = null;
-            return props.demo ? (
-              <View style={{ flex: 1, padding: tokens.spacing.lg }}>
-                <Text style={{ color: surfacePalette(colorScheme()).muted }}>{statusText(status())}</Text>
-                <SurfaceButton label={tr("Reconnect")} onPress={reconnect} />
-              </View>
-            ) : (
-              renderEmptyWorkspace()
-            );
-          }
-          const chatInstanceId = ++nextChatInstanceId;
-          activeChatInstanceId = chatInstanceId;
-          openedThreadIdentity = null;
-          openedThreadKey.set("");
-          // 工作台增量只更新候选列表，不能卸载正在激活的历史会话。
-          const activeGroup = () => groups().find((g) => g.project.projectId === target.projectId);
-          const targetThreadKey = keyOf(target);
-          // The list contains only the latest run. Read the selected task for older history jumps.
-          const scheduleId = pendingCoreJump?.navEpoch === navEpoch &&
-            pendingCoreJump.projectId === target.projectId && pendingCoreJump.threadId === target.threadId
-            ? pendingCoreJump.scheduleTaskId : undefined;
-          const schedules = hasHostSchedules(host) ? host.schedules : undefined;
-          const exactChrome = threadComposerChrome.get(targetThreadKey);
-          const fallbackChrome = projectComposerChrome.get(target.projectId) ?? lastComposerChrome;
-          const initialComposerChrome: ComposerChromeSnapshot | undefined = exactChrome
-            ? exactChrome
-            : fallbackChrome
-              ? {
-                  permission: fallbackChrome.permission,
-                  model: fallbackChrome.model,
-                  effort: fallbackChrome.effort,
-                  tier: fallbackChrome.tier,
-                  catalog: fallbackChrome.catalog,
-                  usage: { kind: "idle" },
-                }
-              : undefined;
-          return (
-            <Chat
-              worktreeModel={worktreeModel}
-              continueWorktree={() => openProjectDraft(workspaceProject()?.logicalProjectId ?? target.projectId, target.threadId)}
-              adapter={chatAdapter(target)}
-              onOpenScheduledTask={id => void openNativeTasksView(id)}
-              loadScheduledTasks={schedules && !scheduleDomain(host) ? async () => {
-                const rows = scheduleId
-                  ? [(await schedules.call("schedules.read", { taskId: scheduleId })).task]
-                  : (await schedules.call("schedules.list", {})).tasks;
-                return rows.filter(row => row.scopeKind === "project" && row.projectId === target.projectId &&
-                  (!scheduleId || row.taskId === scheduleId) && row.runs.some(run => run.threadId === target.threadId))
-                  .map(row => scheduleRow(row));
-              } : undefined}
-              initialComposerChrome={initialComposerChrome}
-              onComposerChromeChange={(chrome) => {
-                threadComposerChrome.set(targetThreadKey, chrome);
-                projectComposerChrome.set(target.projectId, chrome);
-                lastComposerChrome = chrome;
-              }}
-              swarm={swarm}
-              swarmAvailable={swarmAvailable}
-              expandSwarm={expandSwarm}
-              onSwarmLaunched={() => {
-                revealNewSwarm();
-              }}
-              coldProject={host.deferred?.() ? {
-                logicalProjectId: activeGroup()?.project.logicalProjectId,
-                kind: activeGroup()?.project.kind,
-                executionReady: activeGroup()?.project.executionReady,
-                summary: activeGroup()?.project.summaries?.items?.find((item) => item.id === target.threadId),
-              } : undefined}
-              host={host}
-              projectAlias={activeGroup()?.project.alias}
-              workbenchSourceId={chatSource()}
-              busyEnter={settingsNavigation()?.settings?.busyEnter === "steer" ? "steer" : "queue"}
-              projectThreads={ordered(activeGroup()?.rows ?? [], false, "updated_at").map((row) => ({
-                threadId: row.summary.id,
-                title: row.title,
-              }))}
-              modelsCatalogRevision={() => modelsCatalogRevision()}
-              onOpenModelsSettings={() => void openNativeSettingsWindow("models")}
-              onOpenForkThread={async ({ projectId, threadId, sourceThreadId }) => {
-                const serviceGeneration = getLiveServiceGeneration(projectId);
-                if (!serviceGeneration || activeChatInstanceId !== chatInstanceId || sourceThreadId !== target.threadId) return false;
-                const nav = ++navEpoch;
-                const child = { projectId, threadId };
-                awaitingSummary = { target: child, nav, serviceGeneration };
-                const opened = await openResolvedThreadFromNativeTasks({
-                  ...child, serviceGeneration, expectedNavEpoch: nav,
-                }).catch(() => false);
-                if (!opened && !disposed && navEpoch === nav && active()?.threadId === threadId && active()?.projectId === projectId) {
-                  awaitingSummary = undefined;
-                  active.set(target);
-                  syncActiveThreadGuard(keyOf(target));
-                }
-                return opened;
-              }}
-              onOpenSideThread={({ threadId }) => {
-                const key = keyOf(target);
-                const parent = getSideParentOwner(key);
-                const prev = parent.getSelection();
-                parent.setSelection({
-                  mode: "thread",
-                  sideId: threadId,
-                });
-                if (mountedSide() && (prev?.mode !== "thread" || prev.sideId !== threadId)) {
-                  sideMountNonce.update((n) => n + 1);
-                }
-                inspectorMode.set("side");
-                inspectorOpen.set(true);
-              }}
-              workspaceRoot={activeGroup()?.project.workspace}
-              hostMediaLoader={props.hostMediaLoader}
-              externalFileOps={threadFileOps(target)}
-              onOpenFile={(filePath, line) => {
-                filesTarget.set({ path: filePath, line, requestId: ++fileSelection.id });
-                inspectorMode.set("files");
-                inspectorOpen.set(true);
-              }}
-              onOpenReview={(turnId, filePath) => {
-                fileSelection.id++;
-                reviewTarget.set({ turnId, path: filePath, requestId: ++targetRequestSeq });
-                inspectorMode.set("changes");
-                inspectorOpen.set(true);
-              }}
-              findOpen={findOpen()}
-              findStepSignal={step()}
-              onFindOpen={() => {
-                preOverlayToken = focusGuard.captureToken();
-                focusGuard.setFirstResponder("find");
-                findOpen.set(true);
-              }}
-              onFindClose={() => {
-                findOpen.set(false);
-                focusGuard.setFirstResponder("other");
-                const token = preOverlayToken ?? focusGuard.captureToken();
-                preOverlayToken = undefined;
-                requestComposerFocus(token);
-              }}
-              focusComposerSignal={focus()}
-              focusComposerRequest={focusRequest()}
-              focusGuard={focusGuard}
-              onComposingChange={(composing, owner = "composer") =>
-                focusGuard.setComposing(composing, owner)
-              }
-              onFocusAreaChange={(area) => {
-                focusGuard.setFirstResponder(area);
-                if (area === "composer") {
-                  overviewOpen.set(false);
-                }
-              }}
-              onAnchorChange={(anchor) => {
-                if (active() === target) anchors.set(keyOf(target), anchor);
-              }}
-              restoreAnchor={
-                anchors.has(keyOf(target))
-                  ? { threadId: target.threadId, ...anchors.get(keyOf(target))! }
-                  : null
-              }
-              projectId={target.projectId}
-              threadId={target.threadId}
-              onComposerObserver={(handle) => {
-                if (activeChatInstanceId === chatInstanceId) composerMountGen++;
-                if (handle && activeChatInstanceId === chatInstanceId)
-                  activeComposer = { instance: chatInstanceId, key: keyOf(target), handle };
-                else if (!handle && activeComposer?.instance === chatInstanceId)
-                  activeComposer = undefined;
-                props.browserObserver?.onComposerReady?.(keyOf(target), handle);
-              }}
-              onDispose={() => {
-                if (openedThreadIdentity?.chatInstanceId === chatInstanceId) {
-                  openedThreadIdentity = null;
-                }
-                if (activeChatInstanceId === chatInstanceId) {
-                  openedThreadKey.set("");
-                  activeChatInstanceId = 0;
-                }
-              }}
-              onSessionOpened={(res) => {
-                if (
-                  !disposed &&
-                  activeChatInstanceId === chatInstanceId &&
-                  surfaceOwner() === "chat"
-                ) {
-                  openedThreadKey.set(
-                    res.ok ? keyOf({ projectId: res.projectId, threadId: res.threadId }) : "",
-                  );
-                  if (
-                    res.ok &&
-                    res.serviceGeneration &&
-                    res.connectionId &&
-                    res.gatewayGeneration
-                  ) {
-                    openedThreadIdentity = {
-                      chatInstanceId,
-                      projectId: res.projectId,
-                      serviceGeneration: res.serviceGeneration,
-                      threadId: res.threadId,
-                      connectionId: res.connectionId,
-                      gatewayGeneration: res.gatewayGeneration,
-                    };
-                  } else {
-                    openedThreadIdentity = null;
-                  }
-                }
-                if (
-                  pendingCoreJump &&
-                  !pendingCoreJump.settled &&
-                  pendingCoreJump.projectId === res.projectId &&
-                  pendingCoreJump.threadId === res.threadId
-                ) {
-                  const matched =
-                    res.ok &&
-                    activeChatInstanceId === chatInstanceId &&
-                    res.serviceGeneration === pendingCoreJump.serviceGeneration &&
-                    navEpoch === pendingCoreJump.navEpoch &&
-                    surfaceOwner() === "chat";
-                  settleCoreJump(pendingCoreJump, matched);
-                }
-              }}
-              demo={props.demo}
-              store={threadStore}
-              onBenchmarkMetrics={(next) => metrics.set(next)}
-              capabilities={
-                props.adapter.authority?.()?.capabilities ?? {
-                  canSend: true,
-                  canLoadHistory: false,
-                  canCheckReceipt: true,
-                }
-              }
-            />
-          );
-          };
-          return props.demo ? (
-            <>{() => renderChatSlot()}</>
-          ) : (
-            <View
-              style={
-                startupVisible() && !draftTarget()
-                  ? { height: 0, overflow: "hidden" }
-                  : { flex: 1 }
-              }
-            >
-              {() => renderChatSlot()}
-            </View>
-          );
-        })()}
-        {!props.demo ? (
-          <View
-            style={
-              startupVisible() && !draftTarget()
-                ? { flex: 1 }
-                : { height: 0, overflow: "hidden" }
-            }
-          >
-            {() =>
-              startupVisible() && !draftTarget() ? (
-                <View testID="workspace.connecting" style={{ flex: 1, justifyContent: "flex-end", alignItems: "center", padding: 20 }}>
-                  <View style={{
-                    width: "100%", maxWidth: BREAKPOINTS.chatTrackWidth, padding: 12,
-                    borderWidth: 1, borderRadius: 20, borderColor: surfacePalette(colorScheme()).border,
-                    backgroundColor: surfacePalette(colorScheme()).surface,
-                  }}>
-                    <Input testID="workspace.startupDraft" role="textbox" multiline submitBehavior="newline"
-                      accessibilityLabel={tr("New conversation")} placeholder={tr("Ask anything...")}
-                      value={startupText()}
-                      onCompositionChange={e => setStartupComposing(e.composing)}
-                      onChange={e => {
-                        startupText.set(e.value);
-                        startupEditing.set(e.value.length > 0 || startupComposing());
-                      }}
-                      style={{ minHeight: 40, fontSize: tokens.typography.body, color: surfacePalette(colorScheme()).text }} />
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <Text style={{ flex: 1, fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
-                        {() => connectionPhase() === "connecting" ? tr("Connecting to AReaL…") :
-                          groups().find(g => g.project.projectId === active()?.projectId)?.name ?? groups()[0]?.name ?? ""}
-                      </Text>
-                      {() => connectionPhase() === "connected" ? (
-                        <Button variant="ghost" size="sm" disabled={startupComposing()} onPress={() => {
-                          startupText.set("");
-                          startupEditing.set(false);
-                        }}>{tr("Discard")}</Button>
-                      ) : null}
-                      <Button testID="workspace.startDraft" size="sm"
-                        disabled={connectionPhase() !== "connected" || startupComposing() || !groups().length}
-                        onPress={newConversation}>{tr("New conversation")}</Button>
-                    </View>
-                  </View>
-                </View>
-              ) : null
-            }
-          </View>
-        ) : null}
-        {() => props.slots?.surfaces?.(slotProps()) ?? null}
-        {props.demo ? <Notices /> : null}
-        {() => {
-          if (props.demo || overviewPresentation() !== "popover") return null;
-          return (
-            <OverviewPanel
-              anchor={overviewAnchorRef}
-              worktree={overviewWorktree}
-              diffSummary={overviewDiffSummary}
-              terminalTabCount={() => terminalSummary().tabCount}
-              terminalRunningCount={() => terminalSummary().runningCount}
-              terminalDisabled={terminalDisabled}
-              browserTabCount={() => browserSummary().tabCount}
-              browserDisabled={() => !active()?.projectId}
-              sideDisabled={() => !active()}
-              swarmAvailable={swarmAvailable}
-              swarmActiveCount={() =>
-                (swarm.current()?.members ?? []).filter(
-                  (m) => m.state === "working" || m.state === "starting",
-                ).length
-              }
-              swarmRunning={swarmRunning}
-              scheduledSection={overviewScheduledSection}
-              backgroundSection={overviewBackgroundSection}
-              onOpenChanges={() => openOverviewTool("changes")}
-              onOpenFiles={() => openOverviewTool("files")}
-              onOpenTerminal={openTerminal}
-              onOpenBrowser={() => openOverviewTool("browser")}
-              onOpenSide={() => openOverviewTool("side")}
-              onOpenSwarm={() => {
-                overviewOpen.set(false);
-                expandSwarm();
-              }}
-              onInspectSchedule={(taskId) => {
-                overviewOpen.set(false);
-                void openNativeTasksView(taskId);
-              }}
-              onOpenAllSchedules={() => {
-                overviewOpen.set(false);
-                void openNativeTasksView();
-              }}
-              onClose={() => {
-                if (disposed || focusGuard.isComposing()) return;
-                if (layerStack.top()?.id === overviewLayer.id) {
-                  layerStack.dismissTop("escape-key");
-                } else {
-                  dismissOverviewPopover(true);
-                }
-              }}
-              onDismissOverlay={() => dismissOverviewPopover(false)}
-            />
-          );
-        }}
-        </View>
-        </View>
-            </View>
-          );
-        }}
-        {() =>
-          nativeSettingsOpen() ? (() => {
-            const canRestart = Boolean(
-              host.authority?.()?.capabilities.canRestartHostWhenIdle && host.restartHostWhenIdle,
-            );
-            const readPerms = () => {
-              try {
-                const parsed = JSON.parse(SessionBridge.checkMacosPermissions()) as {
-                  screenAccess?: boolean;
-                  accessibility?: boolean;
-                };
-                return {
-                  screenAccess: parsed.screenAccess === true,
-                  accessibility: parsed.accessibility === true,
-                };
-              } catch {
-                return { screenAccess: false, accessibility: false };
-              }
-            };
-            const settingsNative: SettingsContext["native"] = {
-              ...createNativeSettings(),
-              ...(canRestart
-                ? {
-                    relaunch: async () => {
-                      await restartHostWhenIdle();
-                      return { restarted: true };
-                    },
-                  }
-                : {}),
-              screenAccess: async () => ({ granted: readPerms().screenAccess }),
-              accessibility: async () => ({ granted: readPerms().accessibility }),
-            };
-            return (
-            <NativeSettingsWindow
-              host={{...host, swarmReadOnly: swarm.readOnly}}
-              native={settingsNative}
-              appUpdates={appUpdates}
-              onRestartHostWhenIdle={canRestart ? () => void restartHostWhenIdle() : undefined}
-              snapshot={buildNativeSettingsSnapshot()}
-              appearance={settingsAppearance()}
-              locale={settingsLocale()}
-              initialPage={nativeSettingsInitialPage()}
-              readOnly={nativeSettingsReadOnly()}
-              pluginSections={resolvedPluginSlots.settingsSections}
-              createSettingsSlotContext={createSettingsPluginSlotContext}
-              onAppearanceChange={(pref) => applySettingsAppearance(pref)}
-              onLocaleChange={applySettingsLocale}
-              onPickFolder={
-                props.pickProjectlessDirectory ??
-                (() => FileDialog.openFolder({ title: tr("Choose Folder") }))
-              }
-              onRefreshShell={host.refreshShell}
-              onModelsChanged={() => modelsCatalogRevision.set(modelsCatalogRevision() + 1)}
-              onTrySkillInDraft={(binding) => {
-                if (disposed) return;
-                const createNav = ++navEpoch;
-                const wantedProjectId = binding.targetProjectId ?? binding.standalone?.projectId;
-                const group = wantedProjectId
-                  ? groups().find(
-                      (g) =>
-                        (g.project.projectId === wantedProjectId ||
-                          g.project.alias?.projectId === wantedProjectId) &&
-                        (!g.project.alias?.sourceId ||
-                          g.project.alias.sourceId === binding.sourceId),
-                    )
-                  : groups().find((g) => g.project.projectId === active()?.projectId) ??
-                    groups()[0];
-                if (!group || !group.project.serviceGeneration) {
-                  notify(() =>
-                    wantedProjectId
-                      ? tr("Target project is unavailable for this skill. Re-open the project and try again.")
-                      : tr("Select an active project before starting a conversation."),
-                    NATIVE_SETTINGS_WINDOW_ID,
-                  );
-                  return;
-                }
-                closeNativeSettings(false);
-                if (surfaceOwner() !== "chat") {
-                  leaveWorkspaceSlot(false, createNav);
-                }
-                enterDraft({
-                  project: {
-                    projectId: group.project.projectId,
-                    serviceGeneration: group.project.serviceGeneration,
-                    alias: group.project.alias,
-                  },
-                  name: group.name,
-                  sourceRoot: group.project.workspace ?? "",
-                  navEpoch: createNav,
-                  initialText: binding.text,
-                  initialSkillBinding: binding,
-                });
-              }}
-              onClose={() => closeNativeSettings(true)}
-            />
-            );
-          })() : null
-        }
-        {() => {
-          const unavailable = manageUnavailable();
-          if (!unavailable) return null;
-          return (
-            <ManageUnavailableCard
-              surface={unavailable}
-              onRetry={() => {
-
-                manageUnavailable.set(null);
-                void openSurface(unavailable);
-              }}
-              onDismiss={() => manageUnavailable.set(null)}
-            />
-          );
-        }}
-      </ResizablePanel>
-
-      <ResizablePanel
-        fixed
-        testID="inspector.root"
-        size={
-          inspectorVisible()
-            ? Math.min(inspectorDefaultWidth(), inspectorMaxWidth())
-            : inspectorDefaultWidth()
-        }
-        minSize={RIGHT_WORKBENCH_WIDTHS.min}
-        maxSize={inspectorMaxWidth()}
-        visible={inspectorVisible()}
-        onResize={(event) => {
-          if (!inspectorVisible()) return;
-          const next = Math.max(
-            RIGHT_WORKBENCH_WIDTHS.min,
-            Math.min(RIGHT_WORKBENCH_WIDTHS.max, Math.round(event.size)),
-          );
-          inspectorMeasuredWidth.set(next);
-          if (props.demo || inspectorExpanded() || swarmPatchVisible()) return;
-          const currentTarget = Math.min(inspectorDefaultWidth(), inspectorMaxWidth());
-          const currentPreferred = inspectorPreferredWidth();
-          // 仅当不是受窄窗上限被动夹紧时记录用户拖拽宽度，切页签与放宽窗口时无缝保留。
-          if (next === currentTarget && currentPreferred !== null && currentPreferred > next) {
-            return;
-          }
-          if (next !== currentTarget || currentPreferred !== null) {
-            inspectorPreferredWidth.set(next);
-          }
-        }}
-        style={
-          props.demo
-            ? {
-                padding: tokens.spacing.md,
-                gap: tokens.spacing.sm,
-                backgroundColor: surfacePalette(colorScheme()).sidebarBg,
-              }
-            : {
-                padding: 0,
-                backgroundColor: surfacePalette(colorScheme()).bg,
-              }
-        }
-      >
-        {() => {
-          if (props.demo) return null;
-          if (props.slots?.diff) return props.slots.diff(slotProps());
-          return (
-            <View testID="workbench.container" class="flex-1 min-h-0">
-              <RightWorkbenchTabBar
-                activeMode={inspectorMode}
-                threadVisible={threadVisible}
-                hasActiveThread={() => Boolean(active())}
-                terminalDisabled={terminalDisabled}
-                terminalRunning={() => terminalSummary().runningCount > 0}
-                browserDisabled={() => !active()?.projectId}
-                swarmAvailable={swarmAvailable}
-                swarmOpenAskCount={() => swarm.current()?.openAsks.length ?? 0}
-                swarmRunning={swarmRunning}
-                pinned={rightPanePinned}
-                expanded={inspectorExpanded}
-                swarmPatchVisible={swarmPatchVisible}
-                panelWidth={() =>
-                  inspectorMeasuredWidth() ?? Math.min(inspectorDefaultWidth(), inspectorMaxWidth())
-                }
-                pluginTabs={resolvedPluginSlots.rightPaneTabs.map((tab) => ({
-                  slotKey: tab.slotKey,
-                  iconName: tab.iconName,
-                  label: tab.label,
-                  disabled: () => !canRunPluginSlot(tab),
-                }))}
-                onSelectMode={selectWorkbenchMode}
-                onTogglePin={() => {
-                  overviewOpen.set(false);
-                  rightPanePinned.set(!rightPanePinned());
-                }}
-                onToggleExpand={() => {
-                  overviewOpen.set(false);
-                  inspectorExpanded.set(!inspectorExpanded());
-                }}
-                onClose={closeWorkbenchWithFocusReturn}
-              />
-              <View testID="workbench.body" class="flex-1 min-h-0">
-                <View
-                  testID="workbench.slot.files"
-                  class="flex-1 min-h-0"
-                  classList={{ hidden: inspectorMode() !== "files" }}
-                >
-                  {() => {
-                    const scope = retainedOwner();
-                    if (!scope || !mountedFiles()) return null;
-                    const target = untracked(active);
-                    const project = workspaceProject();
-                    if (target && openedThreadKey() !== keyOf(target)) return null;
-                    return target && project ? (
-                      <FilesPane
-                        host={host}
-                        target={target}
-                        project={project}
-                        targetFile={filesTarget}
-                        hostMediaLoader={props.hostMediaLoader}
-                        externalFileOps={threadFileOps(target)}
-                        close={closeWorkbenchWithFocusReturn}
-                      />
-                    ) : (
-                      <SurfaceButton
-                        label={tr("Close files")}
-                        onPress={closeWorkbenchWithFocusReturn}
-                      />
-                    );
-                  }}
-                </View>
-                <View
-                  testID="workbench.slot.changes"
-                  class="flex-1 min-h-0"
-                  classList={{ hidden: inspectorMode() !== "changes" }}
-                >
-                  {() => {
-                    const model = worktreeModel();
-                    return model && mountedChanges() && inspectorMode() === "changes" && model.tree()
-                      ? <LandingBar model={model} /> : null;
-                  }}
-                  {() => {
-                    const scope = retainedOwner();
-                    if (!scope || !mountedChanges()) return null;
-                    const target = untracked(active);
-                    const project = workspaceProject();
-                    return target && project ? (
-                      <ReviewPane
-                        host={host}
-                        target={target}
-                        project={project}
-                        turns={turns()}
-                        targetReview={reviewTarget}
-                        threadReady={() => openedThreadKey() === keyOf(target)}
-                        onWorkspaceSummary={(stats) => {
-                          const expectedScope = overviewReviewScopeKeyFor(target, project);
-                          if (
-                            !expectedScope ||
-                            untracked(currentOverviewReviewScopeKey) !== expectedScope
-                          ) {
-                            return;
-                          }
-                          overviewReviewGen++;
-                          overviewWorkspaceReview.set({
-                            scopeKey: expectedScope,
-                            fileCount: stats.fileCount,
-                            additions: stats.additions,
-                            deletions: stats.deletions,
-                          });
-                        }}
-                        close={closeWorkbenchWithFocusReturn}
-                        onSendComments={(batch) =>
-                          activeComposer?.instance === activeChatInstanceId &&
-                          activeComposer.key === keyOf(target) &&
-                          activeComposer.handle.sendReview(batch)
-                        }
-                      />
-                    ) : (
-                      <SurfaceButton
-                        label={tr("Close changes")}
-                        onPress={closeWorkbenchWithFocusReturn}
-                      />
-                    );
-                  }}
-                </View>
-                <View
-                  testID="workbench.slot.terminal"
-                  class="flex-1 min-h-0"
-                  classList={{ hidden: inspectorMode() !== "terminal" }}
-                >
-                  {() => {
-                    // 终端归属在右侧工作台切换与折叠之外：隐藏仅保活 PTY，关闭最后标签、切线程（隐藏态）或断连时卸载并终止 PTY。
-                    const target = active();
-                    const owner = host.authority?.();
-                    return terminalMounted() && target && owner ? (
-                      <TerminalPane
-                        visible={() =>
-                          inspectorVisible() &&
-                          inspectorMode() === "terminal" &&
-                          threadVisible() &&
-                          active() === target
-                        }
-                        focusRequest={terminalFocusRequest}
-                        focusGuard={focusGuard}
-                        hostId={owner.hostId}
-                        principal={owner.principal}
-                        projectId={target.projectId}
-                        threadId={target.threadId}
-                        onStateChange={(summary) =>
-                          queueMicrotask(() => {
-                            if (!disposed) terminalSummary.set(summary);
-                          })
-                        }
-                        connectChannel={
-                          props.terminalChannelFactory ??
-                          (() =>
-                            windowChannel(
-                              host,
-                              groups().find((g) => g.project.projectId === target.projectId)
-                                ?.project.alias,
-                              (error) => {
-                                if (
-                                  active() === target &&
-                                  inspectorVisible() &&
-                                  inspectorMode() === "terminal"
-                                ) {
-                                  notify(String(error));
-                                }
-                              },
-                            ))
-                        }
-                        initialPreview={props.terminalPreview}
-                        close={closeTerminalCompletely}
-                      />
-                    ) : null;
-                  }}
-                </View>
-                <BrowserSlot
-                  reveal={showBrowser}
-                  preparePick={() => {
-                    const owner = activeComposer, target = active(), mount = composerMountGen;
-                    if (!owner || !target || owner.key !== keyOf(target) || owner.instance !== activeChatInstanceId) return;
-                    return async (png, citation, viewCurrent) => {
-                      const current = () => viewCurrent() && mount === composerMountGen && activeComposer === owner &&
-                        activeChatInstanceId === owner.instance && !!active() && owner.key === keyOf(active()!);
-                      if (!current()) return false;
-                      const { x, y, width, height } = citation.rect;
-                      const rect = [Math.max(0, Math.floor(x)), Math.max(0, Math.floor(y))].join(",") +
-                        " " + Math.ceil(width) + "×" + Math.ceil(height);
-                      return await owner.handle.attachBrowserPick?.(png, { ...citation, rect }, current) ?? false;
-                    };
-                  }}
-                  projectId={() => active()?.projectId ?? null}
-                  serviceGeneration={currentSlotServiceGeneration}
-                  visible={() => inspectorOpen() && browserOpen() && surfaceOwner() === "chat" && !draftTarget()}
-                  focusGuard={focusGuard}
-                  transport={host.domainTransport}
-                  observer={props.slotObserver?.onSlotContextCreated}
-                  onMount={props.browserObserver?.onPaneReady}
-                  onStateChange={(summary) => browserSummary.set(summary)}
                 />
-                <View
-                  testID="workbench.slot.side"
-                  class="flex-1 min-h-0"
-                  classList={{ hidden: inspectorMode() !== "side" }}
-                >
-                  {() => {
-                    const scope = retainedOwner();
-                    const hasProject = hasActiveProject();
-                    sideMountNonce();
-                    if (!scope || !mountedSide()) return null;
-                    const target = untracked(active);
-                    if (!target) {
-                      return (
-                        <SurfaceButton
-                          label={tr("Close Side Chat")}
-                          onPress={closeWorkbenchWithFocusReturn}
-                        />
-                      );
-                    }
-                    const project = hasProject
-                      ? untracked(() => projects().find((p) => p.projectId === target.projectId))
-                      : undefined;
-                    const parentKey = keyOf(target);
-                    const parentOwner = getSideParentOwner(parentKey);
-                    const targetProjectId = target.projectId;
-                    return (
-                      <SidePane
-                        host={host}
-                        target={target}
-                        project={project}
-                        getServiceGeneration={() =>
-                          projects().find((p) => p.projectId === targetProjectId)?.serviceGeneration
-                        }
-                        store={sideStore}
-                        owner={parentOwner}
-                        observer={props.sideObserver}
-                        close={closeWorkbench}
-                        onFocusAreaChange={(area) => {
-                          focusGuard.setFirstResponder(area);
-                          if (area === "side") {
-                            overviewOpen.set(false);
-                          }
-                        }}
-                        onComposingChange={(composing) => focusGuard.setComposing(composing, "side")}
-                        onCloseFocusReturn={() => {
-                          const currentResponder = focusGuard.getFirstResponder();
-                          if (currentResponder !== "find" && currentResponder !== "palette") {
-                            requestComposerFocus(focusGuard.captureToken());
-                          }
-                        }}
-                      />
-                    );
-                  }}
+              ) : null}
+              <View class={props.demo ? "flex-1 relative" : "flex-1 relative flex-col min-h-0"}>
+                {() => threadVisible() && swarm.current() ? (
+                  <SwarmHeader swarm={swarm} expand={swarmVisible() ? undefined : expandSwarm} />
+                ) : null}
+                <View class="flex-1 min-w-0 min-h-0 relative">
+                  <ChatSlots
+                    demo={props.demo} renderChatSlot={renderChatSlot}
+                    startupVisible={startupVisible} draftTarget={draftTarget} active={active}
+                    startupText={startupText} startupComposing={startupComposing}
+                    setStartupComposing={setStartupComposing} startupEditing={startupEditing}
+                    connectionPhase={connectionPhase} groups={groups} newConversation={newConversation}
+                  />
+                  <OverlayLayer demo={props.demo} overview={overview} surfaces={() => props.slots?.surfaces?.(slotProps()) ?? null} />
                 </View>
-                <View
-                  testID="workbench.slot.swarm"
-                  class="flex-1 min-h-0"
-                  classList={{ hidden: inspectorMode() !== "swarm" }}
-                >
-                  {() => {
-                    const scope = retainedOwner();
-                    if (!scope || !mountedSwarm() || !swarmAvailable()) return null;
-                    return (
-                      <Sidecar
-                        swarm={swarm}
-                        worktrees={swarmWorktrees}
-                        onOpenMemberChanges={() => selectWorkbenchMode("changes")}
-                        collapse={closeWorkbench}
-                      />
-                    );
-                  }}
-                </View>
-                {resolvedPluginSlots.rightPaneTabs.map((tab) => {
-                  const tabMountKey = computed(() => {
-                    const pluginScope = retainedPluginOwner();
-                    if (!pluginScope || !mountedPluginTabs().has(tab.slotKey)) return "";
-                    if (!canRunPluginSlot(tab)) return "";
-                    return pluginScope;
-                  });
-                  return (
-                    <View
-                      testID={"workbench.slot." + tab.slotKey}
-                      class="flex-1 min-h-0"
-                      classList={{ hidden: inspectorMode() !== tab.slotKey }}
-                    >
-                      {() => {
-                        const pluginScope = tabMountKey();
-                        if (!pluginScope) return null;
-                        return untracked(() => {
-                          let managed = pluginTabContexts.get(tab.slotKey);
-                          if (!managed || managed.isDisposed()) {
-                            const pid = active()?.projectId ?? null;
-                            const svcGen = currentSlotServiceGeneration(pid);
-                            const myPaneEpoch = ++pluginPaneEpoch;
-                            const baseNav = navEpoch;
-                            managed = createScopedSlotContext({
-                              featureId: tab.featureId,
-                              slotKind: "RightPaneTab",
-                              slotId: tab.id,
-                              projectId: pid,
-                              navigationEpoch: baseNav + myPaneEpoch,
-                              serviceGeneration: svcGen,
-                              focusGuard,
-                              getCurrentProjectId: () => active()?.projectId ?? null,
-                              getCurrentNavigationEpoch: () =>
-                                retainedPluginOwner() === pluginScope &&
-                                pluginTabContexts.get(tab.slotKey) === managed
-                                  ? baseNav + myPaneEpoch
-                                  : baseNav + myPaneEpoch + 1,
-                              getCurrentServiceGeneration: (p) => currentSlotServiceGeneration(p),
-                              isShellDisposed: () => disposed,
-                              requestComposerFocus: () =>
-                                requestComposerFocus(focusGuard.captureToken()),
-                              baseTransport: host.domainTransport,
-                              i18nCatalog: tab.i18nCatalog,
-                            });
-                            pluginTabContexts.set(tab.slotKey, managed);
-                            props.slotObserver?.onSlotContextCreated?.(managed.context, managed);
-                          }
-                          return tab.render(managed.context);
-                        });
-                      }}
-                    </View>
-                  );
-                })}
               </View>
             </View>
           );
         }}
-        {props.demo && <SurfaceButton label={tr("Close")} onPress={() => inspectorOpen.set(false)} />}
-        {props.demo && (
-          <Scroll style={{ flex: 1 }}>
-            <View style={{ gap: tokens.spacing.sm }}>
-              <Text
-                style={{
-                  fontSize: tokens.typography.title,
-                  color: surfacePalette(colorScheme()).text,
-                }}
-              >
-                {tr("Inspector")}</Text>
-              <StatusPill label={props.demo ? tr("Mode: offline demo") : tr("Mode: ordinary-host-ws")} />
-              <Text
-                style={{
-                  fontSize: tokens.typography.micro,
-                  color: surfacePalette(colorScheme()).muted,
-                }}
-              >
-                {tr("LIVE TELEMETRY")}</Text>
-              {() => {
-                const stats = perfStats();
-                const bench = metrics();
-                const fpsLabel = stats
-                  ? tr("{0} fps{1}", Math.round(stats.fps), stats.refreshRate ? ` / ${Math.round(stats.refreshRate)} Hz` : "")
-                  : tr("waiting for frames…");
-                const dropLabel = stats ? `${(stats.dropped * 100).toFixed(1)}%` : "—";
-                return (
-                  <View style={{ gap: tokens.spacing.xs }}>
-                    <MetricRow
-                      label={tr("Frame Rate")}
-                      value={fpsLabel}
-                      hint={tr("Dropped frames: {0}", dropLabel)}
-                    />
-                    <MetricRow
-                      label={tr("App Physical Memory")}
-                      value={formatMemoryMiB(stats?.memory)}
-                      hint={tr("Electron renderer working set: 401–508 MiB")}
-                    />
-                    <MetricRow
-                      label={tr("Loaded Turns (Native List)")}
-                      value={`${bench.turnCount} turns`}
-                      hint={
-                        bench.installMs !== undefined
-                          ? tr("Last install: {0} ms (Electron P50: 67.3 ms)", bench.installMs)
-                          : tr("Click Load 1,500 Turns to measure")
-                      }
-                    />
-                    <MetricRow
-                      label={tr("64 KiB textAppend Stream")}
-                      value={
-                        bench.streamSteps !== undefined
-                          ? `${bench.streamSteps}/${bench.streamTotalSteps ?? 200} · ${((bench.streamWireBytes ?? 0) / 1024).toFixed(1)} KB`
-                          : tr("Idle")
-                      }
-                      hint={
-                        bench.streamMs !== undefined
-                          ? tr("Elapsed: {0} ms (Electron WS: 214.7 KB)", bench.streamMs)
-                          : tr("Click Stream 64 KiB (Live) to watch Markdown stream")
-                      }
-                    />
-                  </View>
+        <WindowOverlays
+          settings={{
+            open: nativeSettingsOpen, host: () => ({ ...host, swarmReadOnly: swarm.readOnly }),
+            canRestart: () => Boolean(host.authority?.()?.capabilities.canRestartHostWhenIdle && host.restartHostWhenIdle),
+            restartHostWhenIdle, appUpdates, snapshot: buildNativeSettingsSnapshot, appearance: settingsAppearance,
+            locale: settingsLocale, initialPage: nativeSettingsInitialPage, readOnly: nativeSettingsReadOnly,
+            pluginSections: resolvedPluginSlots.settingsSections, createSettingsSlotContext: createSettingsPluginSlotContext,
+            onAppearanceChange: (pref) => applySettingsAppearance(pref), onLocaleChange: applySettingsLocale,
+            onPickFolder: props.pickProjectlessDirectory ?? (() => FileDialog.openFolder({ title: tr("Choose Folder") })),
+            onRefreshShell: host.refreshShell, onModelsChanged: () => modelsCatalogRevision.set(modelsCatalogRevision() + 1),
+            onTrySkillInDraft: (binding) => {
+              if (disposed) return;
+              const createNav = ++navEpoch;
+              const wantedProjectId = binding.targetProjectId ?? binding.standalone?.projectId;
+              const group = wantedProjectId
+                ? groups().find(
+                    (g) =>
+                      (g.project.projectId === wantedProjectId ||
+                        g.project.alias?.projectId === wantedProjectId) &&
+                      (!g.project.alias?.sourceId ||
+                        g.project.alias.sourceId === binding.sourceId),
+                  )
+                : groups().find((g) => g.project.projectId === active()?.projectId) ??
+                  groups()[0];
+              if (!group || !group.project.serviceGeneration) {
+                notify(() =>
+                  wantedProjectId
+                    ? tr("Target project is unavailable for this skill. Re-open the project and try again.")
+                    : tr("Select an active project before starting a conversation."),
+                  NATIVE_SETTINGS_WINDOW_ID,
                 );
-              }}
-              <Text
-                style={{
-                  fontSize: tokens.typography.micro,
-                  color: surfacePalette(colorScheme()).muted,
-                  marginTop: tokens.spacing.xs,
-                }}
-              >
-                {tr("WHAT TO CHECK VS ELECTRON")}</Text>
-              <MetricRow
-                label={tr("1. 1,500-Turn Markdown Scroll")}
-                value="Load 1,500 Turns → scroll fast"
-                hint={tr("Watch FPS & dropped % in this panel.")}
-              />
-              <MetricRow
-                label={tr("2. Concurrent 64 KiB Stream + IME")}
-                value="Stream 64 KiB → type Chinese"
-                hint={tr("Verify Enter during Pinyin composition never sends early.")}
-              />
-              <MetricRow
-                label={tr("3. Split Pane Resize")}
-                value="Drag divider between panes"
-                hint={tr("Compare native AppKit frame pacing against Electron.")}
-              />
-            </View>
-          </Scroll>
-        )}
+                return;
+              }
+              closeNativeSettings(false);
+              if (surfaceOwner() !== "chat") {
+                leaveWorkspaceSlot(false, createNav);
+              }
+              enterDraft({
+                project: {
+                  projectId: group.project.projectId,
+                  serviceGeneration: group.project.serviceGeneration,
+                  alias: group.project.alias,
+                },
+                name: group.name,
+                sourceRoot: group.project.workspace ?? "",
+                navEpoch: createNav,
+                initialText: binding.text,
+                initialSkillBinding: binding,
+              });
+            },
+            onClose: () => closeNativeSettings(true),
+          }}
+          unavailable={manageUnavailable}
+          onRetry={(surface) => {
+            manageUnavailable.set(null);
+            void openSurface(surface);
+          }}
+          onDismiss={() => manageUnavailable.set(null)}
+        />
       </ResizablePanel>
+
+      <RightWorkbenchShell
+        demo={props.demo} metrics={metrics} onCloseDemo={() => inspectorOpen.set(false)}
+        customDiff={props.slots?.diff ? () => props.slots!.diff!(slotProps()) : undefined}
+        inspectorDefaultWidth={inspectorDefaultWidth} inspectorMaxWidth={inspectorMaxWidth}
+        inspectorMeasuredWidth={inspectorMeasuredWidth} inspectorPreferredWidth={inspectorPreferredWidth}
+        inspectorExpanded={inspectorExpanded} rightPanePinned={rightPanePinned} swarmPatchVisible={swarmPatchVisible}
+        terminalDisabled={terminalDisabled} terminalRunning={() => terminalSummary().runningCount > 0}
+        swarmRunning={swarmRunning}
+        onTogglePin={() => {
+          overviewOpen.set(false);
+          rightPanePinned.set(!rightPanePinned());
+        }}
+        onToggleExpand={() => {
+          overviewOpen.set(false);
+          inspectorExpanded.set(!inspectorExpanded());
+        }}
+        panes={{
+          host, focusGuard, active, inspectorVisible, inspectorMode, retainedOwner, workspaceProject, openedThreadKey,
+          threadVisible, closeWorkbench, closeWorkbenchWithFocusReturn, selectWorkbenchMode,
+          files: {
+            mountedFiles, filesTarget, threadFileOps, hostMediaLoader: props.hostMediaLoader,
+          },
+          changes: {
+            mountedChanges, worktreeModel, turns, reviewTarget,
+            onWorkspaceSummary: (target, project, stats) => {
+              const expectedScope = overviewReviewScopeKeyFor(target, project);
+              if (
+                !expectedScope ||
+                untracked(currentOverviewReviewScopeKey) !== expectedScope
+              ) {
+                return;
+              }
+              overviewReviewGen++;
+              overviewWorkspaceReview.set({
+                scopeKey: expectedScope,
+                fileCount: stats.fileCount,
+                additions: stats.additions,
+                deletions: stats.deletions,
+              });
+            },
+            onSendComments: (target, batch) =>
+              activeComposer?.instance === activeChatInstanceId && activeComposer.key === keyOf(target) &&
+              activeComposer.handle.sendReview(batch),
+          },
+          terminal: {
+            terminalMounted, terminalFocusRequest, closeTerminalCompletely,
+            terminalPreview: props.terminalPreview,
+            onTerminalState: (summary) => queueMicrotask(() => {
+              if (!disposed) terminalSummary.set(summary);
+            }),
+            terminalChannel: (target) =>
+              props.terminalChannelFactory ??
+              (() =>
+                windowChannel(
+                  host,
+                  groups().find((g) => g.project.projectId === target.projectId)
+                    ?.project.alias,
+                  (error) => {
+                    if (
+                      active() === target &&
+                      inspectorVisible() &&
+                      inspectorMode() === "terminal"
+                    ) {
+                      notify(String(error));
+                    }
+                  },
+                )),
+          },
+          browser: {
+            reveal: showBrowser,
+            preparePick: () => {
+              const owner = activeComposer, target = active(), mount = composerMountGen;
+              if (!owner || !target || owner.key !== keyOf(target) || owner.instance !== activeChatInstanceId) return;
+              return async (png, citation, viewCurrent) => {
+                const current = () => viewCurrent() && mount === composerMountGen && activeComposer === owner &&
+                  activeChatInstanceId === owner.instance && !!active() && owner.key === keyOf(active()!);
+                if (!current()) return false;
+                const { x, y, width, height } = citation.rect;
+                const rect = [Math.max(0, Math.floor(x)), Math.max(0, Math.floor(y))].join(",") +
+                  " " + Math.ceil(width) + "×" + Math.ceil(height);
+                return await owner.handle.attachBrowserPick?.(png, { ...citation, rect }, current) ?? false;
+              };
+            },
+            projectId: () => active()?.projectId ?? null,
+            serviceGeneration: currentSlotServiceGeneration,
+            visible: () => inspectorOpen() && browserOpen() && surfaceOwner() === "chat" && !draftTarget(),
+            focusGuard, transport: host.domainTransport,
+            observer: props.slotObserver?.onSlotContextCreated, onMount: props.browserObserver?.onPaneReady,
+            onStateChange: (summary) => browserSummary.set(summary),
+          },
+          side: {
+            hasActiveProject, sideMountNonce, mountedSide, projects, getSideParentOwner,
+            sideStore: () => sideStore, sideObserver: props.sideObserver,
+            onSideFocus: (area) => {
+              focusGuard.setFirstResponder(area);
+              if (area === "side") overviewOpen.set(false);
+            },
+            onSideCloseFocusReturn: () => {
+              const currentResponder = focusGuard.getFirstResponder();
+              if (currentResponder !== "find" && currentResponder !== "palette") {
+                requestComposerFocus(focusGuard.captureToken());
+              }
+            },
+          },
+          swarm: {
+            mountedSwarm, swarmAvailable, swarm, swarmWorktrees,
+          },
+          plugins: {
+            pluginTabs: resolvedPluginSlots.rightPaneTabs, retainedPluginOwner, mountedPluginTabs, canRunPluginSlot,
+            renderPlugin: (tab, pluginScope) => {
+              let managed = pluginTabContexts.get(tab.slotKey);
+              if (!managed || managed.isDisposed()) {
+                const pid = active()?.projectId ?? null;
+                const svcGen = currentSlotServiceGeneration(pid);
+                const myPaneEpoch = ++pluginPaneEpoch;
+                const baseNav = navEpoch;
+                managed = createScopedSlotContext({
+                  featureId: tab.featureId,
+                  slotKind: "RightPaneTab",
+                  slotId: tab.id,
+                  projectId: pid,
+                  navigationEpoch: baseNav + myPaneEpoch,
+                  serviceGeneration: svcGen,
+                  focusGuard,
+                  getCurrentProjectId: () => active()?.projectId ?? null,
+                  getCurrentNavigationEpoch: () =>
+                    retainedPluginOwner() === pluginScope &&
+                    pluginTabContexts.get(tab.slotKey) === managed
+                      ? baseNav + myPaneEpoch
+                      : baseNav + myPaneEpoch + 1,
+                  getCurrentServiceGeneration: (p) => currentSlotServiceGeneration(p),
+                  isShellDisposed: () => disposed,
+                  requestComposerFocus: () =>
+                    requestComposerFocus(focusGuard.captureToken()),
+                  baseTransport: host.domainTransport,
+                  i18nCatalog: tab.i18nCatalog,
+                });
+                pluginTabContexts.set(tab.slotKey, managed);
+                props.slotObserver?.onSlotContextCreated?.(managed.context, managed);
+              }
+              return tab.render(managed.context);
+            },
+          },
+        }}
+      />
     </ResizablePanelGroup>
   );
 
   if (props.demo) return panelGroup;
 
-  return (
-    <View class="flex-1">
-      {panelGroup}
-      <Notices topOffset={116} rightOffset={noticeRightOffset} />
-    </View>
-  );
+  return <WorkspaceWithNotices panels={panelGroup} rightOffset={noticeRightOffset} />;
 }
