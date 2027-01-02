@@ -1,13 +1,11 @@
 import { watchProjectWorktrees, workbench, type Workbench } from "../features/worktree/model";
 import type { WorktreeItem } from "../generated/domains/worktree";
-import { LandingBar } from "../features/worktree/WorktreeBar";
 import { NativeTrajectoryWorkspace } from "../features/trajectory/NativeTrajectoryWorkspace";
 import { createStandaloneUpdater } from "./updater";
 import { createNativeSettings } from "./nativeSettings";
 import { hostDiagnosticText, statusText, tr, uiLocale } from "../shared/i18n";
 import { restartConnectedHost } from "./hostRestart";
 import type { StopDiagnostic } from "../shared/stopDiagnostic";
-import { BrowserSlot } from "./BrowserSlot";
 import { applyThreadDraftMutation, receiveCreatedDraft } from "../features/chat/drafts";
 import type { DeferredMessage, PendingSend, ThreadDraftMutation } from "../features/chat/types";
 import { LOWERCASE_UUID_PATTERN } from "../shared/commandIdentity";
@@ -18,7 +16,6 @@ import { SessionBridge } from "areal-nsh-native";
 import { ShellProjection } from "../../client-ts/src/session/navigation.ts";
 import {
   Notifications,
-  Scroll,
   Storage,
   wakeCount,
   Text,
@@ -29,7 +26,6 @@ import {
   effect,
   untracked,
   colorScheme,
-  perfStats,
   setColorScheme,
   setFpsEnabled,
   setFpsMode,
@@ -43,6 +39,7 @@ import { commands } from "./commands";
 import { keyOf, type Anchor, type ChatActions, type WorkbenchHost, type Target } from "./contracts";
 import { WindowFocusGuard, type FocusRequest, type FocusToken } from "../shared/focusGuard";
 import { createDesktopChrome } from "./desktopChrome";
+import { panelLayout, RightWorkbenchShell } from "./RightWorkbenchShell";
 import { WorkspaceTitleBar } from "./WorkspaceTitleBar";
 import {
   NotificationDispatcher,
@@ -52,7 +49,7 @@ import {
 import type { HostNotice } from "../transports/nativeDesktop";
 import { Sidebar, RestartNotice } from "../features/sidebar/Sidebar";
 import {
-  SidebarShell, canFitSidebarWithInspector, clampSidebarWidth, computeEffectiveSidebarWidth,
+  SidebarShell, clampSidebarWidth,
 } from "./SidebarShell";
 import {
   locate,
@@ -63,9 +60,8 @@ import {
   type ShellProjectRow,
 } from "../features/sidebar/index";
 import { windowChannel } from "../features/terminal/windowChannel";
-import { TerminalPane, type TerminalChannelLike } from "../features/terminal/TerminalPane";
+import type { TerminalPane, TerminalChannelLike } from "../features/terminal/TerminalPane";
 import {
-  ReviewPane,
   readReview,
   summarizeReviewFiles,
   type ReviewFileStats,
@@ -121,14 +117,13 @@ function summarizeTurnForReview(
     hasChanges: mayHaveChanges ? undefined : false,
   };
 }
-import { FilesPane } from "../features/files/FilesPane";
 import type {
   ExternalFileOps,
   StreamFileTarget,
   StreamReviewTarget,
 } from "../features/files/fileRouting";
 import type { fetchHostWorkspaceMedia } from "../features/chat/hostMedia";
-import { SidePane, type SidePaneObserver } from "../features/side/SidePane";
+import type { SidePaneObserver } from "../features/side/SidePane";
 import {
   createSideChatStore,
   createSideParentOwner,
@@ -185,7 +180,7 @@ import { createWorktreeController, type SettingsContext } from "../features/sett
 import { buildSettingsContext } from "../features/settings/pages/slice5aSupport";
 import { Notices, notify } from "../ui-kit/Workbench";
 import { createDesktopSwarm, resolveSwarmLogicalProjectId } from "../features/swarm/desktop";
-import { SwarmHeader, Sidecar } from "../features/swarm/Sidecar";
+import { SwarmHeader } from "../features/swarm/Sidecar";
 import { threadDrafts } from "../../client-ts/src/swarm/index.ts";
 import {
   ChatFeature,
@@ -197,14 +192,9 @@ import { creationParams, DraftComposer } from "../features/chat/composer/draft";
 import { loadCatalog, type Catalog, type Project as ComposerProject } from "../features/chat/composer/catalog";
 import type { BenchmarkMetrics } from "../features/chat/benchmarkFixtures";
 import type { SessionCapabilities, ShellHostAdapter, ThreadPersistenceStore } from "../features/chat/types";
-import { SurfaceButton, MetricRow, StatusPill } from "../ui-kit/SurfacePrimitives";
+import { SurfaceButton } from "../ui-kit/SurfacePrimitives";
 import {
-  RIGHT_WORKBENCH_WIDTHS,
-  RightWorkbenchTabBar,
-  computeRightWorkbenchDefaultWidth,
-  computeRightWorkbenchMaxWidth,
-  shouldAutoCollapseRightWorkbench,
-  type RightWorkbenchMode,
+  shouldAutoCollapseRightWorkbench, type RightWorkbenchMode,
 } from "./RightWorkbenchTabBar";
 import {
   BREAKPOINTS,
@@ -304,11 +294,6 @@ function parseShellProjects(raw: string): ShellProjectRow[] {
   } catch {
     return [];
   }
-}
-
-function formatMemoryMiB(bytes: number | null | undefined): string {
-  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return "measuring…";
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
 function isDeferredMessage(value: unknown): value is DeferredMessage {
@@ -2379,52 +2364,11 @@ export function AppShell(props: AppShellProps) {
     inspectorVisible();
     untracked(() => inspectorMeasuredWidth.set(undefined));
   });
-  const noticeRightOffset = () => {
-    if (!inspectorVisible()) return tokens.spacing.lg;
-    const width =
-      inspectorMeasuredWidth() ?? Math.min(inspectorDefaultWidth(), inspectorMaxWidth());
-    return width + tokens.spacing.lg;
-  };
-  const inspectorDefaultWidth = () =>
-    computeRightWorkbenchDefaultWidth({
-      mode: inspectorMode(),
-      expanded: inspectorExpanded(),
-      windowWidth: windowState()?.contentBounds.size.width ?? 1120,
-      swarmWide: swarmPatchVisible(),
-      demo: props.demo,
-      preferredWidth: inspectorPreferredWidth(),
-    });
-
-  const sidebarFitsWithInspector = () =>
-    canFitSidebarWithInspector({
-      windowWidth: windowState()?.contentBounds.size.width ?? 1120,
-      sidebarWidth: sidebarWidth(),
-      inspectorWidth: inspectorDefaultWidth(),
-      demo: props.demo,
-    });
-
-  const sidebarVisible = () => {
-    if (sidebarCollapsed()) return false;
-    if (!inspectorVisible()) return true;
-    return sidebarFitsWithInspector();
-  };
-
-  const renderedSidebarWidth = () =>
-    computeEffectiveSidebarWidth({
-      windowWidth: windowState()?.contentBounds.size.width ?? 1120,
-      preferredWidth: sidebarWidth(),
-      inspectorOpen: inspectorVisible(),
-      demo: props.demo,
-    });
-
-  const inspectorMaxWidth = () =>
-    !inspectorVisible()
-      ? RIGHT_WORKBENCH_WIDTHS.max
-      : computeRightWorkbenchMaxWidth({
-          windowWidth: windowState()?.contentBounds.size.width ?? 1120,
-          sidebarWidth: renderedSidebarWidth(),
-          sidebarVisible: sidebarVisible(),
-        });
+  const { noticeRightOffset, inspectorDefaultWidth, inspectorMaxWidth,
+    sidebarFitsWithInspector, sidebarVisible, renderedSidebarWidth } = panelLayout({
+    demo: props.demo, inspectorMode, inspectorExpanded, inspectorVisible, inspectorMeasuredWidth,
+    inspectorPreferredWidth, swarmPatchVisible, sidebarWidth, sidebarCollapsed,
+  });
 
   const overviewAvailable = () => !props.demo && threadVisible() && !startupVisible();
 
@@ -3652,465 +3596,151 @@ export function AppShell(props: AppShellProps) {
         }}
       </ResizablePanel>
 
-      <ResizablePanel
-        fixed
-        testID="inspector.root"
-        size={
-          inspectorVisible()
-            ? Math.min(inspectorDefaultWidth(), inspectorMaxWidth())
-            : inspectorDefaultWidth()
-        }
-        minSize={RIGHT_WORKBENCH_WIDTHS.min}
-        maxSize={inspectorMaxWidth()}
-        visible={inspectorVisible()}
-        onResize={(event) => {
-          if (!inspectorVisible()) return;
-          const next = Math.max(
-            RIGHT_WORKBENCH_WIDTHS.min,
-            Math.min(RIGHT_WORKBENCH_WIDTHS.max, Math.round(event.size)),
-          );
-          inspectorMeasuredWidth.set(next);
-          if (props.demo || inspectorExpanded() || swarmPatchVisible()) return;
-          const currentTarget = Math.min(inspectorDefaultWidth(), inspectorMaxWidth());
-          const currentPreferred = inspectorPreferredWidth();
-          // 仅当不是受窄窗上限被动夹紧时记录用户拖拽宽度，切页签与放宽窗口时无缝保留。
-          if (next === currentTarget && currentPreferred !== null && currentPreferred > next) {
-            return;
-          }
-          if (next !== currentTarget || currentPreferred !== null) {
-            inspectorPreferredWidth.set(next);
-          }
+      <RightWorkbenchShell
+        demo={props.demo} metrics={metrics} onCloseDemo={() => inspectorOpen.set(false)}
+        customDiff={props.slots?.diff ? () => props.slots!.diff!(slotProps()) : undefined}
+        inspectorDefaultWidth={inspectorDefaultWidth} inspectorMaxWidth={inspectorMaxWidth}
+        inspectorMeasuredWidth={inspectorMeasuredWidth} inspectorPreferredWidth={inspectorPreferredWidth}
+        inspectorExpanded={inspectorExpanded} rightPanePinned={rightPanePinned} swarmPatchVisible={swarmPatchVisible}
+        terminalDisabled={terminalDisabled} terminalRunning={() => terminalSummary().runningCount > 0}
+        swarmRunning={swarmRunning}
+        onTogglePin={() => {
+          overviewOpen.set(false);
+          rightPanePinned.set(!rightPanePinned());
         }}
-        style={
-          props.demo
-            ? {
-                padding: tokens.spacing.md,
-                gap: tokens.spacing.sm,
-                backgroundColor: surfacePalette(colorScheme()).sidebarBg,
+        onToggleExpand={() => {
+          overviewOpen.set(false);
+          inspectorExpanded.set(!inspectorExpanded());
+        }}
+        panes={{
+          host, focusGuard, active, inspectorVisible, inspectorMode, retainedOwner, workspaceProject, openedThreadKey,
+          threadVisible, closeWorkbench, closeWorkbenchWithFocusReturn, selectWorkbenchMode,
+          files: {
+            mountedFiles, filesTarget, threadFileOps, hostMediaLoader: props.hostMediaLoader,
+          },
+          changes: {
+            mountedChanges, worktreeModel, turns, reviewTarget,
+            onWorkspaceSummary: (target, project, stats) => {
+              const expectedScope = overviewReviewScopeKeyFor(target, project);
+              if (
+                !expectedScope ||
+                untracked(currentOverviewReviewScopeKey) !== expectedScope
+              ) {
+                return;
               }
-            : {
-                padding: 0,
-                backgroundColor: surfacePalette(colorScheme()).bg,
-              }
-        }
-      >
-        {() => {
-          if (props.demo) return null;
-          if (props.slots?.diff) return props.slots.diff(slotProps());
-          return (
-            <View testID="workbench.container" class="flex-1 min-h-0">
-              <RightWorkbenchTabBar
-                activeMode={inspectorMode}
-                threadVisible={threadVisible}
-                hasActiveThread={() => Boolean(active())}
-                terminalDisabled={terminalDisabled}
-                terminalRunning={() => terminalSummary().runningCount > 0}
-                browserDisabled={() => !active()?.projectId}
-                swarmAvailable={swarmAvailable}
-                swarmOpenAskCount={() => swarm.current()?.openAsks.length ?? 0}
-                swarmRunning={swarmRunning}
-                pinned={rightPanePinned}
-                expanded={inspectorExpanded}
-                swarmPatchVisible={swarmPatchVisible}
-                panelWidth={() =>
-                  inspectorMeasuredWidth() ?? Math.min(inspectorDefaultWidth(), inspectorMaxWidth())
-                }
-                pluginTabs={resolvedPluginSlots.rightPaneTabs.map((tab) => ({
-                  slotKey: tab.slotKey,
-                  iconName: tab.iconName,
-                  label: tab.label,
-                  disabled: () => !canRunPluginSlot(tab),
-                }))}
-                onSelectMode={selectWorkbenchMode}
-                onTogglePin={() => {
-                  overviewOpen.set(false);
-                  rightPanePinned.set(!rightPanePinned());
-                }}
-                onToggleExpand={() => {
-                  overviewOpen.set(false);
-                  inspectorExpanded.set(!inspectorExpanded());
-                }}
-                onClose={closeWorkbenchWithFocusReturn}
-              />
-              <View testID="workbench.body" class="flex-1 min-h-0">
-                <View
-                  testID="workbench.slot.files"
-                  class="flex-1 min-h-0"
-                  classList={{ hidden: inspectorMode() !== "files" }}
-                >
-                  {() => {
-                    const scope = retainedOwner();
-                    if (!scope || !mountedFiles()) return null;
-                    const target = untracked(active);
-                    const project = workspaceProject();
-                    if (target && openedThreadKey() !== keyOf(target)) return null;
-                    return target && project ? (
-                      <FilesPane
-                        host={host}
-                        target={target}
-                        project={project}
-                        targetFile={filesTarget}
-                        hostMediaLoader={props.hostMediaLoader}
-                        externalFileOps={threadFileOps(target)}
-                        close={closeWorkbenchWithFocusReturn}
-                      />
-                    ) : (
-                      <SurfaceButton
-                        label={tr("Close files")}
-                        onPress={closeWorkbenchWithFocusReturn}
-                      />
-                    );
-                  }}
-                </View>
-                <View
-                  testID="workbench.slot.changes"
-                  class="flex-1 min-h-0"
-                  classList={{ hidden: inspectorMode() !== "changes" }}
-                >
-                  {() => {
-                    const model = worktreeModel();
-                    return model && mountedChanges() && inspectorMode() === "changes" && model.tree()
-                      ? <LandingBar model={model} /> : null;
-                  }}
-                  {() => {
-                    const scope = retainedOwner();
-                    if (!scope || !mountedChanges()) return null;
-                    const target = untracked(active);
-                    const project = workspaceProject();
-                    return target && project ? (
-                      <ReviewPane
-                        host={host}
-                        target={target}
-                        project={project}
-                        turns={turns()}
-                        targetReview={reviewTarget}
-                        threadReady={() => openedThreadKey() === keyOf(target)}
-                        onWorkspaceSummary={(stats) => {
-                          const expectedScope = overviewReviewScopeKeyFor(target, project);
-                          if (
-                            !expectedScope ||
-                            untracked(currentOverviewReviewScopeKey) !== expectedScope
-                          ) {
-                            return;
-                          }
-                          overviewReviewGen++;
-                          overviewWorkspaceReview.set({
-                            scopeKey: expectedScope,
-                            fileCount: stats.fileCount,
-                            additions: stats.additions,
-                            deletions: stats.deletions,
-                          });
-                        }}
-                        close={closeWorkbenchWithFocusReturn}
-                        onSendComments={(batch) =>
-                          activeComposer?.instance === activeChatInstanceId &&
-                          activeComposer.key === keyOf(target) &&
-                          activeComposer.handle.sendReview(batch)
-                        }
-                      />
-                    ) : (
-                      <SurfaceButton
-                        label={tr("Close changes")}
-                        onPress={closeWorkbenchWithFocusReturn}
-                      />
-                    );
-                  }}
-                </View>
-                <View
-                  testID="workbench.slot.terminal"
-                  class="flex-1 min-h-0"
-                  classList={{ hidden: inspectorMode() !== "terminal" }}
-                >
-                  {() => {
-                    // 终端归属在右侧工作台切换与折叠之外：隐藏仅保活 PTY，关闭最后标签、切线程（隐藏态）或断连时卸载并终止 PTY。
-                    const target = active();
-                    const owner = host.authority?.();
-                    return terminalMounted() && target && owner ? (
-                      <TerminalPane
-                        visible={() =>
-                          inspectorVisible() &&
-                          inspectorMode() === "terminal" &&
-                          threadVisible() &&
-                          active() === target
-                        }
-                        focusRequest={terminalFocusRequest}
-                        focusGuard={focusGuard}
-                        hostId={owner.hostId}
-                        principal={owner.principal}
-                        projectId={target.projectId}
-                        threadId={target.threadId}
-                        onStateChange={(summary) =>
-                          queueMicrotask(() => {
-                            if (!disposed) terminalSummary.set(summary);
-                          })
-                        }
-                        connectChannel={
-                          props.terminalChannelFactory ??
-                          (() =>
-                            windowChannel(
-                              host,
-                              groups().find((g) => g.project.projectId === target.projectId)
-                                ?.project.alias,
-                              (error) => {
-                                if (
-                                  active() === target &&
-                                  inspectorVisible() &&
-                                  inspectorMode() === "terminal"
-                                ) {
-                                  notify(String(error));
-                                }
-                              },
-                            ))
-                        }
-                        initialPreview={props.terminalPreview}
-                        close={closeTerminalCompletely}
-                      />
-                    ) : null;
-                  }}
-                </View>
-                <BrowserSlot
-                  reveal={showBrowser}
-                  preparePick={() => {
-                    const owner = activeComposer, target = active(), mount = composerMountGen;
-                    if (!owner || !target || owner.key !== keyOf(target) || owner.instance !== activeChatInstanceId) return;
-                    return async (png, citation, viewCurrent) => {
-                      const current = () => viewCurrent() && mount === composerMountGen && activeComposer === owner &&
-                        activeChatInstanceId === owner.instance && !!active() && owner.key === keyOf(active()!);
-                      if (!current()) return false;
-                      const { x, y, width, height } = citation.rect;
-                      const rect = [Math.max(0, Math.floor(x)), Math.max(0, Math.floor(y))].join(",") +
-                        " " + Math.ceil(width) + "×" + Math.ceil(height);
-                      return await owner.handle.attachBrowserPick?.(png, { ...citation, rect }, current) ?? false;
-                    };
-                  }}
-                  projectId={() => active()?.projectId ?? null}
-                  serviceGeneration={currentSlotServiceGeneration}
-                  visible={() => inspectorOpen() && browserOpen() && surfaceOwner() === "chat" && !draftTarget()}
-                  focusGuard={focusGuard}
-                  transport={host.domainTransport}
-                  observer={props.slotObserver?.onSlotContextCreated}
-                  onMount={props.browserObserver?.onPaneReady}
-                  onStateChange={(summary) => browserSummary.set(summary)}
-                />
-                <View
-                  testID="workbench.slot.side"
-                  class="flex-1 min-h-0"
-                  classList={{ hidden: inspectorMode() !== "side" }}
-                >
-                  {() => {
-                    const scope = retainedOwner();
-                    const hasProject = hasActiveProject();
-                    sideMountNonce();
-                    if (!scope || !mountedSide()) return null;
-                    const target = untracked(active);
-                    if (!target) {
-                      return (
-                        <SurfaceButton
-                          label={tr("Close Side Chat")}
-                          onPress={closeWorkbenchWithFocusReturn}
-                        />
-                      );
+              overviewReviewGen++;
+              overviewWorkspaceReview.set({
+                scopeKey: expectedScope,
+                fileCount: stats.fileCount,
+                additions: stats.additions,
+                deletions: stats.deletions,
+              });
+            },
+            onSendComments: (target, batch) =>
+              activeComposer?.instance === activeChatInstanceId && activeComposer.key === keyOf(target) &&
+              activeComposer.handle.sendReview(batch),
+          },
+          terminal: {
+            terminalMounted, terminalFocusRequest, closeTerminalCompletely,
+            terminalPreview: props.terminalPreview,
+            onTerminalState: (summary) => queueMicrotask(() => {
+              if (!disposed) terminalSummary.set(summary);
+            }),
+            terminalChannel: (target) =>
+              props.terminalChannelFactory ??
+              (() =>
+                windowChannel(
+                  host,
+                  groups().find((g) => g.project.projectId === target.projectId)
+                    ?.project.alias,
+                  (error) => {
+                    if (
+                      active() === target &&
+                      inspectorVisible() &&
+                      inspectorMode() === "terminal"
+                    ) {
+                      notify(String(error));
                     }
-                    const project = hasProject
-                      ? untracked(() => projects().find((p) => p.projectId === target.projectId))
-                      : undefined;
-                    const parentKey = keyOf(target);
-                    const parentOwner = getSideParentOwner(parentKey);
-                    const targetProjectId = target.projectId;
-                    return (
-                      <SidePane
-                        host={host}
-                        target={target}
-                        project={project}
-                        getServiceGeneration={() =>
-                          projects().find((p) => p.projectId === targetProjectId)?.serviceGeneration
-                        }
-                        store={sideStore}
-                        owner={parentOwner}
-                        observer={props.sideObserver}
-                        close={closeWorkbench}
-                        onFocusAreaChange={(area) => {
-                          focusGuard.setFirstResponder(area);
-                          if (area === "side") {
-                            overviewOpen.set(false);
-                          }
-                        }}
-                        onComposingChange={(composing) => focusGuard.setComposing(composing, "side")}
-                        onCloseFocusReturn={() => {
-                          const currentResponder = focusGuard.getFirstResponder();
-                          if (currentResponder !== "find" && currentResponder !== "palette") {
-                            requestComposerFocus(focusGuard.captureToken());
-                          }
-                        }}
-                      />
-                    );
-                  }}
-                </View>
-                <View
-                  testID="workbench.slot.swarm"
-                  class="flex-1 min-h-0"
-                  classList={{ hidden: inspectorMode() !== "swarm" }}
-                >
-                  {() => {
-                    const scope = retainedOwner();
-                    if (!scope || !mountedSwarm() || !swarmAvailable()) return null;
-                    return (
-                      <Sidecar
-                        swarm={swarm}
-                        worktrees={swarmWorktrees}
-                        onOpenMemberChanges={() => selectWorkbenchMode("changes")}
-                        collapse={closeWorkbench}
-                      />
-                    );
-                  }}
-                </View>
-                {resolvedPluginSlots.rightPaneTabs.map((tab) => {
-                  const tabMountKey = computed(() => {
-                    const pluginScope = retainedPluginOwner();
-                    if (!pluginScope || !mountedPluginTabs().has(tab.slotKey)) return "";
-                    if (!canRunPluginSlot(tab)) return "";
-                    return pluginScope;
-                  });
-                  return (
-                    <View
-                      testID={"workbench.slot." + tab.slotKey}
-                      class="flex-1 min-h-0"
-                      classList={{ hidden: inspectorMode() !== tab.slotKey }}
-                    >
-                      {() => {
-                        const pluginScope = tabMountKey();
-                        if (!pluginScope) return null;
-                        return untracked(() => {
-                          let managed = pluginTabContexts.get(tab.slotKey);
-                          if (!managed || managed.isDisposed()) {
-                            const pid = active()?.projectId ?? null;
-                            const svcGen = currentSlotServiceGeneration(pid);
-                            const myPaneEpoch = ++pluginPaneEpoch;
-                            const baseNav = navEpoch;
-                            managed = createScopedSlotContext({
-                              featureId: tab.featureId,
-                              slotKind: "RightPaneTab",
-                              slotId: tab.id,
-                              projectId: pid,
-                              navigationEpoch: baseNav + myPaneEpoch,
-                              serviceGeneration: svcGen,
-                              focusGuard,
-                              getCurrentProjectId: () => active()?.projectId ?? null,
-                              getCurrentNavigationEpoch: () =>
-                                retainedPluginOwner() === pluginScope &&
-                                pluginTabContexts.get(tab.slotKey) === managed
-                                  ? baseNav + myPaneEpoch
-                                  : baseNav + myPaneEpoch + 1,
-                              getCurrentServiceGeneration: (p) => currentSlotServiceGeneration(p),
-                              isShellDisposed: () => disposed,
-                              requestComposerFocus: () =>
-                                requestComposerFocus(focusGuard.captureToken()),
-                              baseTransport: host.domainTransport,
-                              i18nCatalog: tab.i18nCatalog,
-                            });
-                            pluginTabContexts.set(tab.slotKey, managed);
-                            props.slotObserver?.onSlotContextCreated?.(managed.context, managed);
-                          }
-                          return tab.render(managed.context);
-                        });
-                      }}
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-          );
+                  },
+                )),
+          },
+          browser: {
+            reveal: showBrowser,
+            preparePick: () => {
+              const owner = activeComposer, target = active(), mount = composerMountGen;
+              if (!owner || !target || owner.key !== keyOf(target) || owner.instance !== activeChatInstanceId) return;
+              return async (png, citation, viewCurrent) => {
+                const current = () => viewCurrent() && mount === composerMountGen && activeComposer === owner &&
+                  activeChatInstanceId === owner.instance && !!active() && owner.key === keyOf(active()!);
+                if (!current()) return false;
+                const { x, y, width, height } = citation.rect;
+                const rect = [Math.max(0, Math.floor(x)), Math.max(0, Math.floor(y))].join(",") +
+                  " " + Math.ceil(width) + "×" + Math.ceil(height);
+                return await owner.handle.attachBrowserPick?.(png, { ...citation, rect }, current) ?? false;
+              };
+            },
+            projectId: () => active()?.projectId ?? null,
+            serviceGeneration: currentSlotServiceGeneration,
+            visible: () => inspectorOpen() && browserOpen() && surfaceOwner() === "chat" && !draftTarget(),
+            focusGuard, transport: host.domainTransport,
+            observer: props.slotObserver?.onSlotContextCreated, onMount: props.browserObserver?.onPaneReady,
+            onStateChange: (summary) => browserSummary.set(summary),
+          },
+          side: {
+            hasActiveProject, sideMountNonce, mountedSide, projects, getSideParentOwner,
+            sideStore: () => sideStore, sideObserver: props.sideObserver,
+            onSideFocus: (area) => {
+              focusGuard.setFirstResponder(area);
+              if (area === "side") overviewOpen.set(false);
+            },
+            onSideCloseFocusReturn: () => {
+              const currentResponder = focusGuard.getFirstResponder();
+              if (currentResponder !== "find" && currentResponder !== "palette") {
+                requestComposerFocus(focusGuard.captureToken());
+              }
+            },
+          },
+          swarm: {
+            mountedSwarm, swarmAvailable, swarm, swarmWorktrees,
+          },
+          plugins: {
+            pluginTabs: resolvedPluginSlots.rightPaneTabs, retainedPluginOwner, mountedPluginTabs, canRunPluginSlot,
+            renderPlugin: (tab, pluginScope) => {
+              let managed = pluginTabContexts.get(tab.slotKey);
+              if (!managed || managed.isDisposed()) {
+                const pid = active()?.projectId ?? null;
+                const svcGen = currentSlotServiceGeneration(pid);
+                const myPaneEpoch = ++pluginPaneEpoch;
+                const baseNav = navEpoch;
+                managed = createScopedSlotContext({
+                  featureId: tab.featureId,
+                  slotKind: "RightPaneTab",
+                  slotId: tab.id,
+                  projectId: pid,
+                  navigationEpoch: baseNav + myPaneEpoch,
+                  serviceGeneration: svcGen,
+                  focusGuard,
+                  getCurrentProjectId: () => active()?.projectId ?? null,
+                  getCurrentNavigationEpoch: () =>
+                    retainedPluginOwner() === pluginScope &&
+                    pluginTabContexts.get(tab.slotKey) === managed
+                      ? baseNav + myPaneEpoch
+                      : baseNav + myPaneEpoch + 1,
+                  getCurrentServiceGeneration: (p) => currentSlotServiceGeneration(p),
+                  isShellDisposed: () => disposed,
+                  requestComposerFocus: () =>
+                    requestComposerFocus(focusGuard.captureToken()),
+                  baseTransport: host.domainTransport,
+                  i18nCatalog: tab.i18nCatalog,
+                });
+                pluginTabContexts.set(tab.slotKey, managed);
+                props.slotObserver?.onSlotContextCreated?.(managed.context, managed);
+              }
+              return tab.render(managed.context);
+            },
+          },
         }}
-        {props.demo && <SurfaceButton label={tr("Close")} onPress={() => inspectorOpen.set(false)} />}
-        {props.demo && (
-          <Scroll style={{ flex: 1 }}>
-            <View style={{ gap: tokens.spacing.sm }}>
-              <Text
-                style={{
-                  fontSize: tokens.typography.title,
-                  color: surfacePalette(colorScheme()).text,
-                }}
-              >
-                {tr("Inspector")}</Text>
-              <StatusPill label={props.demo ? tr("Mode: offline demo") : tr("Mode: ordinary-host-ws")} />
-              <Text
-                style={{
-                  fontSize: tokens.typography.micro,
-                  color: surfacePalette(colorScheme()).muted,
-                }}
-              >
-                {tr("LIVE TELEMETRY")}</Text>
-              {() => {
-                const stats = perfStats();
-                const bench = metrics();
-                const fpsLabel = stats
-                  ? tr("{0} fps{1}", Math.round(stats.fps), stats.refreshRate ? ` / ${Math.round(stats.refreshRate)} Hz` : "")
-                  : tr("waiting for frames…");
-                const dropLabel = stats ? `${(stats.dropped * 100).toFixed(1)}%` : "—";
-                return (
-                  <View style={{ gap: tokens.spacing.xs }}>
-                    <MetricRow
-                      label={tr("Frame Rate")}
-                      value={fpsLabel}
-                      hint={tr("Dropped frames: {0}", dropLabel)}
-                    />
-                    <MetricRow
-                      label={tr("App Physical Memory")}
-                      value={formatMemoryMiB(stats?.memory)}
-                      hint={tr("Electron renderer working set: 401–508 MiB")}
-                    />
-                    <MetricRow
-                      label={tr("Loaded Turns (Native List)")}
-                      value={`${bench.turnCount} turns`}
-                      hint={
-                        bench.installMs !== undefined
-                          ? tr("Last install: {0} ms (Electron P50: 67.3 ms)", bench.installMs)
-                          : tr("Click Load 1,500 Turns to measure")
-                      }
-                    />
-                    <MetricRow
-                      label={tr("64 KiB textAppend Stream")}
-                      value={
-                        bench.streamSteps !== undefined
-                          ? `${bench.streamSteps}/${bench.streamTotalSteps ?? 200} · ${((bench.streamWireBytes ?? 0) / 1024).toFixed(1)} KB`
-                          : tr("Idle")
-                      }
-                      hint={
-                        bench.streamMs !== undefined
-                          ? tr("Elapsed: {0} ms (Electron WS: 214.7 KB)", bench.streamMs)
-                          : tr("Click Stream 64 KiB (Live) to watch Markdown stream")
-                      }
-                    />
-                  </View>
-                );
-              }}
-              <Text
-                style={{
-                  fontSize: tokens.typography.micro,
-                  color: surfacePalette(colorScheme()).muted,
-                  marginTop: tokens.spacing.xs,
-                }}
-              >
-                {tr("WHAT TO CHECK VS ELECTRON")}</Text>
-              <MetricRow
-                label={tr("1. 1,500-Turn Markdown Scroll")}
-                value="Load 1,500 Turns → scroll fast"
-                hint={tr("Watch FPS & dropped % in this panel.")}
-              />
-              <MetricRow
-                label={tr("2. Concurrent 64 KiB Stream + IME")}
-                value="Stream 64 KiB → type Chinese"
-                hint={tr("Verify Enter during Pinyin composition never sends early.")}
-              />
-              <MetricRow
-                label={tr("3. Split Pane Resize")}
-                value="Drag divider between panes"
-                hint={tr("Compare native AppKit frame pacing against Electron.")}
-              />
-            </View>
-          </Scroll>
-        )}
-      </ResizablePanel>
+      />
     </ResizablePanelGroup>
   );
 
