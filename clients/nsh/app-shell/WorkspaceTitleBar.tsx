@@ -9,6 +9,7 @@ import type { Group, Row, Target } from "../features/sidebar/index";
 import { tr } from "../shared/i18n";
 import { TITLE_BAR_HEIGHT, iconClassFor, workspaceHeaderPaddingLeft } from "../ui-kit/design";
 import { surfacePalette } from "../ui-kit/desktopTokens";
+import { floatingMaterialStyle } from "../ui-kit/material";
 
 type WorkspaceTitleBarProps = {
   active: () => Target | null;
@@ -51,15 +52,7 @@ export function WorkspaceTitleBar(props: WorkspaceTitleBarProps) {
         gap: 8,
       }}
     >
-      <View
-        style={{
-          flex: 1,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          minWidth: 0,
-        }}
-      >
+      <View class="flex-1 flex-row items-center gap-2 min-w-0">
         {() =>
           !sidebarVisible() ? (
             <Button
@@ -90,35 +83,20 @@ export function WorkspaceTitleBar(props: WorkspaceTitleBarProps) {
             ? tr("New conversation")
             : info?.row.title?.trim() || member?.memberId || tr("New conversation");
           return (
-            <View
-              style={{
-                flex: 1,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 6,
-                minWidth: 0,
-              }}
-            >
+            <View class="flex-1 flex-row items-center gap-1.5 min-w-0">
               <Icon
                 icon={isCloud ? Cloud : Folder}
                 size={15}
                 class={iconClassFor(colorScheme(), "muted")}
               />
               {!props.swarmWide() && (draftTarget()?.name || projectGroup?.name) ? (
-                <Text testID="workspace.project" style={{fontSize: 13, color: surfacePalette(colorScheme()).muted, maxWidth: 150, numberOfLines: 1, textOverflow: "ellipsis"}}>
+                <Text testID="workspace.project" class="text-[13px] text-muted-foreground max-w-[150px] line-clamp-1 text-ellipsis">
                   {draftTarget()?.name ?? projectGroup?.name} /
                 </Text>
               ) : null}
               <Text
                 testID="workspace.title"
-                style={{
-                  flex: 1,
-                  fontSize: 14,
-                  fontWeight: "500",
-                  color: surfacePalette(colorScheme()).text,
-                  numberOfLines: 1,
-                  textOverflow: "ellipsis",
-                }}
+                class="flex-1 text-[14px] font-medium text-foreground line-clamp-1 text-ellipsis"
               >
                 {title}
               </Text>
@@ -128,11 +106,7 @@ export function WorkspaceTitleBar(props: WorkspaceTitleBarProps) {
       </View>
       <View
         testID="workspace.toolbar"
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 2,
-        }}
+        class="flex-row items-center gap-0.5"
       >
         {() =>
           overviewAvailable() ? (
@@ -164,11 +138,7 @@ export function WorkspaceTitleBar(props: WorkspaceTitleBarProps) {
         <DropdownMenu
           placement="bottom"
           align="end"
-          contentStyle={{
-            backgroundColor: surfacePalette(colorScheme()).surfaceElevated,
-            borderColor: surfacePalette(colorScheme()).borderStrong,
-            borderWidth: 1,
-          }}
+          contentStyle={floatingMaterialStyle(colorScheme(), "elevated")}
           trigger={
             <Button
               variant="ghost"

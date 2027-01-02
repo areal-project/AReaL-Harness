@@ -122,13 +122,7 @@ export function SidebarShell(props: SidebarShellProps) {
       }
     >
       {props.demo && (
-        <Text
-          style={{
-            fontSize: tokens.typography.title,
-            fontWeight: "700",
-            color: surfacePalette(colorScheme()).text,
-          }}
-        >
+        <Text class="text-[18px] font-bold text-foreground">
           AReaL Demo
         </Text>
       )}
@@ -136,7 +130,7 @@ export function SidebarShell(props: SidebarShellProps) {
       {props.list()}
       {props.restartNotice}
       {props.demo ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: tokens.spacing.xs }}>
+        <View class="flex-row flex-wrap gap-1">
           <SurfaceButton
             label={
               inspectorOpen() && !browserOpen() && !sideOpen()

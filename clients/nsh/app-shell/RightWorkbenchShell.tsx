@@ -196,22 +196,12 @@ function formatMemoryMiB(bytes: number | null | undefined): string {
 function DemoInspector(props: { metrics: () => BenchmarkMetrics; demo: boolean }) {
   const { metrics } = props;
   return (
-    <Scroll style={{ flex: 1 }}>
-      <View style={{ gap: tokens.spacing.sm }}>
-        <Text
-          style={{
-            fontSize: tokens.typography.title,
-            color: surfacePalette(colorScheme()).text,
-          }}
-        >
+    <Scroll class="flex-1">
+      <View class="gap-2">
+        <Text class="text-[18px] text-foreground">
           {tr("Inspector")}</Text>
         <StatusPill label={props.demo ? tr("Mode: offline demo") : tr("Mode: ordinary-host-ws")} />
-        <Text
-          style={{
-            fontSize: tokens.typography.micro,
-            color: surfacePalette(colorScheme()).muted,
-          }}
-        >
+        <Text class="text-[11px] text-muted-foreground">
           {tr("LIVE TELEMETRY")}</Text>
         {() => {
           const stats = perfStats();
@@ -221,7 +211,7 @@ function DemoInspector(props: { metrics: () => BenchmarkMetrics; demo: boolean }
             : tr("waiting for frames…");
           const dropLabel = stats ? `${(stats.dropped * 100).toFixed(1)}%` : "—";
           return (
-            <View style={{ gap: tokens.spacing.xs }}>
+            <View class="gap-1">
               <MetricRow
                 label={tr("Frame Rate")}
                 value={fpsLabel}
@@ -257,13 +247,7 @@ function DemoInspector(props: { metrics: () => BenchmarkMetrics; demo: boolean }
             </View>
           );
         }}
-        <Text
-          style={{
-            fontSize: tokens.typography.micro,
-            color: surfacePalette(colorScheme()).muted,
-            marginTop: tokens.spacing.xs,
-          }}
-        >
+        <Text class="text-[11px] text-muted-foreground mt-1">
           {tr("WHAT TO CHECK VS ELECTRON")}</Text>
         <MetricRow
           label={tr("1. 1,500-Turn Markdown Scroll")}

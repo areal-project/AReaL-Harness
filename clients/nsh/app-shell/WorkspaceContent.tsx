@@ -36,14 +36,9 @@ export function renderEmptyWorkspace(props: WorkspaceProps & {
     return (
       <View
         testID="workspace.offline"
-        style={{
-          flex: 1,
-          alignItems: "center",
-          justifyContent: "center",
-          padding: tokens.spacing.xl,
-        }}
+        class="flex-1 items-center justify-center p-6"
       >
-        <View style={{ width: "100%", maxWidth: 420, gap: tokens.spacing.md }}>
+        <View class="w-full max-w-[420px] gap-3">
           <Empty>
             <EmptyHeader>
               <EmptyMedia variant="icon">
@@ -54,7 +49,7 @@ export function renderEmptyWorkspace(props: WorkspaceProps & {
                 {tr("Unable to reach the local AReaL service right now. Your conversations and unsent drafts are safely preserved on disk. Reconnect to resume.")}</EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
-              <View style={{ flexDirection: "row", justifyContent: "center" }}>
+              <View class="flex-row justify-center">
                 <Button
                   variant="default"
                   size="md"
@@ -66,7 +61,7 @@ export function renderEmptyWorkspace(props: WorkspaceProps & {
             </EmptyContent>
           </Empty>
           {rawError() ? (
-            <View style={{ width: "100%", maxWidth: 340, alignSelf: "center" }}>
+            <View class="w-full max-w-[340px] self-center">
               <Accordion
                 value={detailsOpen()}
                 onChange={(e) => detailsOpen.set(e.value)}
@@ -78,7 +73,7 @@ export function renderEmptyWorkspace(props: WorkspaceProps & {
                   >
                     {tr("Technical details")}</AccordionTrigger>
                   <AccordionPanel>
-                    <Text style={{ fontSize: tokens.typography.meta, color: palette.muted }}>
+                    <Text class="text-[12px] text-muted-foreground">
                       {statusText(rawError())}
                     </Text>
                   </AccordionPanel>
@@ -98,22 +93,17 @@ export function renderEmptyWorkspace(props: WorkspaceProps & {
   return (
     <View
       testID="workspace.empty"
-      style={{
-        flex: 1,
-        alignItems: "center",
-        justifyContent: "center",
-        padding: tokens.spacing.xl,
-      }}
+      class="flex-1 items-center justify-center p-6"
     >
-      <View style={{ width: "100%", maxWidth: 420 }}>
+      <View class="w-full max-w-[420px]">
         <Empty>
           <EmptyHeader>
-            <Text style={{ fontSize: 26, fontWeight: "500", color: palette.text, textAlign: "center" }}>
+            <Text class="text-[26px] font-medium text-foreground text-center">
               {primaryProject ? tr("What should we build in {0}?", primaryProject) : tr("What would you like to build?")}
             </Text>
           </EmptyHeader>
           <EmptyContent>
-            <View style={{ flexDirection: "row", justifyContent: "center", gap: tokens.spacing.sm }}>
+            <View class="flex-row justify-center gap-2">
               {hasAnyProject ? (
                 <Button
                   variant="default"
@@ -179,7 +169,7 @@ export function ChatSlots(props: WorkspaceProps & {
       >
         {() =>
           startupVisible() && !draftTarget() ? (
-            <View testID="workspace.connecting" style={{ flex: 1, justifyContent: "flex-end", alignItems: "center", padding: 20 }}>
+            <View testID="workspace.connecting" class="flex-1 justify-end items-center p-5">
               <View style={{
                 width: "100%", maxWidth: BREAKPOINTS.chatTrackWidth, padding: 12,
                 borderWidth: 1, borderRadius: 20, borderColor: surfacePalette(colorScheme()).border,
@@ -194,8 +184,8 @@ export function ChatSlots(props: WorkspaceProps & {
                     startupEditing.set(e.value.length > 0 || startupComposing());
                   }}
                   style={{ minHeight: 40, fontSize: tokens.typography.body, color: surfacePalette(colorScheme()).text }} />
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                  <Text style={{ flex: 1, fontSize: tokens.typography.meta, color: surfacePalette(colorScheme()).muted }}>
+                <View class="flex-row items-center gap-2">
+                  <Text class="flex-1 text-[12px] text-muted-foreground">
                     {() => connectionPhase() === "connecting" ? tr("Connecting to AReaL…") :
                       groups().find(g => g.project.projectId === active()?.projectId)?.name ?? groups()[0]?.name ?? ""}
                   </Text>
