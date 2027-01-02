@@ -23,9 +23,11 @@ for (const status of ["inProgress", "interrupted", "failed", "completed"]) {
     expect(app.count("id:chat.trajectory.trigger.turn")).toBe(settled ? 1 : 0);
     expect(app.count("id:chat.feedback.root.answer")).toBe(status === "completed" ? 1 : 0);
     expect(app.texts().includes("2.5s")).toBe(settled);
-    if (status === "completed") {
+    if (settled) {
       const thought = app.layout("id:chat.turn/turn/thought")!;
       expect(thought.y + thought.height).toBeLessThanOrEqual(app.layout(footer)!.y);
+    }
+    if (status === "completed") {
       const duration = app.spanStyle(footer + " >> text:2.5s");
       const trigger = "id:chat.usage.trigger.turn";
       const usage = app.spanStyle(trigger + " >> text:360 tok");

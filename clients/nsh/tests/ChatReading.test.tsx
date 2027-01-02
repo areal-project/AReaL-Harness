@@ -92,14 +92,19 @@ test("reasoning disclosure keeps accessible actions and expands the full summary
   }
 });
 
-test("thinking survives a tool and blank text, then yields to prose without hiding retries", async () => {
+test("thinking survives pre-tool commentary, a tool and blank text, then yields to prose without hiding retries", async () => {
   const app = await openReading();
   await app.waitFor("id:chat.turn/17/local");
   await app.press("id:thinking");
   await app.waitFor("id:tool.toggle.read");
+  expect(app.texts()).toContain("Checking the guide.");
+  expect(app.texts()).toContain("Thinking…");
+  await app.press("id:append");
+  await app.waitUntil(() => !app.texts().includes("Running"));
   expect(app.texts()).toContain("Thinking…");
   await app.press("id:append");
   await app.waitFor("id:chat.turn/17/host");
+  expect(app.texts()).toContain("Found it.");
   expect(app.texts().includes("Thinking…")).toBe(false);
   await app.press("id:retry");
   await app.waitUntil(() => app.texts().some(t => t.includes("Retrying (attempt 2")));

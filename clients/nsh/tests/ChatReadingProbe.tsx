@@ -22,9 +22,19 @@ mount(() => {
     const suffix = action === "burst" ? "\n\nStreaming a long line of Markdown".repeat(15) + "\n\nBurst complete" : " hello";
     if (action === "thinking") {
       turns[turns.length - 1] = { ...turn, items: [
-        { id: "local", type: "agentMessage", text: "   " },
+        { id: "question", type: "userMessage", text: "Check the guide" },
+        { id: "local", type: "agentMessage", text: "Checking the guide." },
         { id: "thought", type: "reasoning", text: "", summary: ["Reviewing files", "Reading the guide"] },
         { id: "read", type: "dynamicToolCall", tool: "fs_read", text: "", status: "inProgress" },
+      ] };
+    } else if (action === "append" && turn.items.at(-1)?.id === "read") {
+      turns[turns.length - 1] = { ...turn, items: [
+        ...turn.items.slice(0, -1), { ...turn.items.at(-1)!, status: "completed", success: true },
+        { id: "host", type: "agentMessage", text: "   " },
+      ] };
+    } else if (action === "append" && turn.items.at(-2)?.id === "read") {
+      turns[turns.length - 1] = { ...turn, items: [
+        ...turn.items.slice(0, -1), { id: "host", type: "agentMessage", text: "Found it." },
       ] };
     } else if (action === "retry") {
       turns[turns.length - 1] = { ...turn, modelRetry: { retry: 2, delayMs: 500 } };

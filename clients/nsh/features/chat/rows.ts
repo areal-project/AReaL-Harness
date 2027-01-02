@@ -187,7 +187,6 @@ export class Rows implements ReadonlyListSource<Row> {
     const live = prior?.tail;
     let items: TimelineItem[];
     let finalAssistant: TimelineItem | undefined;
-    let hasAssistantText = false;
     const schedules = new Map<string, string>();
     const append = (
       turn: TimelineTurn,
@@ -203,10 +202,7 @@ export class Rows implements ReadonlyListSource<Row> {
         const saved = parseSavedScheduleToolItem(source);
         if (saved) schedules.set(key, saved.task.id);
       }
-      if (view.kind === "agentMessage") {
-        if (!text.trim()) return;
-        hasAssistantText = true;
-      }
+      if (view.kind === "agentMessage" && !text.trim()) return;
       const assistant = type === "agentMessage";
       if (assistant) attachTurn = turn;
       const final = assistant && source === finalAssistant;
@@ -261,7 +257,6 @@ export class Rows implements ReadonlyListSource<Row> {
 
     for (const turn of snapshot.turns) {
       let hasToolCalls = false;
-      hasAssistantText = false;
       finalAssistant = undefined;
       items = turn.items;
       let lastReasoning = -1;
@@ -278,7 +273,7 @@ export class Rows implements ReadonlyListSource<Row> {
           finalAssistant = item;
           // A streamed answer can reserve its slot before the reasoning summary arrives.
           // Use the same projected tail for live Markdown and the completed receipt.
-          if (lastReasoning > i && (turn.status === "inProgress" || turn.status === "completed")) {
+          if (lastReasoning > i) {
             items = turn.items.slice();
             items.splice(i, 1);
             items.splice(lastReasoning, 0, item);
@@ -419,7 +414,7 @@ export class Rows implements ReadonlyListSource<Row> {
           {
             kind: "turnActivity",
             activity,
-            hasAssistantText,
+            hasAssistantText: !!finalAssistant && finalAssistant.type !== "historyDeferred",
             text: turnActivitySearchText(activity),
           },
           key,
