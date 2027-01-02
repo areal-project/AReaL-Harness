@@ -125,7 +125,7 @@ Host 发布包内与 Electron 相同的 Renderer。`areal web` 打开公开 orig
 
 本机桌面调用 `providers.command` 的 `importLocalSource` 时传入 `expectedRevision` 和 `localSource`，后者为检测到的环境变量名或 `codex-cli`。Host 从允许列表或 `~/.codex/auth.json` 读取 API Key，按内置预设创建连接并写入 Vault。调用方不能提供文件路径或自定义接收地址。Codex 的 ChatGPT OAuth 登录仅提示存在，订阅仍需通过原有登录流程授权。
 
-`providers.command` 的 `resetStorage` 操作以归档完成记录确认重置结果。如果重置已完成但供应商列表暂时无法读取，Host 返回 `submissionUnknown: false` 和 `receipt: {"storageReset": true}`。客户端可通过 `providers.read` 刷新列表。命令结算后，使用同一 `commandId` 可取回原回执。
+`providers.command` 的 `resetStorage` 操作按持久化计划清除所选供应商的 SQLite 凭据，并以计划完成记录确认结果。如果重置已完成但供应商列表暂时无法读取，Host 返回 `submissionUnknown: false` 和 `receipt: {"storageReset": true}`。客户端可通过 `providers.read` 刷新列表。命令结算后，使用同一 `commandId` 可取回原回执。
 
 只有确认主密钥丢失并持有全库重置锁时，Host 才会将历史导入中仍未确认的密文纳入归档。原回执保持未决。现役 Remote 身份和在途写入仍受保护。
 
@@ -503,7 +503,9 @@ journal 快照为 `{version:1,pending:object[],outcomes:object}`，保留条目�
 
 provider 值是非空字符串或 null；subscription 值是完整记录对象或 null。null 是持久撤销值，并增加 revision。原导入回执只初始化尚不存在的槽，不覆盖后续替换或撤销。过期 expectedRevision 在写入前返回顶层 `revisionConflict` 错误，客户端不得重做远端 OAuth refresh。
 
-macOS 的公开 vault 操作、订阅交接和 Remote 身份初始化在独立凭据进程执行系统钥匙串 I/O；Host 仍持有槽版本和原回执。同槽操作串行，不同槽互不等待；活跃操作按原 ID 查询时保持原回执，不提前恢复或重发。凭据进程继承 Host 锁，退出交接在系统调用结束前不释放该所有权。旧迁移、部分 Remote 控制和账号操作仍有同步凭据路径。
+Host 将供应商 API Key、订阅账户和订阅传输凭据保存在 `host/host.db`，保留原槽修订和操作回执。首次启动时，Host 在后台非交互读取旧条目，每条凭据和迁移标记一起提交。原文件和钥匙串项保留为冷备。无法读取的条目报告 `storageAuthorizationRequired`，不影响保存新凭据。显式调用 `authorizeStorage` 会重试待迁移条目，没有待迁移条目时直接成功。
+
+macOS 的旧凭据导入、Cloud 账户与 Remote 身份仍由独立凭据进程访问钥匙串。凭据进程继承 Host 锁，在系统调用结束前保留所有权。同槽操作串行，按原 ID 查询在途操作只返回原回执。
 
 Remote 授权读取已成功加载、且与持久来源和版本一致的已提交配置；持久化与投影发布处于同一临界区。冷启动尚未加载或状态不匹配时拒绝授权，撤销提交后旧授权立即失效。并发凭据 I/O 不撤销已提交的授权，授权修改仍须安全存储成功。
 

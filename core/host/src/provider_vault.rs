@@ -46,7 +46,7 @@ impl Vault {
     }
 
     pub(super) fn provider_write_rejected(&self, entry: &str, cause: &anyhow::Error) -> bool {
-        // 新 UUID 只写一个不可变文件。写后同步或读回失败不能仅凭 storageLocked 认定未写入。
+        // 写后同步或读回失败时必须核对原条目，不能仅凭错误码认定未写入。
         if cause
             .downcast_ref::<wire::Error>()
             .is_some_and(|e| e.code == "outcomeUnknown")
@@ -57,11 +57,7 @@ impl Vault {
         if self.isolated_files {
             return matches!(self.path(entry).try_exists(), Ok(false));
         }
-        #[cfg(target_os = "macos")]
-        let path = crate::credential_io::sealed_path(&self.home, entry);
-        #[cfg(not(target_os = "macos"))]
-        let path = self.path(entry);
-        matches!(path.try_exists(), Ok(false))
+        matches!(self.read_credential(entry, false), Ok(None))
     }
 
     pub(crate) async fn provider_save_receipt(

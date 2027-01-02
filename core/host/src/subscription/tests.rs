@@ -324,3 +324,47 @@ fn storage_busy_is_classified_as_temporarily_unavailable_not_storage_locked() {
     assert!(!Failure::new("account_changed", "account").is_storage_unavailable());
     assert!(!Failure::new("network_error", "transport").is_storage_unavailable());
 }
+
+#[test]
+fn sqlite_chatgpt_grant_survives_restart_and_rotation_without_keychain() {
+    let mut f = Fixture::new();
+    f.registry.vault = Vault::new(&f.home);
+    let mut value = grant();
+    for previous in 0..2 {
+        let id = uuid::Uuid::new_v4().to_string();
+        value["payload"]["access"] = json!(format!("secret-access-{previous}"));
+        let receipt = f.write(0, &id, previous, value.clone()).unwrap();
+        let db = crate::host_db::open(&f.home.join("host")).unwrap();
+        let payload: Vec<u8> = db
+            .query_row(
+                "SELECT payload FROM credentials WHERE entry_id=? AND kind='subscription_account'",
+                [receipt["entryId"].as_str().unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(serde_json::from_slice::<Value>(&payload).unwrap() == value);
+        let restarted = Vault::new(&f.home);
+        let state = SourceAccounts::read(&restarted, &f.sources[0], &f.registry).unwrap();
+        assert_eq!(state.revision, VaultRevision(previous + 1));
+        for secret in ["secret-access", "secret-refresh", "secret-id"] {
+            assert!(!receipt.to_string().contains(secret));
+            assert!(!state.public().to_string().contains(secret));
+            assert!(
+                !Vault::operation_offline(&f.home, &id)
+                    .unwrap()
+                    .unwrap()
+                    .to_string()
+                    .contains(secret)
+            );
+        }
+        assert!(
+            state.directory.unwrap().encode()["payload"]["records"]["primary"]["record"] == value
+        );
+        assert_eq!(restarted.backend_read_count(), 0);
+    }
+    f.write(0, &uuid::Uuid::new_v4().to_string(), 2, Value::Null)
+        .unwrap();
+    assert!(f.read(0).directory.is_none());
+    assert_eq!(f.registry.vault.backend_read_count(), 0);
+    assert!(!f.home.join("host/vault-sealed").exists());
+}

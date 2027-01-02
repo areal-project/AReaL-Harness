@@ -273,18 +273,21 @@ impl WorkbenchOwner {
             .ok_or_else(|| error("migrationNotFound", "unknown migrationId"))
     }
     fn records(&self) -> Result<Vec<Record>> {
+        self.scan_records()?.collect()
+    }
+    fn scan_records(&self) -> Result<impl Iterator<Item = Result<Record>>> {
         #[cfg(test)]
         self.record_scans.set(self.record_scans.get() + 1);
-        let mut records = Vec::new();
-        for entry in std::fs::read_dir(self.home.join("host/imports"))? {
-            let entry = entry?;
-            if entry.file_type()?.is_dir()
-                && let Some(r) = storage::read_json(&entry.path().join("record.json"))?
-            {
-                records.push(r);
-            }
-        }
-        Ok(records)
+        let entries = std::fs::read_dir(self.home.join("host/imports"))?;
+        Ok(entries.filter_map(|entry| {
+            let record = entry.map_err(anyhow::Error::from).and_then(|entry| {
+                if !entry.file_type()?.is_dir() {
+                    return Ok(None);
+                }
+                storage::read_json(&entry.path().join("record.json"))
+            });
+            record.transpose()
+        }))
     }
     fn committed_owner(&self) -> Result<Option<String>> {
         if let Some(done) =

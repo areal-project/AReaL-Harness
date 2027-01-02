@@ -28,6 +28,7 @@ Under [ADR 0017](docs/adr/0017-one-protocol-one-ui.en.md), preload IPC exposes o
 
 ## Credentials and releases
 
+- Provider API keys and subscription tokens are stored in plaintext in `~/.areal/host/host.db`. On Unix the directory uses `0700` and the database, WAL and SHM files use `0600`. Processes running as the same user can read them. Protect the database, backups and legacy credential files and keep them out of issue reports.
 - The macOS [Keychain master key service](core/host/src/credential_io.rs) currently uses the normalized service home digest in `org.areal.credential.v1.<digest(home)>`. A unified `master.key` is pending a separate [ADR 0018 S3b](docs/adr/0018-detached-host-and-unified-vault.en.md) decision and is inactive today.
 - The [GUI updater](clients/gui/app/src/update/controller.cjs) sets `allowDowngrade = false`. Stable and beta macOS GUI releases require Developer ID signing and notarization. Locally signed builds may omit notarization. The macOS CLI may use Developer ID signing and its packaging skips Apple notarization. Homebrew sync checks archive digests and rejects CLI formula downgrades. See the [release guide](docs/development/releasing.en.md).
 - Register security exceptions only in the existing controlled registry for the relevant check. For example, the [public hygiene check](scripts/check-public-hygiene.py) lists approved test key files centrally. Do not create another exemption path.
