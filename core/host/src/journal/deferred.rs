@@ -8,7 +8,32 @@ use areal_protocol::{
     },
 };
 use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
+
+// 只有单写者能登记和唤醒等待者。先在失败的派发事务内登记，再释放队首，
+// 因此即使前序恰在二者之间结算，notify_one 也会留下唤醒许可。
+#[derive(Default)]
+pub(super) struct Waiters(RefCell<BTreeMap<(String, String), std::sync::Weak<Notify>>>);
+impl Waiters {
+    fn register(&self, key: &Key, pending: &PendingTarget) {
+        let mut waiting = self.0.borrow_mut();
+        waiting.retain(|_, wake| wake.strong_count() > 0);
+        waiting.insert(
+            (key.execution_project_id.clone(), key.thread_id.clone()),
+            Arc::downgrade(&pending.0),
+        );
+    }
+    pub(super) fn settled(&self, project: &str, thread: &str) {
+        if let Some(wake) = self
+            .0
+            .borrow_mut()
+            .remove(&(project.into(), thread.into()))
+            .and_then(|wake| wake.upgrade())
+        {
+            wake.notify_one();
+        }
+    }
+}
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -594,6 +619,18 @@ impl Store {
             ensure!(crate::records::modified(&path)?.is_some(), "NOT_FOUND");
         }
         let (stamp, mut record) = self.take_record(project)?;
+        // 队首缓存只负责调度。领取和越过派发栅栏都在持久化顺序上复核。
+        if matches!(action, Action::Claim(_) | Action::Dispatch(..)) {
+            ensure!(
+                record.deferred_send_v1.iter().any(|r| r.key == *key),
+                "NOT_FOUND"
+            );
+            let head = record
+                .deferred_send_v1
+                .iter()
+                .find(|r| r.key.thread_id == key.thread_id && r.pending());
+            ensure!(head.is_some_and(|r| r.key == *key), "COMMAND_CONFLICT");
+        }
         if let Action::Dispatch(_, fence) = &action {
             let entry = json!({"operationId":fence.request_id,"method":fence.method,"params":{"threadId":key.thread_id}});
             check_target_admission(
@@ -601,7 +638,12 @@ impl Store {
                 &record.deferred_send_v1,
                 &entry,
                 true,
-            )?;
+            )
+            .inspect_err(|error| {
+                if let Some(pending) = error.downcast_ref::<PendingTarget>() {
+                    self.deferred_waiters.register(key, pending);
+                }
+            })?;
         }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
@@ -657,6 +699,15 @@ impl Store {
             };
             let semantic_digest = input.digest(key)?;
             let rows = &mut record.deferred_send_v1;
+            // V1 回执是封闭结构。用不可变的 Unix 毫秒逻辑时钟作为线程序号，
+            // 同毫秒和时钟回拨时递增。取回收前的项目高水位，跨重启也不复用。
+            // 过期仍按真实时间计算，状态变化只推进 receiptSequence。
+            let stored_at_ms = rows
+                .iter()
+                .map(|row| row.stored_at_ms)
+                .max()
+                .map_or(now, |last| now.max(last.saturating_add(1)));
+            ensure!(stored_at_ms <= MAX_COUNTER, "journal sequence exhausted");
             if rows.len() >= MAX_ROWS {
                 rows.retain(|row| {
                     row.settled_at
@@ -674,7 +725,7 @@ impl Store {
                 original_epoch: self.epoch.clone(),
                 owner: self.epoch.clone(),
                 receipt_sequence: revision,
-                stored_at_ms: now,
+                stored_at_ms,
                 expires_at_ms: now + EXPIRY_MS,
                 input: Some(*input),
                 fence: None,

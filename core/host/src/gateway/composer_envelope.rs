@@ -4,7 +4,7 @@ use super::*;
 
 pub(in crate::server) struct Composer<'a> {
     request: &'a Value,
-    method: &'a str,
+    pub(super) method: &'a str,
     command: Option<&'a str>,
 }
 
@@ -13,7 +13,7 @@ impl<'a> Composer<'a> {
         let method = request["method"].as_str()?;
         if !matches!(
             method,
-            "session.create" | "session.send" | "session.control"
+            "session.create" | "session.send" | "session.sendDeferred" | "session.control"
         ) {
             return None;
         }
@@ -40,7 +40,9 @@ impl<'a> Composer<'a> {
         if let Some(thread) = params["threadId"].as_str() {
             target["threadId"] = json!(thread);
         }
-        let (id, revision) = if self.method == "session.send" {
+        let (id, revision) = if self.method == "session.sendDeferred" {
+            ("executionProjectId", "expectedConfigRevision")
+        } else if self.method == "session.send" {
             ("creationCommandId", "expectedConfigRevision")
         } else {
             ("operation", "expectedRevision")
@@ -52,6 +54,28 @@ impl<'a> Composer<'a> {
             target[revision] = json!(value);
         }
         target
+    }
+
+    // V1 的两种错误信封都关闭了额外字段。共享的结构化详情保留原目标，
+    // 不回显正文，也不要求调用方从当前选中的线程推断被拒绝的命令。
+    fn backpressure(&self, reply: &mut Value, disposition: ComposerDisposition) {
+        if self.method == "session.sendDeferred"
+            && matches!(
+                reply["code"].as_str(),
+                Some("CAPACITY_EXCEEDED" | "LIMIT_EXCEEDED")
+            )
+        {
+            reply["coreError"] = json!({"method":self.method, "target":self.target()});
+            reply["stage"] = json!(if disposition == ComposerDisposition::Unknown {
+                "reconcile"
+            } else {
+                "pre_admit"
+            });
+            reply["retryable"] = json!(
+                disposition == ComposerDisposition::Rejected
+                    && reply["code"] == "CAPACITY_EXCEEDED"
+            );
+        }
     }
 
     pub(super) fn rejected(&self, error: Value) -> Value {
@@ -80,6 +104,18 @@ impl<'a> Composer<'a> {
         };
         if !session.local {
             session.authorize(Some(&project), "observe")?;
+        }
+        if self.method == "session.sendDeferred" {
+            return Ok(session
+                .host
+                .journal
+                .deferred_find(
+                    &session.deferred_principal(),
+                    &project,
+                    uuid::Uuid::parse_str(command)?,
+                )
+                .await?
+                .is_none());
         }
         let pending = |id: &str| {
             session.host.gateway.get_pending_creation(
@@ -145,6 +181,7 @@ impl<'a> Composer<'a> {
     ) {
         let (disposition, stage) = self.classify(session, error, reply, duplicate).await;
         self.attach(reply, disposition);
+        self.backpressure(reply, disposition);
         self.warn(session, reply, stage);
     }
 
@@ -237,6 +274,7 @@ impl Session {
         let details = &mut response["error"];
         let (disposition, stage) = composer.classify(self, Some(error), details, false).await;
         disposition.attach(details);
+        composer.backpressure(details, disposition);
         composer.warn(self, details, stage);
         response
     }

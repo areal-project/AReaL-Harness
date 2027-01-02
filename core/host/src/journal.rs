@@ -249,6 +249,7 @@ pub(crate) enum DomainJournalLookup {
 
 struct Store {
     demand: deferred::Demand,
+    deferred_waiters: deferred::Waiters,
     root: PathBuf,
     epoch: String,
     reads: RefCell<BTreeMap<String, Vec<PathBuf>>>,
@@ -293,6 +294,7 @@ impl Store {
         request_id(id)?;
         let journal = Self {
             demand: Default::default(),
+            deferred_waiters: Default::default(),
             root: home.join("host/journals"),
             epoch: String::new(),
             reads: RefCell::new(BTreeMap::new()),
@@ -330,6 +332,7 @@ impl Store {
         }
         let journal = Self {
             demand: Default::default(),
+            deferred_waiters: Default::default(),
             root,
             epoch: uuid::Uuid::new_v4().to_string(),
             reads: RefCell::new(BTreeMap::new()),
@@ -729,6 +732,9 @@ impl Store {
         reclaim(&mut record, now_secs());
         let path = self.record_path(project)?;
         self.store_record_owned(&path, record)?;
+        if let Some(thread) = entry["params"]["threadId"].as_str() {
+            self.deferred_waiters.settled(project, thread);
+        }
         Ok(outcome.unwrap_or(Value::Null))
     }
 
@@ -1256,8 +1262,8 @@ impl Store {
 }
 
 // 同一目标的前序请求尚未结算。只有尚未越过派发栅栏的后继请求可以重新准备。
-#[derive(Debug)]
-pub(crate) struct PendingTarget;
+#[derive(Debug, Default)]
+pub(crate) struct PendingTarget(pub(crate) std::sync::Arc<tokio::sync::Notify>);
 
 impl std::fmt::Display for PendingTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1321,12 +1327,15 @@ fn check_target_admission(
             ensure!(
                 !deferred.iter().any(|row| {
                     *thread == row.key.thread_id
-                        && matches!(
-                            row.phase,
-                            deferred::Phase::Dispatching | deferred::Phase::Unknown
-                        )
+                        && match row.phase {
+                            deferred::Phase::Stored | deferred::Phase::Preparing => {
+                                remote["method"] == "session.send"
+                            }
+                            deferred::Phase::Dispatching | deferred::Phase::Unknown => true,
+                            _ => false,
+                        }
                 }),
-                PendingTarget
+                PendingTarget::default()
             );
         }
         ensure!(
@@ -1374,7 +1383,7 @@ fn check_target_admission(
                 }
                 target.is_some_and(|(field, id)| !id.is_null() && row["params"][field] == *id)
             }),
-            PendingTarget
+            PendingTarget::default()
         );
     }
     Ok(())
