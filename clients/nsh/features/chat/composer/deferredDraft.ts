@@ -7,9 +7,10 @@ import type {
   ThreadDraftPayload,
   ThreadPersistenceStore,
 } from "../types";
+import type { ThreadOutbox } from "./outgoing";
 import { preparation, trackDeferred } from "./deferredSubmission";
 import {
-  deferredFrame, deferredPublished, deferredRow, reduceDeferred, updateDeferred,
+  deferredFrame, deferredPublished, deferredRow, nextDeferredWrite, reduceDeferred, updateDeferred,
   type DeferredRow, type DeferredEvidence,
 } from "../../../../client-ts/src/composer-session/index.ts";
 
@@ -32,6 +33,7 @@ type Row = DeferredRow<PendingSend>;
 
 class DeferredDraft {
   private listeners = new Set<Listener>();
+  private readyWrites = new Map<string, () => void>();
   private monitors = new Map<string, ReturnType<typeof trackDeferred>>();
   private disconnect?: () => void;
   private reconnect?: () => void;
@@ -111,6 +113,13 @@ class DeferredDraft {
     this.host = undefined;
     if (!this.rows.length && !this.delta && !this.rejection) this.release();
   }
+  private dispatchReady() {
+    const id = nextDeferredWrite(this.rows);
+    const write = id && this.readyWrites.get(id);
+    if (!id || !write) return;
+    this.readyWrites.delete(id);
+    write();
+  }
   private notify(draft?: ThreadDraftPayload) {
     for (const listener of this.listeners) listener(draft);
     this.prune();
@@ -135,6 +144,7 @@ class DeferredDraft {
   }
   private detach() {
     for (const monitor of this.monitors.values()) monitor.stop();
+    if (this.monitors.size) console.warn("composer.deferred", "DISCONNECTED");
     this.monitors.clear();
     this.rows = this.rows.map(row => row.phase === "local" ? row : reduceDeferred(row, { kind: "uncertain" }));
     clearTimeout(this.disconnectedWarning);
@@ -166,6 +176,20 @@ class DeferredDraft {
     this.notify();
     this.check();
   }
+  // Consume the prefix synchronously so that the next Enter joins the same
+  // persistence chain. No creation row owns the thread editor's current draft.
+  adoptCreation(outgoing: ThreadOutbox, host: ChatHostAdapter, projectId: string, revision: number) {
+    const commands = host.deferred?.();
+    if (!commands || this.delta || this.exclusive) return false;
+    const rows = outgoing.takeCreation(revision);
+    for (const row of rows) {
+      void this.submit(host, commands, projectId, {
+        executionProjectId: this.project, threadId: this.thread, text: row.text,
+        expectedConfigRevision: revision, draftRevision: 0,
+      }, [], "queue").catch(() => this.storageError());
+    }
+    return rows.length > 0;
+  }
   async submit(
     host: ChatHostAdapter,
     commands: DeferredCommands,
@@ -188,7 +212,7 @@ class DeferredDraft {
     // mutateDraft serializes writes per thread. Start sends in that same order,
     // without waiting for any earlier command to reach a turn or queue item.
     const saved = this.write({ kind: "defer", pending });
-    this.notify(presentation !== undefined ? { text: "", revision: draftRevision + 1 } : undefined);
+    this.notify(presentation !== undefined && draftRevision > 0 ? { text: "", revision: draftRevision + 1 } : undefined);
     let draft: ThreadDraftPayload;
     try {
       draft = await saved;
@@ -204,7 +228,8 @@ class DeferredDraft {
       this.notify(draft);
       return;
     }
-    this.start(commands, row, params);
+    this.readyWrites.set(pending.commandId, () => this.start(commands, row, params));
+    this.dispatchReady();
     this.notify(draft);
   }
   private start(commands: DeferredCommands, row: Row, send?: Params) {
@@ -217,6 +242,7 @@ class DeferredDraft {
       if (state.storedAtMs !== undefined && (state.receiptSequence !== before.receiptSequence ||
           state.cancelRequested !== before.cancelRequested)) {
         void this.write({ kind: "progress", pending: next.original }).catch(() => this.storageError());
+        if (before.storedAtMs === undefined) this.dispatchReady();
       }
       // Repeated identical reads must not remount a control between press and release.
       if (before.unknown !== state.unknown || before.slow !== state.slow ||
@@ -233,6 +259,7 @@ class DeferredDraft {
       if (result.kind === "accepted" && next.original.presentation && !next.original.cancelRequested &&
           !deferredPublished(next, this.evidence)) this.echoes.add(next);
       void this.finish(next);
+      this.dispatchReady();
       this.notify();
     }, send, row);
     this.monitors.set(id, monitor);
@@ -257,6 +284,7 @@ class DeferredDraft {
   private remove(row: Row) {
     if (this.stopIntent?.id === row.original.commandId) this.stopIntent = undefined;
     this.rows = this.rows.filter(item => item.original.commandId !== row.original.commandId);
+    this.dispatchReady();
     if (!this.rows.length) this.evidence = { turns: new Set(), queue: new Set() };
   }
   private async finish(row: Row) {

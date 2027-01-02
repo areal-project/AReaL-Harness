@@ -1,5 +1,5 @@
 import {
-  acceptedDraft, activeDraftStop, captureSteer, creationMissing, draftTarget, enqueueDraft, outboxFrame, submitDraft, failedCreationDrafts, nextDraft, retryFailedDraft, settleDraft,
+  acceptedDraft, activeDraftStop, captureSteer, creationMissing, creationPrefix, draftTarget, enqueueDraft, outboxFrame, submitDraft, failedCreationDrafts, nextDraft, retryFailedDraft, settleDraft,
   type AcceptedDraft, type OutgoingDraft,
 } from "../../../../client-ts/src/composer-session/index.ts";
 import type { RemoteCommandResult } from "../../../../client-ts/generated/host-protocol";
@@ -204,6 +204,11 @@ export class ThreadOutbox {
       context: { revision, draftRevision, conversationQuotes },
       ...captureSteer(this.rows, steer, running ?? this.prior?.turnId),
     }, Boolean(running || this.prior || this.direct)));
+  }
+  takeCreation(revision: number) {
+    const rows = creationPrefix(this.rows, revision);
+    if (rows.length) this.publish(this.rows.filter(row => !rows.includes(row)));
+    return rows;
   }
   take(running?: string) {
     if (this.turnStoppingSnapshot()) return;

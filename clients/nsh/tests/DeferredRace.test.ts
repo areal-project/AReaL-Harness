@@ -371,3 +371,53 @@ for (const kind of ["cancel", "queue", "turn"]) {
     off();
   });
 }
+
+test("a lost creation follow-up acknowledgement blocks later writes until the original is stored", async () => {
+  let disk = JSON.stringify({ text: "still editing", revision: 7 });
+  const store = createThreadPersistenceStore("handoff", {
+    async getItem() { return disk; },
+    async setItem(_key, value) { disk = value; },
+  });
+  const host = createDeterministicTestAdapter();
+  const sent: string[] = [], reads: string[] = [];
+  let originalId = "";
+  let found = false;
+  const commands: DeferredCommands = {
+    connectionId: "same",
+    watch: () => () => {},
+    async send(_project, id, params) {
+      sent.push(params.text);
+      if (!originalId) {
+        originalId = id;
+        throw Error("Lost acknowledgement");
+      }
+      return { ...accepted, commandId: id, storedAtMs: 3 };
+    },
+    async read(_project, id) {
+      reads.push(id);
+      return found ? { ...accepted, commandId: id } :
+        { commandId: id, admissionState: "notFound", submissionUnknown: true };
+    },
+    async cancel() { throw Error("Unexpected cancel"); },
+  };
+  host.deferred = () => commands;
+  const owner = deferredDraft(store, target.executionProjectId, target.threadId);
+  const off = owner.subscribe(() => {});
+  const submit = (text: string) => owner.submit(host, commands, "parent",
+    { ...target, text, draftRevision: 0, expectedConfigRevision: 1 }, [], "queue");
+  await Promise.all([submit("2"), submit("3")]);
+  owner.check();
+  await Promise.resolve();
+  expect(JSON.parse(disk).deferredSends.length).toBe(2);
+  expect(sent).toEqual(["2"]);
+  expect(reads).toEqual([originalId]);
+  found = true;
+  owner.check();
+  await Promise.resolve();
+  await Promise.resolve();
+  await store.flush();
+  expect(reads).toEqual([originalId, originalId]);
+  expect(sent).toEqual(["2", "3"]);
+  expect(JSON.parse(disk)).toEqual({ text: "still editing", revision: 7 });
+  off();
+});

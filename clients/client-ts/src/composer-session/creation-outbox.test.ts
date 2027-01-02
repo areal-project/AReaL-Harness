@@ -1,4 +1,4 @@
-import { CreationOutbox, nextDraft } from "./outbox.ts";
+import { CreationOutbox, creationPrefix, nextDraft } from "./outbox.ts";
 
 function assert(value: unknown): asserts value {
   if (!value) throw Error("Unexpected creation outbox state");
@@ -61,4 +61,18 @@ for (const accepted of [false, true]) {
     batch.fail(creation, "rejected");
     assert(batch.rows[0].status === "failed" && !batch.handoff(creation, 1, true));
   }
+}
+
+{
+  const batch = new CreationOutbox(creation);
+  batch.enqueue(creation, second);
+  batch.enqueue(creation, third);
+  const rows = batch.handoff(creation, 1)!;
+  assert(creationPrefix(rows, 1).map(row => row.text).join() === "2,3");
+  assert(!creationPrefix(rows, 2).length);
+  for (const status of ["unknown", "active"] as const)
+    assert(!creationPrefix([{ ...rows[0], status }, rows[1]], 1).length);
+  const ordinary = { ...rows[0], creationCommandId: undefined };
+  assert(!creationPrefix([ordinary, ...rows], 1).length);
+  assert(creationPrefix([rows[0], ordinary, rows[1]], 1).length === 1);
 }

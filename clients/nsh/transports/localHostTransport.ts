@@ -515,6 +515,19 @@ export function createOrdinaryHostWsAdapter(
           });
       }, delayMs);
     }
+    // Native NSH has eight command slots. Reserve one for receive() and release
+    // each write slot at socket completion, independently of the Host reply.
+    const waitingWrites: (() => Promise<void>)[] = [];
+    let writeSlots = 7;
+    function writeNext(write: () => Promise<void>) {
+      if (!writeSlots) return waitingWrites.push(write);
+      writeSlots--;
+      void write().finally(() => {
+        writeSlots++;
+        const next = waitingWrites.shift();
+        if (next) writeNext(next);
+      });
+    }
     function rpc<T>(method: string, params: Fields, extra: Fields = {}): Promise<T> {
       const id = String(++sequence);
       const execution = method === "side.create" ? executionProject(params) : undefined;
@@ -528,8 +541,13 @@ export function createOrdinaryHostWsAdapter(
         ? params.request : params, extra.commandId);
       const previous = owner?.sessionCapabilities;
       return new Promise((resolve, reject) => {
+        let dispatched = false;
+        const unsent = (cause: unknown) => method === "session.create" ? unsentCreation(cause) :
+          method === "session.sendDeferred" || method === "command.cancel" ? notSent() :
+            preDispatchError("Host unavailable");
         const timer = setTimeout(() => {
           pending.delete(id);
+          if (!dispatched) return reject(unsent(Error("Host unavailable")));
           if (method === "shell.subscribe" && established) {
             timedOutShellSubscribes.add(id);
             scheduleShellRecovery(shellRecoveryDelayMs);
@@ -600,20 +618,34 @@ export function createOrdinaryHostWsAdapter(
           },
           reject(e) {
             done();
-            reject(e);
+            reject(dispatched ? e : unsent(e));
           },
         });
+        let frame: string;
         try {
-          if (closed || socket !== ws || (method === "session.create" && ws.closeCode != null))
-            throw preDispatchError("Host unavailable");
-          void ws.write(JSON.stringify({ version: 1, id, method, params, ...extra })).catch(() => {
-            pending.get(id)?.reject(Error("Host communication failed. Try again."));
-          });
-        } catch (error) {
-          pending.get(id)?.reject(method === "session.create" ? unsentCreation(error) :
-            method === "session.sendDeferred" || method === "command.cancel" ? notSent() :
-              error instanceof Error ? error : Error("Host unavailable"));
+          frame = JSON.stringify({ version: 1, id, method, params, ...extra });
+        } catch {
+          pending.get(id)?.reject(preDispatchError("Invalid request"));
+          return;
         }
+        writeNext(async () => {
+          if (!pending.has(id)) return;
+          try {
+            if (closed || socket !== ws || (phase === "sent" && ws.closeCode != null) ||
+                (method === "session.send" && owner && owner !== live))
+              throw preDispatchError("Host unavailable");
+            const written = ws.write(frame);
+            dispatched = true;
+            await written;
+          } catch (cause) {
+            // An asynchronous failure may follow a successful write. Only the
+            // native command channel's explicit refusal proves it never queued.
+            if (cause instanceof Error && "code" in cause && cause.code === "ERR_NSH_QUOTA_EXCEEDED" &&
+                cause.message === "WebSocket command queue is full; wait for an outstanding operation")
+              dispatched = false;
+            pending.get(id)?.reject(Error("Host communication failed. Try again."));
+          }
+        });
       });
     }
     async function receive() {

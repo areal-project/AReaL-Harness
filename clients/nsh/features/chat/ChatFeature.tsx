@@ -1971,6 +1971,11 @@ export function ChatFeature(props: ChatFeatureProps) {
   const drain = async () => {
     if (!outgoing || !stageAComposer || sendBlocked() || !threadCapture() || !shellHost?.authority?.()) return;
     outgoing.project(snapshot());
+    const settings = cold();
+    const revisionAtOpen = settings?.expectedConfigRevision;
+    if (outbox && !restoring && !settings?.blocked && revisionAtOpen !== undefined &&
+        batch(() => outbox.adoptCreation(outgoing, props.adapter,
+          props.coldProject?.logicalProjectId ?? props.projectId, revisionAtOpen))) return;
     const job = outgoing.take(runningTurn()?.id);
     if (!job) return;
     const { row, target } = job;
