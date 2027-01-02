@@ -1754,22 +1754,34 @@ async fn dead_host_stop_never_releases_current_project_locks() -> Result<()> {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "真实 Core 和 Runtime，需 AREAL_CORE_BIN 指向本次构建的 areal"]
 async fn post_cutover_real_project_activate() -> Result<()> {
-    Box::pin(tokio::task::LocalSet::new().run_until(run_post_cutover_activation("project"))).await
+    Box::pin(tokio::task::LocalSet::new().run_until(run_post_cutover_activation("project", true)))
+        .await
 }
 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "真实 Core 和 Runtime，需 AREAL_CORE_BIN 指向本次构建的 areal"]
 async fn post_cutover_real_peer_launch_and_stop() -> Result<()> {
-    Box::pin(tokio::task::LocalSet::new().run_until(run_post_cutover_activation("peer"))).await
+    Box::pin(tokio::task::LocalSet::new().run_until(run_post_cutover_activation("peer", true)))
+        .await
 }
 
-async fn run_post_cutover_activation(project: &str) -> Result<()> {
+#[tokio::test(flavor = "current_thread")]
+async fn active_engine_turn_survives_idle_stop_after_dirty_restart() -> Result<()> {
+    Box::pin(tokio::task::LocalSet::new().run_until(run_post_cutover_activation("project", false)))
+        .await
+}
+
+async fn run_post_cutover_activation(project: &str, bundled_runtime: bool) -> Result<()> {
     let root = tempfile::tempdir_in("/tmp")?;
     let (mut host, path) = post_cutover_host(root.path())?;
     let _lease = hold_host_lease(&mut host);
     let bytes = crate::records::fixture::read(&path);
-    let bin = PathBuf::from(std::env::var_os("AREAL_CORE_BIN").unwrap());
-    host.bin = bin.parent().unwrap().canonicalize()?;
+    host.bin = if bundled_runtime {
+        let bin = PathBuf::from(std::env::var_os("AREAL_CORE_BIN").unwrap());
+        bin.parent().unwrap().canonicalize()?
+    } else {
+        super::embedded_engine_bin(root.path())?.canonicalize()?
+    };
     let host = Rc::new(host);
     let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     write_activation_inputs(&host, project, provider.local_addr()?.port())?;
@@ -2794,6 +2806,11 @@ async fn original_id_conflicts_and_corruption_are_isolated_before_dispatch() -> 
     );
     assert!(host.schedules.suppressed("project"));
     assert!(host.reconcile(&bad_key).await.is_err());
+    assert!(crate::operation_offline(&host.home, &bad_key).is_err());
+    assert_eq!(
+        crate::operation_offline(&host.home, &key)?.unwrap()["requestId"],
+        key
+    );
     assert_eq!(crate::records::fixture::read(&bad_path), bytes);
     assert!(host.slots.borrow()["project"].writer.is_none());
     assert!(host.slots.borrow()["project"].live_ensure.is_none());

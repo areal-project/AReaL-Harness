@@ -574,7 +574,7 @@ async fn prepared_creation_cannot_rebind_to_a_later_core_generation() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn native_connect_keeps_schedule_pause_and_reconciles_unknown_activation() {
+async fn native_connect_keeps_schedule_pause_while_waiting_on_the_live_gate() {
     tokio::task::LocalSet::new().run_until(async {
         let root=tempfile::tempdir().unwrap();
         let (host,source,server,close)=setup_archive_fixture(root.path(),|method,_|Some(json!({"result":match method {
@@ -596,11 +596,17 @@ async fn native_connect_keeps_schedule_pause_and_reconciles_unknown_activation()
         let gate=host.gate("project").unwrap();
         let _starting=gate.write().await;
         request["params"]["request"]["resumeScheduling"]=json!(true);
-        for _ in 0..2 {
-            let pending=desktop_command(&host,"local","native-connection",&request).await.unwrap();
-            assert_eq!(pending["activationId"],original);
-            assert_eq!(pending["state"],"pending");
+        {
+            let connect=desktop_command(&host,"local","native-connection",&request);
+            tokio::pin!(connect);
+            assert!(futures_util::poll!(&mut connect).is_pending());
+            let slots=host.slots.borrow();
+            let live=slots["project"].live_ensure.as_ref().unwrap();
+            assert_ne!(live.request_id,original);
+            assert!(!live.admitted.get());
         }
+        assert!(!host.stop_admission.busy());
+        assert_eq!(host.read_operation(&original).unwrap().unwrap().receipt["state"],"acceptedPending");
         assert!(host.schedules.suppressed("project"));
         assert_eq!(crate::records::list(&host.home.join("host/operations")).unwrap().len(),1);
         close();server.await.unwrap();

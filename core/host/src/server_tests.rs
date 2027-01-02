@@ -1,6 +1,22 @@
 use super::*;
 use crate::{Client, ProjectSource};
 use fs2::FileExt;
+
+// Embedded Engine tests that never launch Runtime tools need only the component identities.
+pub(super) fn embedded_engine_bin(root: &std::path::Path) -> Result<PathBuf> {
+    let bin = root.join("bin");
+    storage::private_dir(&bin)?;
+    for name in [
+        "areal",
+        "areal-runtime",
+        "areal-runtime-fs",
+        "areal-runtime-reaper",
+    ] {
+        std::fs::write(bin.join(name), b"fixture")?;
+    }
+    Ok(bin)
+}
+
 #[test]
 fn task_rejection_keeps_safe_core_code_and_definitive_outcome_on_local_wire() {
     let error: anyhow::Error = task_catalog::TaskRejection(

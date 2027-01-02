@@ -364,18 +364,7 @@ async fn dirty_restart(mixed: bool) -> Result<()> {
     if mixed {
         crate::records::fixture::seed(&bad, b"{broken", 90000);
     }
-    // The embedded Engine only needs the deployment identities for idle startup.
-    // No Runtime tool invocation is part of this test.
-    let bin = root.join("bin");
-    storage::private_dir(&bin)?;
-    for name in [
-        "areal",
-        "areal-runtime",
-        "areal-runtime-fs",
-        "areal-runtime-reaper",
-    ] {
-        fs::write(bin.join(name), b"fixture")?;
-    }
+    let bin = crate::server::tests::embedded_engine_bin(&root)?;
     let options = RunOptions {
         home: home.clone(),
         bin_dir: bin,
