@@ -44,21 +44,23 @@ test("chat edit and safe undo target the displayed live task", async () => {
   expect(app.count("id:chat.schedule.undo.confirm")).toBe(0);
 });
 
-test("inbox and rule segments separate unread completions from active tasks", async () => {
+test("active and completed segments surface unread postbacks inline and clear on inspection", async () => {
   const app = await start();
   await app.waitFor("id:surface.tasks.unread");
   await app.press("id:surface.tasks");
   await app.waitFor("id:tasks.row.watch");
-  await app.press("id:tasks.inbox");
+  expect(app.count("id:tasks.inbox")).toBe(0);
+  expect(app.count("id:tasks.rules")).toBe(0);
+  expect(app.count("id:tasks.list.filter")).toBe(0);
+  await app.press("id:tasks.completed");
   await app.waitFor("id:tasks.row.done");
   expect(app.count("id:tasks.row.watch")).toBe(0);
+  expect(app.count("id:tasks.row.unreadDot.done")).toBe(1);
   expect(app.texts().some(t => t.includes("Found the release"))).toBe(true);
   await app.press("id:tasks.row.done");
   await app.waitFor("id:tasks.inspector.finding");
   await app.waitFor("text:read done 1");
-  await app.press("id:tasks.rules");
-  await app.press("id:tasks.completed");
-  await app.waitFor("id:tasks.row.done");
+  await app.waitUntil(() => app.count("id:tasks.row.unreadDot.done") === 0);
   await app.press("id:tasks.active");
   await app.waitFor("id:tasks.row.watch");
   expect(app.count("id:tasks.row.done")).toBe(0);
@@ -87,31 +89,34 @@ test("Cron with an active window and a worktree base arrives in globalCreate", a
   expect(payload).toContain('"workspacePreference":"worktree"');
 });
 
-test("standalone global progress appears in Inbox and inspector and clears the unread badge", async () => {
+test("standalone global progress appears inline on task row and inspector and clears the unread badge", async () => {
   const app = await start();
   await app.press("id:surface.tasks");
   await app.waitFor("id:tasks.row.watch");
-  await app.press("id:tasks.inbox");
-  await app.waitFor("text:Standalone progress");
+  await app.waitFor("id:tasks.row.global");
+  expect(app.count("id:tasks.row.unreadDot.global")).toBe(1);
+  expect(app.texts("id:tasks.row.preview.global").join("")).toContain("Standalone progress");
+  await app.press("id:tasks.completed");
+  await app.waitFor("id:tasks.row.done");
   await app.press("id:tasks.row.done");
   await app.waitFor("text:read done 1");
   await app.waitFor("id:surface.tasks.unread");
-  await app.press("id:tasks.inbox");
+  await app.press("id:tasks.active");
+  await app.waitFor("id:tasks.row.global");
   await app.press("id:tasks.row.global");
   await app.waitFor("text:globalMarkRead global 1");
   await app.waitFor("id:tasks.inspector.finding");
   await app.waitUntil(() => app.count("id:surface.tasks.unread") === 0);
+  await app.waitUntil(() => app.count("id:tasks.row.unreadDot.global") === 0);
   expect(app.texts("id:tasks.inspector.finding")).toContain("Standalone progress");
-  await app.press("id:tasks.inbox");
   await app.waitFor("id:tasks.row.orphan");
-  expect(app.count("id:tasks.row.global")).toBe(0);
 });
 
-test("desktop owner inspects, pauses, stops and deletes an orphan from Inbox", async () => {
+test("desktop owner inspects, pauses, stops and deletes an orphan from Active list", async () => {
   const app = await start();
   await app.press("id:surface.tasks");
   await app.waitFor("id:tasks.row.watch");
-  await app.press("id:tasks.inbox");
+  await app.waitFor("id:tasks.row.orphan");
   await app.press("id:tasks.row.orphan");
   await app.waitFor("text:Stored owner detail");
   for (const action of ["togglePause", "stopRun", "delete"]) {

@@ -1165,6 +1165,7 @@ class JourneySelection(unittest.TestCase):
             "oxlint-plugin-nsh/rules.test.mjs",
             "verification/style.mjs",
             "scripts/check-ui-copy.mjs",
+            "scripts/check-chrome-budget.mjs",
         ):
             self.assertLess(token_pos, lint_script.index(slower), slower)
 
@@ -1242,8 +1243,10 @@ class JourneySelection(unittest.TestCase):
             for rel, label in (
                 ("clients/nsh/oxlint-plugin-nsh/rules.test.mjs", "rules-test"),
                 ("clients/nsh/scripts/check-ui-copy.test.mjs", "copy-test"),
+                ("clients/nsh/scripts/check-chrome-budget.test.mjs", "chrome-budget-test"),
                 ("clients/nsh/verification/style.mjs", "style"),
                 ("clients/nsh/scripts/check-ui-copy.mjs", "copy"),
+                ("clients/nsh/scripts/check-chrome-budget.mjs", "chrome-budget"),
             ):
                 entry = json.dumps(label + "\n")
                 (stage / rel).write_text(
@@ -1277,6 +1280,7 @@ class JourneySelection(unittest.TestCase):
             self.assertEqual([r["id"] for r in green["results"]], [i["id"] for i in nsh_items])
             self.assertEqual(token_log.read_text(encoding="utf-8").splitlines(), ["--check"])
             self.assertTrue(slow_log.is_file())
+            self.assertIn("chrome-budget", slow_log.read_text(encoding="utf-8").splitlines())
 
             token_log.unlink()
             slow_log.unlink()

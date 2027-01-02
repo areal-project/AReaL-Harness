@@ -58,29 +58,25 @@ test("1. Single schedules.subscribe on mount (0 redundant schedules.list) + live
   await app.waitUntil(() => readStats(app.texts()).subscribeCalls === 2);
 });
 
-test("2. Status filter (all/enabled/paused + active dot) & search (clear button)", async () => {
+test("2. Single-row Active/Completed filter bar (0 funnel button) & search (clear button)", async () => {
   const app = await open("./ScheduledTasksRewriteProbe.tsx", {
     ...mac,
     storage: { scenario: "default" },
   });
   await app.waitFor("id:tasks.row.task-active");
   await app.waitFor("id:tasks.row.task-review");
-  expect(app.count("id:tasks.list.filter.activeDot")).toBe(0);
+  await app.waitFor("id:tasks.filterBar");
+  expect(app.count("id:tasks.list.filter")).toBe(0);
+  expect(app.count("id:tasks.inbox")).toBe(0);
+  expect(app.count("id:tasks.rules")).toBe(0);
 
-  // Filter to paused -> only task-review remains + active dot shows
-  await app.press("id:tasks.list.filter");
-  await app.waitFor("id:tasks.filter.paused");
-  await app.press("id:tasks.filter.paused");
-  await app.waitFor("id:tasks.list.filter.activeDot");
-  expect(app.count("id:tasks.row.task-review")).toBe(1);
+  // Switch to Completed tab -> empty completed state; switch back to Active -> restores all rows
+  await app.press("id:tasks.completed");
+  await app.waitFor("id:tasks.noMatches");
   expect(app.count("id:tasks.row.task-active")).toBe(0);
-
-  // Reset to all
-  await app.press("id:tasks.list.filter");
-  await app.waitFor("id:tasks.filter.all");
-  await app.press("id:tasks.filter.all");
+  await app.press("id:tasks.active");
   await app.waitFor("id:tasks.row.task-active");
-  expect(app.count("id:tasks.list.filter.activeDot")).toBe(0);
+  await app.waitFor("id:tasks.row.task-review");
 
   // Search narrows rows and clear restores all
   await app.type("id:tasks.search", "安全公告");

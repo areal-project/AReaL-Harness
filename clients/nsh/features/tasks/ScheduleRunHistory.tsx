@@ -43,6 +43,7 @@ export type ScheduleRunHistoryProps = {
   task: NormalizedScheduleTask;
   locale: SettingsLocale;
   connected: boolean;
+  highlightUnread?: boolean;
   onOpenThread: (runId: string) => void;
   canResolveRun: boolean;
   onReadInternalHistory: (taskId: string, runId: string) => Promise<string[]>;
@@ -101,7 +102,8 @@ export function ScheduleRunHistory(props: ScheduleRunHistoryProps) {
 
         return (
           <View testID="tasks.runs.list" class="flex-col gap-0.5">
-            {runs.map((run) => {
+            {runs.map((run, index) => {
+              const isUnreadRun = Boolean(props.highlightUnread && index === 0);
               const status = formatLocalizedRunStatus(run.status, props.locale);
               const timestamp = formatRunTimestamp(run.scheduledAt, props.locale, zone);
               const duration = formatRunDuration(run.scheduledAt, run.completedAt);
@@ -127,7 +129,14 @@ export function ScheduleRunHistory(props: ScheduleRunHistoryProps) {
                     {status.tone === "running" ? (
                       <Spinner size="xs" />
                     ) : (
-                      <View class={dotClassForTone(status.tone)} />
+                      <View
+                        testID={isUnreadRun ? `tasks.run.unread.${run.runId}` : undefined}
+                        class={
+                          isUnreadRun
+                            ? "size-2 rounded-full bg-ring shrink-0"
+                            : dotClassForTone(status.tone)
+                        }
+                      />
                     )}
                     <Text class="text-[13px] text-foreground truncate flex-1">{summaryText}</Text>
                   </View>
@@ -164,7 +173,14 @@ export function ScheduleRunHistory(props: ScheduleRunHistoryProps) {
               );
 
               return (
-                <View testID={`tasks.run.${run.runId}`} class="flex-col">
+                <View
+                  testID={`tasks.run.${run.runId}`}
+                  class={
+                    isUnreadRun
+                      ? "flex-col rounded-md border border-ring bg-surface px-2 -mx-2"
+                      : "flex-col"
+                  }
+                >
                   {canOpenProjectThread ? (
                     <Button
                       variant="ghost"

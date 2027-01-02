@@ -252,6 +252,29 @@ def main(argv: list[str] | None = None) -> int:
             ).returncode
             if copy_rc != 0:
                 return copy_rc
+        chrome_budget_script = nsh_dir / "scripts/check-chrome-budget.mjs"
+        chrome_budget_test = nsh_dir / "scripts/check-chrome-budget.test.mjs"
+        if args.project is None and chrome_budget_script.is_file():
+            node_bin = shutil.which("node")
+            if node_bin is None:
+                print(
+                    "[nsh-typecheck] ERROR: node not found for check-chrome-budget",
+                    file=sys.stderr,
+                )
+                return 1
+            if chrome_budget_test.is_file():
+                budget_test_rc = subprocess.run(
+                    [node_bin, "--test", str(chrome_budget_test)], cwd=root, check=False
+                ).returncode
+                if budget_test_rc != 0:
+                    return budget_test_rc
+            budget_rc = subprocess.run(
+                [node_bin, str(chrome_budget_script), "--root", str(nsh_dir)],
+                cwd=root,
+                check=False,
+            ).returncode
+            if budget_rc != 0:
+                return budget_rc
     return 0
 
 
