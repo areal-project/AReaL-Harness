@@ -148,13 +148,21 @@ export function windowChannel(
           const failure = err as {
             notDispatched?: boolean;
             submissionUnknown?: boolean;
+            method?: string;
+            commandId?: string;
             code?: string;
             reason?: string;
           };
           if (failure.notDispatched) return JSON.stringify({ startRejected: "NOT_SENT" });
+          const fromStartCommand =
+            failure.method === undefined || failure.method === "manage.command";
+          const matchingCommand =
+            failure.commandId === undefined || failure.commandId === p.requestId;
           const definiteRejection =
-            (failure.submissionUnknown === false && failure.code !== "SUBMISSION_UNKNOWN") ||
-            settledReceiptError(err, p.requestId);
+            fromStartCommand &&
+            matchingCommand &&
+            ((failure.submissionUnknown === false && failure.code !== "SUBMISSION_UNKNOWN") ||
+              settledReceiptError(err, p.requestId));
           if (definiteRejection && failure.code === "COMMAND_FAILED" &&
               failure.reason === "connectionProcessesDisabled") {
             return JSON.stringify({

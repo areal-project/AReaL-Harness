@@ -180,49 +180,43 @@ export function terminalWindow(
             throw Error("Unknown terminal submission");
           return result.receipt;
         } catch (error) {
-          // 窗口通道仅凭显式 false 释放启动锁，不能把已拒绝的请求误作断线。
+          if ((error as { notDispatched?: boolean }).notDispatched === true) throw error;
+          // 窗口通道仅凭原 manage.command 明确拒绝释放启动锁，不能把断线或恢复查询失败误作拒绝。
           if (params.operation === "processStart" && error instanceof Error && "rpcError" in error) {
             if ("commandId" in error && error.commandId !== undefined && error.commandId !== commandId)
               throw Object.assign(error, { submissionUnknown: true });
-            if (settledReceiptError(error, commandId)) throw Object.assign(error, { submissionUnknown: false });
+            if (
+              (error as { method?: string }).method === "manage.command" &&
+              settledReceiptError(error, commandId)
+            )
+              throw Object.assign(error, { submissionUnknown: false });
           }
           if ((error as { rpcError?: boolean }).rpcError) throw error;
           disconnect();
+          const unknownError =
+            params.operation === "processStart"
+              ? Object.assign(Error(error instanceof Error ? error.message : String(error)), {
+                  submissionUnknown: true,
+                  commandId,
+                  method: "manage.command",
+                })
+              : error;
           if (!closed && params.operation === "processStart") {
-            const proof = await read<{
-              confirmed: boolean;
-              admissionState?: string;
-              rejected?: boolean;
-              error?: Fields | string | null;
-              result?: Fields | null;
-            }>({
-              projectId,
-              threadId: params.threadId,
-              requestId: commandId,
-              guiOwned: true,
-              operation: "processSubmission",
-            });
-            if (proof.confirmed && proof.result?.id) return proof.result;
-            const confirmedRejected =
-              proof.confirmed &&
-              proof.result?.closed !== false &&
-              (proof.admissionState === "rejected" ||
-                proof.rejected === true ||
-                (proof.error !== undefined && proof.error !== null) ||
-                proof.result === null);
-            if (confirmedRejected) {
-              const errorCode =
-                typeof proof.error === "object" && proof.error && typeof proof.error.code === "string"
-                  ? proof.error.code
-                  : "COMMAND_FAILED";
-              throw hostRpcError("manage.command", {
-                code: errorCode,
-                commandId,
-                submissionUnknown: false,
+            let proof: { confirmed: boolean; result?: Fields } | undefined;
+            try {
+              proof = await read<{ confirmed: boolean; result?: Fields }>({
+                projectId,
+                threadId: params.threadId,
+                requestId: commandId,
+                guiOwned: true,
+                operation: "processSubmission",
               });
+            } catch {
+              throw unknownError;
             }
+            if (proof.confirmed && proof.result?.id) return proof.result;
           }
-          throw error;
+          throw unknownError;
         }
       }),
     async settle() {

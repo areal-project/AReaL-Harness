@@ -14,12 +14,15 @@ mount(() => {
   const siblingDraft = signal("");
   const focusGuard = new WindowFocusGuard("main", { keyWindowId: () => "main", isAppActive: () => true });
   const events = signal<string[]>([]);
+  const stored = signal("");
   const cleanupState = signal("running");
+  const slot1Key = JSON.stringify(["areal:nsh", "h", "u", "terminal", "p", "t"]);
   let firstReady!: () => void;
   let releaseTerminate!: () => void;
   let releaseSettle!: () => void;
   let firstRequest = "";
   let checks = 0;
+  let sequenceIndex = 0;
   let next = 0;
   const record = (event: string) => events.update((items) => [...items, event]);
   const write = Storage.setItem.bind(Storage);
@@ -37,6 +40,23 @@ mount(() => {
     return {
       async call(operation: string, raw: string) {
         if (operation === "processSubmission") {
+          const sequence = await Storage.getItem("checkSequence");
+          if (sequence) {
+            const steps = sequence.split(",");
+            const step = steps[Math.min(sequenceIndex++, steps.length - 1)];
+            if (step === "live") {
+              record("checkLive");
+              return '{"confirmed":true,"result":{"closed":false}}';
+            }
+            if (step === "unconfirmed") {
+              record("checkUnconfirmed");
+              return '{"confirmed":false}';
+            }
+            if (step === "unavailable") {
+              record("checkUnavailable");
+              throw hostRpcError("manage.read", { code: "RESOURCE_UNAVAILABLE" });
+            }
+          }
           if (await Storage.getItem("checkResourceUnavailable")) {
             record("checkUnavailable");
             throw hostRpcError("manage.read", { code: "RESOURCE_UNAVAILABLE" });
@@ -135,9 +155,11 @@ mount(() => {
       <View style={{ flex: 1 }}>
         <Text>{() => events().join(",")}</Text>
         <Text>{() => cleanupState()}</Text>
+        <Text testID="probe.stored">{() => "stored:" + stored()}</Text>
         <View class="flex-row">
           <Button onPress={() => project.set(project() === "p" ? "other" : "p")}>Switch project</Button>
           <Button onPress={() => releaseCheck()}>Deny check</Button>
+          <Button testID="probe.readStored" onPress={() => void Storage.getItem(slot1Key).then((v) => stored.set(v ?? "null"))}>Read stored</Button>
         </View>
         <Button onPress={() => firstReady()}>Ready</Button>
         <Button onPress={() => void Storage.setItem("closed", "1")}>Confirm cleanup</Button>

@@ -7,14 +7,7 @@ import { Button, Tooltip } from "nsh-longbridge";
 import type { WindowFocusGuard } from "../../shared/focusGuard";
 import { iconClassFor, statusDotColors } from "../../ui-kit/design";
 import { elevationLadder, hairlineTokens, surfacePalette, tokens } from "../../ui-kit/desktopTokens";
-import {
-  Session,
-  StartRejected,
-  discardPendingRequest,
-  hasPendingOwnerSettlement,
-  reconcile,
-  type Channel,
-} from "./session";
+import { Session, StartRejected, reconcile, type Channel } from "./session";
 
 export const terminalOptions = { sendComposing: false } as const;
 
@@ -231,10 +224,6 @@ function TerminalSession(options: {
   const rejectionSubcode = tab.rejectionSubcode;
   const retryAllowed = signal(false);
   const reconcileAllowed = signal(false);
-  const liveDetected = signal(false);
-  const settlementBlocked = signal(false);
-  const lastCheckCode = signal<string | undefined>(undefined);
-  const checkCount = signal(0);
   const lastExitCode = tab.exitCode;
   const partialOutput = signal(Boolean(props.initialPreview?.truncated));
   const inputError = signal<{ operation: "processWrite" | "processResize"; message: string } | null>(null);
@@ -245,41 +234,28 @@ function TerminalSession(options: {
   const check = async (terminated?: string) => {
     if (lifetime.signal.aborted) return;
     const manual = state() === "Cleanup unknown";
-    if (manual) {
-      checks++;
-      checkCount.set(checks);
-    }
+    if (manual) checks++;
     state.set("Checking");
     checkResult.set("");
-    liveDetected.set(false);
-    lastCheckCode.set(undefined);
     let clear = false;
     let reason = tr("Cleanup unconfirmed. Check the service receipt.");
     try {
       clear = await reconcile(Storage, key, target, connect, lifetime.signal, terminated, () => {
-        liveDetected.set(true);
         reason = uiLocale() === "zh-CN" ? "服务报告终端仍在运行。" : "Host reports the terminal is still running.";
       }, () => reconcileAllowed.set(true));
     } catch (error) {
-      const code = (error as { code?: string } | undefined)?.code;
       const message = error instanceof Error ? error.message : String(error);
       const detail = error instanceof Error && "reason" in error ? error.reason : undefined;
-      lastCheckCode.set(typeof code === "string" ? code : message);
       reason = statusText(message);
       if (typeof detail === "string" && detail !== message) reason += " · " + statusText(detail);
     }
     if (lifetime.signal.aborted) return;
-    settlementBlocked.set(hasPendingOwnerSettlement(key));
     if (!clear) {
       const label = uiLocale() === "zh-CN" ? "第 " + checks + " 次检查" : "Check " + checks;
       checkResult.set(manual ? label + " · " + reason : reason);
     } else if (manual || reconcileAllowed()) {
       reconcileAllowed.set(false);
-      liveDetected.set(false);
-      settlementBlocked.set(false);
-      lastCheckCode.set(undefined);
       checks = 0;
-      checkCount.set(0);
       // 已确认清理只允许用户显式重试，不自动重放原来的启动。
       rejectionSubcode.set(undefined);
       rejection.set(tr("Cleanup confirmed"));
@@ -304,11 +280,7 @@ function TerminalSession(options: {
     rejectionSubcode.set(undefined);
     retryAllowed.set(false);
     reconcileAllowed.set(false);
-    liveDetected.set(false);
-    settlementBlocked.set(false);
-    lastCheckCode.set(undefined);
     checks = 0;
-    checkCount.set(0);
     lastExitCode.set(null);
     partialOutput.set(false);
     inputError.set(null);
@@ -325,7 +297,6 @@ function TerminalSession(options: {
         session = undefined;
         if (lifetime.signal.aborted) return;
         if (settlementPending) {
-          settlementBlocked.set(true);
           state.set("Cleanup unknown");
           return;
         }
@@ -423,33 +394,6 @@ function TerminalSession(options: {
       });
     }
   };
-
-  const discardAndStart = () => {
-    if (state() === "Checking" || state() === "Starting") return;
-    void discardPendingRequest(Storage, key).then(() => {
-      if (lifetime.signal.aborted) return;
-      reconcileAllowed.set(false);
-      liveDetected.set(false);
-      settlementBlocked.set(false);
-      lastCheckCode.set(undefined);
-      checks = 0;
-      checkCount.set(0);
-      checkResult.set("");
-      rejection.set("");
-      rejectionSubcode.set(undefined);
-      retryAllowed.set(true);
-      state.set("Ready");
-      void start();
-    });
-  };
-
-  const canStartFresh = () =>
-    reconcileAllowed() &&
-    state() === "Cleanup unknown" &&
-    !liveDetected() &&
-    !settlementBlocked() &&
-    lastCheckCode() !== "FORBIDDEN" &&
-    (lastCheckCode() === "RESOURCE_UNAVAILABLE" || checkCount() >= 1);
 
   const resumeInput = () => {
     const currentError = inputError();
@@ -572,28 +516,15 @@ function TerminalSession(options: {
                   {tr("Terminal sessions are disabled by this conversation's execution profile. Changing permissions here does not override the profile. Start a new conversation in a managed project or update the project's profile to use the terminal.")}
                 </Text>
               ) : state() === "Cleanup unknown" || reconcileAllowed() ? (
-                <View class="flex-row items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    testID="terminal.check"
-                    disabled={state() === "Checking"}
-                    onPress={() => void check()}
-                  >
-                    {reconcileAllowed() ? tr("Check submission") : tr("Check again")}
-                  </Button>
-                  {canStartFresh() ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      testID="terminal.reset"
-                      disabled={state() === "Checking" || state() === "Starting"}
-                      onPress={discardAndStart}
-                    >
-                      {tr("Start new terminal")}
-                    </Button>
-                  ) : null}
-                </View>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  testID="terminal.check"
+                  disabled={state() === "Checking"}
+                  onPress={() => void check()}
+                >
+                  {reconcileAllowed() ? tr("Check submission") : tr("Check again")}
+                </Button>
               ) : (
                 <Button
                   variant="outline"

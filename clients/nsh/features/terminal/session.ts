@@ -165,17 +165,6 @@ function clearRequest(store: Store, key: string, requestId: string) {
   });
 }
 
-export function discardPendingRequest(store: Store, key: string): Promise<void> {
-  return update(key, async () => {
-    await store.removeItem(key);
-    terminalOwners.delete(key);
-  });
-}
-
-export function hasPendingOwnerSettlement(key: string): boolean {
-  return Boolean(terminalOwners.get(key)?.retry);
-}
-
 export async function reconcile(
   store: Store,
   key: string,
@@ -227,6 +216,7 @@ export async function reconcile(
       const confirmedNoProcess =
         receipt.confirmed === true &&
         receipt.result?.closed !== false &&
+        !receipt.result?.id &&
         (receipt.admissionState === "rejected" ||
           receipt.rejected === true ||
           (receipt.error !== undefined && receipt.error !== null) ||
@@ -417,14 +407,22 @@ export class Session {
       const failure = error as {
         notDispatched?: boolean;
         submissionUnknown?: boolean;
+        method?: string;
+        commandId?: string;
         code?: string;
       } | undefined;
       if (failure?.notDispatched === true) {
         return { startRejected: "NOT_SENT" };
       }
+      const fromStartCommand =
+        failure?.method === undefined || failure.method === "manage.command";
+      const matchingCommand =
+        failure?.commandId === undefined || failure.commandId === requestId;
       if (
-        (failure?.submissionUnknown === false && failure.code !== "SUBMISSION_UNKNOWN") ||
-        settledReceiptError(error, requestId)
+        fromStartCommand &&
+        matchingCommand &&
+        ((failure?.submissionUnknown === false && failure.code !== "SUBMISSION_UNKNOWN") ||
+          settledReceiptError(error, requestId))
       ) {
         return { startRejected: settledStartRejectionCode(failure?.code) };
       }
