@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import errno
@@ -28,6 +28,11 @@ try:
 except ImportError:  # pragma: no cover - Windows 回退为无锁执行
     fcntl = None
 
+try:
+    import tomllib
+except ImportError:  # pragma: no cover - Python < 3.11
+    tomllib = None
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_SLOTS = 2
 DEFAULT_LOCK_PREFIX = "/tmp/areal-heavy-build.lock"
@@ -43,8 +48,24 @@ LOCK_TEST_BYPASS_ENV = "AREAL_BUILD_LOCK_TEST_BYPASS"
 LOCK_HOLD_THROUGH_TESTS_ENV = "AREAL_BUILD_LOCK_HOLD_THROUGH_TESTS"
 LOCK_RELEASE_FILE_ENV = "AREAL_BUILD_LOCK_RELEASE_FILE"
 LOCK_RELEASE_TOKEN_ENV = "AREAL_BUILD_LOCK_RELEASE_TOKEN"
+LOCK_CARGO_PID_ENV = "AREAL_BUILD_LOCK_CARGO_PID"
 LOCK_NEXT_RUNNER_ENV = "AREAL_BUILD_LOCK_NEXT_RUNNER"
+LOCK_NEXT_RUNNER_EXE_ENV = "AREAL_BUILD_LOCK_NEXT_RUNNER_EXE"
+LOCK_NEXT_RUNNER_ARGS_ENV = "AREAL_BUILD_LOCK_NEXT_RUNNER_ARGS"
+LOCK_ORIG_RUNNER_SET_ENV = "AREAL_BUILD_LOCK_ORIG_RUNNER_SET"
+LOCK_ORIG_RUNNER_ENV = "AREAL_BUILD_LOCK_ORIG_RUNNER"
 LOCK_RUNNER_ENV_VAR_ENV = "AREAL_BUILD_LOCK_RUNNER_ENV_VAR"
+_HANDOFF_ENV_KEYS = (
+    LOCK_RELEASE_FILE_ENV,
+    LOCK_RELEASE_TOKEN_ENV,
+    LOCK_CARGO_PID_ENV,
+    LOCK_NEXT_RUNNER_ENV,
+    LOCK_NEXT_RUNNER_EXE_ENV,
+    LOCK_NEXT_RUNNER_ARGS_ENV,
+    LOCK_ORIG_RUNNER_SET_ENV,
+    LOCK_ORIG_RUNNER_ENV,
+    LOCK_RUNNER_ENV_VAR_ENV,
+)
 CARGO_SHIM_ACTIVE_ENV = "_AREAL_CARGO_SHIM_ACTIVE"
 CARGO_SHIM_DIR_ENV = "AREAL_CARGO_SHIM_DIR"
 SLOT_METADATA_SUFFIX = ".meta.json"
@@ -52,6 +73,29 @@ TICKET_QUEUE_SUFFIX = ".tickets"
 TEST_RUNNER_HANDOFF_SCRIPT = ROOT / "scripts" / "cargo-test-runner.sh"
 _TICKET_NAME_RE = re.compile(r"^(\d{20})-(\d+)-[0-9a-f]{12}\.ticket$")
 _TARGET_TRIPLE_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_RUNNER_ENV_VAR_RE = re.compile(r"^CARGO_TARGET_[A-Z0-9_]+_RUNNER$")
+_CARGO_TEST_NON_DOCTEST_BOOL_FLAGS = frozenset(
+    {"--lib", "--bins", "--tests", "--examples", "--benches", "--all-targets"}
+)
+_CARGO_TEST_NON_DOCTEST_OPT_VALUE_FLAGS = frozenset({"--bin", "--test", "--example", "--bench"})
+_CARGO_TEST_VALUE_FLAGS = frozenset(
+    {
+        "-p",
+        "--package",
+        "--exclude",
+        "--manifest-path",
+        "--target-dir",
+        "--artifact-dir",
+        "--profile",
+        "-F",
+        "--features",
+        "-j",
+        "--jobs",
+        "--color",
+        "--message-format",
+        "--lockfile-path",
+    }
+)
 TRIVIAL_CARGO_ARGS = frozenset({"--version", "-V", "--help", "-h"})
 NON_COMPILING_CARGO_SUBCOMMANDS = frozenset(
     {
@@ -337,12 +381,203 @@ def _cargo_runner_env_var(target_triple: str | None) -> str | None:
     return f"CARGO_TARGET_{normalized}_RUNNER"
 
 
+def _is_handoff_runner_value(
+    value: str,
+    *,
+    runner_script: Path = TEST_RUNNER_HANDOFF_SCRIPT,
+) -> bool:
+    stripped = value.strip()
+    if not stripped:
+        return False
+    script_str = os.fspath(runner_script)
+    if stripped == script_str:
+        return True
+    if any(ch.isspace() for ch in stripped):
+        return False
+    if os.sep not in stripped and "/" not in stripped:
+        return False
+    try:
+        return Path(stripped).resolve() == runner_script.resolve()
+    except OSError:
+        return False
+
+
+def _strip_handoff_env_and_restore_runner(
+    env: MutableMapping[str, str],
+    *,
+    runner_script: Path = TEST_RUNNER_HANDOFF_SCRIPT,
+) -> None:
+    """移除外层交接环境变量，并在 runner 仍指向本交接脚本时恢复原始值（保留父锁令牌）。"""
+    runner_var = (env.get(LOCK_RUNNER_ENV_VAR_ENV) or "").strip()
+    if _RUNNER_ENV_VAR_RE.fullmatch(runner_var):
+        current_runner = env.get(runner_var)
+        if current_runner is not None and _is_handoff_runner_value(
+            current_runner, runner_script=runner_script
+        ):
+            if env.get(LOCK_ORIG_RUNNER_SET_ENV) == "1":
+                env[runner_var] = env.get(LOCK_ORIG_RUNNER_ENV, "")
+            else:
+                env.pop(runner_var, None)
+    for key in _HANDOFF_ENV_KEYS:
+        env.pop(key, None)
+
+
+def _parse_and_resolve_next_runner(
+    raw_runner: str | None,
+    *,
+    cwd: Path,
+    runner_script: Path = TEST_RUNNER_HANDOFF_SCRIPT,
+) -> tuple[bool, str | None, str | None]:
+    """按 Cargo 空白切分语义无损解析原 runner，并将含路径分隔符的相对可执行文件锚定到调用目录。"""
+    if raw_runner is None or not raw_runner.strip():
+        return True, None, None
+    # 引号、反斜杠、控制字符或非 ASCII 空格在不同解析器/POSIX sh 间存在歧义，保守放弃交接。
+    if any(ch in {'"', "'", "\\", "\0"} for ch in raw_runner):
+        return False, None, None
+    if any(ch.isspace() and ch != " " for ch in raw_runner):
+        return False, None, None
+    tokens = [tok for tok in raw_runner.split(" ") if tok]
+    if not tokens:
+        return True, None, None
+
+    exe = tokens[0]
+    extra_args = tokens[1:]
+    if ("/" in exe or (os.sep != "/" and os.sep in exe)) and not os.path.isabs(exe):
+        resolved_exe = os.path.join(os.fspath(cwd), exe)
+    else:
+        resolved_exe = exe
+
+    if _is_handoff_runner_value(resolved_exe, runner_script=runner_script):
+        if extra_args:
+            return False, None, None
+        return True, None, None
+
+    extra_args_str = " ".join(extra_args) if extra_args else None
+    return True, resolved_exe, extra_args_str
+
+
+def _discover_cargo_config_files(cwd: Path, env: Mapping[str, str]) -> list[Path]:
+    """收集 Cargo 会按优先级读取的 .cargo/config(.toml) 与 $CARGO_HOME/config(.toml)。"""
+    dirs: list[Path] = []
+    seen_dirs: set[str] = set()
+
+    def _add_ancestors(base: Path) -> None:
+        for ancestor in (base, *base.parents):
+            key = os.fspath(ancestor)
+            if key not in seen_dirs:
+                seen_dirs.add(key)
+                dirs.append(ancestor)
+
+    _add_ancestors(cwd)
+    try:
+        resolved_cwd = cwd.resolve()
+    except OSError:
+        resolved_cwd = cwd
+    if os.fspath(resolved_cwd) != os.fspath(cwd):
+        _add_ancestors(resolved_cwd)
+
+    config_files: list[Path] = []
+    seen_files: set[str] = set()
+
+    def _maybe_add(candidate: Path) -> None:
+        key = os.fspath(candidate)
+        if key in seen_files:
+            return
+        if os.path.lexists(key):
+            seen_files.add(key)
+            config_files.append(candidate)
+
+    for directory in dirs:
+        dot_cargo = directory / ".cargo"
+        _maybe_add(dot_cargo / "config.toml")
+        _maybe_add(dot_cargo / "config")
+
+    cargo_home_raw = (env.get("CARGO_HOME") or "").strip()
+    cargo_home: Path | None = None
+    if cargo_home_raw:
+        cargo_home = Path(cargo_home_raw)
+        if not cargo_home.is_absolute():
+            cargo_home = cwd / cargo_home
+    else:
+        home_raw = (env.get("HOME") or "").strip()
+        if home_raw:
+            cargo_home = Path(home_raw) / ".cargo"
+        else:
+            try:
+                cargo_home = Path.home() / ".cargo"
+            except RuntimeError:
+                cargo_home = None
+
+    if cargo_home is not None:
+        _maybe_add(cargo_home / "config.toml")
+        _maybe_add(cargo_home / "config")
+
+    return config_files
+
+
+def _toml_config_inspect(data: object) -> tuple[bool, bool]:
+    """返回 (has_target_runner, has_build_target)；结构异常时保守返回 True。"""
+    if not isinstance(data, dict):
+        return True, True
+    has_target_runner = False
+    target_table = data.get("target")
+    if target_table is not None:
+        if not isinstance(target_table, dict):
+            has_target_runner = True
+        else:
+            for entry in target_table.values():
+                if not isinstance(entry, dict) or "runner" in entry:
+                    has_target_runner = True
+                    break
+
+    has_build_target = False
+    build_table = data.get("build")
+    if build_table is not None:
+        if not isinstance(build_table, dict) or "target" in build_table:
+            has_build_target = True
+
+    return has_target_runner, has_build_target
+
+
+def _inspect_cargo_config_file(path: Path) -> tuple[bool, bool]:
+    if tomllib is None:
+        return True, True
+    try:
+        with path.open("rb") as fh:
+            data = tomllib.load(fh)
+    except (OSError, ValueError):
+        return True, True
+    return _toml_config_inspect(data)
+
+
+def _inspect_cargo_cli_config_arg(spec: str, cwd: Path) -> tuple[bool, bool]:
+    if tomllib is None:
+        return True, True
+    stripped = spec.strip()
+    if not stripped:
+        return True, True
+    if "=" in stripped:
+        try:
+            data = tomllib.loads(stripped)
+        except ValueError:
+            data = None
+        if data is not None:
+            return _toml_config_inspect(data)
+    cfg_path = Path(stripped)
+    if not cfg_path.is_absolute():
+        cfg_path = cwd / cfg_path
+    if os.path.lexists(os.fspath(cfg_path)):
+        return _inspect_cargo_config_file(cfg_path)
+    return True, True
+
+
 def resolve_test_compile_handoff_runner_env(
     cmd: Sequence[str],
     *,
     lock_exec: bool = False,
     env: Mapping[str, str] | None = None,
     runner_script: Path | None = None,
+    cwd: Path | str | None = None,
 ) -> str | None:
     """判定是否为可安全在测试执行阶段提前释放编译槽的 `cargo test` 调用，并返回对应的 Cargo runner 环境变量名。"""
     if lock_exec or os.name != "posix" or not cmd:
@@ -357,6 +592,7 @@ def resolve_test_compile_handoff_runner_env(
     args = [str(tok) for tok in cmd[1:]]
     idx = 0
     total = len(args)
+    cli_configs: list[str] = []
     if idx < total and _CARGO_TOOLCHAIN_RE.fullmatch(args[idx]):
         idx += 1
     while idx < total:
@@ -364,6 +600,18 @@ def resolve_test_compile_handoff_runner_env(
         if tok == "--":
             return None
         if tok.startswith("-"):
+            if tok == "-C" or (tok.startswith("-C") and not tok.startswith("--")):
+                return None
+            if tok == "--config":
+                if idx + 1 >= total:
+                    return None
+                cli_configs.append(args[idx + 1])
+                idx += 2
+                continue
+            if tok.startswith("--config="):
+                cli_configs.append(tok.split("=", 1)[1])
+                idx += 1
+                continue
             step = _cargo_global_flag_step(args, idx)
             if step is None:
                 return None
@@ -375,6 +623,7 @@ def resolve_test_compile_handoff_runner_env(
         return None
 
     explicit_targets: list[str] = []
+    has_non_doctest_target = False
     scan = idx + 1
     while scan < total:
         tok = args[scan]
@@ -382,6 +631,18 @@ def resolve_test_compile_handoff_runner_env(
             break
         if tok in {"--no-run", "--doc", "--help", "-h"}:
             return None
+        if tok == "-C" or (tok.startswith("-C") and not tok.startswith("--")):
+            return None
+        if tok == "--config":
+            if scan + 1 >= total:
+                return None
+            cli_configs.append(args[scan + 1])
+            scan += 2
+            continue
+        if tok.startswith("--config="):
+            cli_configs.append(tok.split("=", 1)[1])
+            scan += 1
+            continue
         if tok == "--target":
             if scan + 1 >= total:
                 return None
@@ -390,16 +651,43 @@ def resolve_test_compile_handoff_runner_env(
             continue
         if tok.startswith("--target="):
             explicit_targets.append(tok.split("=", 1)[1])
+            scan += 1
+            continue
+        if tok in _CARGO_TEST_NON_DOCTEST_BOOL_FLAGS:
+            has_non_doctest_target = True
+            scan += 1
+            continue
+        if tok in _CARGO_TEST_NON_DOCTEST_OPT_VALUE_FLAGS:
+            has_non_doctest_target = True
+            if scan + 1 < total and not args[scan + 1].startswith("-"):
+                scan += 2
+            else:
+                scan += 1
+            continue
+        if any(tok.startswith(f"{flag}=") for flag in _CARGO_TEST_NON_DOCTEST_OPT_VALUE_FLAGS):
+            has_non_doctest_target = True
+            scan += 1
+            continue
+        if tok in _CARGO_TEST_VALUE_FLAGS or tok == "-Z":
+            if scan + 1 >= total:
+                return None
+            scan += 2
+            continue
         scan += 1
+
+    # 默认混合 `cargo test` 会在单测后继续调用 `rustdoc --test` 编译 doctest；仅显式无 doctest 目标允许提前放槽。
+    if not has_non_doctest_target:
+        return None
 
     if len(explicit_targets) > 1:
         return None
 
+    env_target = (source.get("CARGO_BUILD_TARGET") or "").strip()
+    has_explicit_target = bool(explicit_targets) or bool(env_target)
     target_triple: str | None
     if explicit_targets:
         target_triple = explicit_targets[0]
     else:
-        env_target = (source.get("CARGO_BUILD_TARGET") or "").strip()
         target_triple = env_target or _default_host_cargo_target()
 
     runner_var = _cargo_runner_env_var(target_triple)
@@ -412,10 +700,41 @@ def resolve_test_compile_handoff_runner_env(
         return None
     if not script_path.is_file() or not os.access(script_path, os.X_OK):
         return None
+
+    resolved_cwd = Path(os.getcwd()) if cwd is None else Path(cwd)
+
+    # `--config` 优先级高于环境变量，必须始终检查。
+    for spec in cli_configs:
+        has_runner, has_build_target = _inspect_cargo_cli_config_arg(spec, resolved_cwd)
+        if has_runner or (not has_explicit_target and has_build_target):
+            return None
+
+    env_runner_raw = source.get(runner_var)
+    has_env_runner = bool(env_runner_raw and env_runner_raw.strip())
+    if has_env_runner:
+        runner_ok, _resolved_exe, _extra_args = _parse_and_resolve_next_runner(
+            env_runner_raw, cwd=resolved_cwd, runner_script=script_path
+        )
+        if not runner_ok:
+            return None
+
+    if not has_env_runner or not has_explicit_target:
+        for cfg_path in _discover_cargo_config_files(resolved_cwd, source):
+            has_runner, has_build_target = _inspect_cargo_config_file(cfg_path)
+            if (not has_env_runner and has_runner) or (
+                not has_explicit_target and has_build_target
+            ):
+                return None
+
     return runner_var
 
 
-def _is_release_signal_ready(release_file: str, expected_token: str) -> bool:
+def _is_release_signal_ready(
+    release_file: str,
+    expected_token: str,
+    *,
+    expected_pid: int | None = None,
+) -> bool:
     flags = (
         os.O_RDONLY
         | getattr(os, "O_CLOEXEC", 0)
@@ -436,7 +755,8 @@ def _is_release_signal_ready(release_file: str, expected_token: str) -> bool:
         observed = raw.decode("ascii").strip()
     except UnicodeDecodeError:
         return False
-    return observed == expected_token
+    expected = f"{expected_token} {expected_pid}" if expected_pid is not None else expected_token
+    return observed == expected
 
 
 def _summarize_cargo_command(cmd: Sequence[str], *, tool: str = "cargo") -> str:
@@ -762,8 +1082,12 @@ def _mint_fifo_ticket(
         entries = _list_ticket_entries(tickets_dir)
         max_existing = entries[-1][0] if entries else 0
         next_seq = max(_read_queue_seq(queue_fd), max_existing) + 1
-        ticket_name = f"{next_seq:020d}-{os.getpid()}-{uuid.uuid4().hex[:12]}.ticket"
-        ticket_path = os.path.join(tickets_dir, ticket_name)
+        nonce = uuid.uuid4().hex[:12]
+        ticket_name = f"{next_seq:020d}-{os.getpid()}-{nonce}.ticket"
+        published_path = os.path.join(tickets_dir, ticket_name)
+        # 先在 0700 目录内以扫描器忽略的临时名创建并持有 flock，再原子重命名发布，
+        # 防止并发 `--status` 探测抢锁未发布票据导致等待者降级为无锁执行。
+        tmp_path = os.path.join(tickets_dir, f".tmp-{os.getpid()}-{nonce}.ticket.part")
         flags = (
             os.O_CREAT
             | os.O_EXCL
@@ -772,13 +1096,16 @@ def _mint_fifo_ticket(
             | getattr(os, "O_NOFOLLOW", 0)
             | getattr(os, "O_NONBLOCK", 0)
         )
-        ticket_fd = os.open(ticket_path, flags, 0o600)
+        ticket_fd = os.open(tmp_path, flags, 0o600)
+        ticket_path = tmp_path
         os.set_inheritable(ticket_fd, False)
         if not _is_safe_lock_fd(ticket_fd):
-            raise OSError(errno.EPERM, f"unsafe ticket file: {ticket_path}")
+            raise OSError(errno.EPERM, f"unsafe ticket file: {tmp_path}")
         fcntl.flock(ticket_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.rename(tmp_path, published_path)
+        ticket_path = published_path
         _write_queue_seq(queue_fd, next_seq)
-        result = (ticket_fd, next_seq, ticket_name, ticket_path)
+        result = (ticket_fd, next_seq, ticket_name, published_path)
         ticket_fd = None
         ticket_path = None
         return result
@@ -1749,10 +2076,20 @@ def _run_with_forwarded_signals(
                 f"(reparented to ppid={os.getppid()}) before starting cmd={cmd_summary!r}; aborting",
             )
 
+        launch_cmd = cmd
+        if release_signal is not None and os.name == "posix":
+            # 在 exec 外层 cargo 之前原子导出自身 PID，使交接信号严格绑定外层 cargo 进程身份。
+            launch_cmd = [
+                "/bin/sh",
+                "-c",
+                f'export {LOCK_CARGO_PID_ENV}="$$"; exec "$@"',
+                "areal-cargo-exec",
+                *cmd,
+            ]
         popen_kwargs: dict[str, object] = {"env": env}
         if os.name == "posix":
             popen_kwargs["start_new_session"] = True
-        proc = subprocess.Popen(cmd, **popen_kwargs)
+        proc = subprocess.Popen(launch_cmd, **popen_kwargs)
         if on_child_started is not None:
             on_child_started(proc.pid)
         started = time.monotonic()
@@ -1767,7 +2104,9 @@ def _run_with_forwarded_signals(
                     not slot_released_early
                     and release_signal is not None
                     and on_release_signal is not None
-                    and _is_release_signal_ready(release_signal[0], release_signal[1])
+                    and _is_release_signal_ready(
+                        release_signal[0], release_signal[1], expected_pid=proc.pid
+                    )
                 ):
                     on_release_signal()
                     slot_released_early = True
@@ -1905,54 +2244,54 @@ def _run_locked_command(
                     LOCK_HELD_PID_ENV: str(os.getpid()),
                 }
                 child_env.pop(CARGO_SHIM_ACTIVE_ENV, None)
-                for key in (
-                    LOCK_RELEASE_FILE_ENV,
-                    LOCK_RELEASE_TOKEN_ENV,
-                    LOCK_NEXT_RUNNER_ENV,
-                    LOCK_RUNNER_ENV_VAR_ENV,
-                ):
-                    child_env.pop(key, None)
+                _strip_handoff_env_and_restore_runner(child_env)
                 if slot_index is not None:
                     child_env[LOCK_HELD_SLOT_ENV] = str(slot_index)
 
                 handoff_dir: str | None = None
                 release_signal: tuple[str, str] | None = None
+                caller_cwd = Path(os.getcwd())
                 runner_var = (
-                    resolve_test_compile_handoff_runner_env(cmd, lock_exec=lock_exec, env=child_env)
+                    resolve_test_compile_handoff_runner_env(
+                        cmd, lock_exec=lock_exec, env=child_env, cwd=caller_cwd
+                    )
                     if slot_index is not None
                     else None
                 )
                 if runner_var is not None:
-                    try:
-                        handoff_dir = tempfile.mkdtemp(prefix="areal-build-handoff-")
-                        release_file = os.path.join(handoff_dir, "compile-done.token")
-                        release_token = uuid.uuid4().hex
-                        handoff_script = os.fspath(TEST_RUNNER_HANDOFF_SCRIPT)
-                        existing_runner = (child_env.get(runner_var) or "").strip()
-                        if existing_runner:
-                            is_self_runner = existing_runner == handoff_script
-                            if not is_self_runner and not any(
-                                ch.isspace() for ch in existing_runner
+                    orig_runner_present = runner_var in child_env
+                    orig_runner_raw = child_env.get(runner_var)
+                    runner_ok, next_runner_exe, next_runner_args = _parse_and_resolve_next_runner(
+                        orig_runner_raw,
+                        cwd=caller_cwd,
+                        runner_script=TEST_RUNNER_HANDOFF_SCRIPT,
+                    )
+                    if runner_ok:
+                        try:
+                            handoff_dir = tempfile.mkdtemp(prefix="areal-build-handoff-")
+                            release_file = os.path.join(handoff_dir, "compile-done.token")
+                            release_token = uuid.uuid4().hex
+                            handoff_script = os.fspath(TEST_RUNNER_HANDOFF_SCRIPT)
+                            if orig_runner_present and not (
+                                orig_runner_raw is not None
+                                and _is_handoff_runner_value(orig_runner_raw)
                             ):
-                                try:
-                                    is_self_runner = (
-                                        Path(existing_runner).resolve()
-                                        == TEST_RUNNER_HANDOFF_SCRIPT.resolve()
-                                    )
-                                except OSError:
-                                    is_self_runner = False
-                            if not is_self_runner:
-                                child_env[LOCK_NEXT_RUNNER_ENV] = existing_runner
-                        child_env[LOCK_RELEASE_FILE_ENV] = release_file
-                        child_env[LOCK_RELEASE_TOKEN_ENV] = release_token
-                        child_env[LOCK_RUNNER_ENV_VAR_ENV] = runner_var
-                        child_env[runner_var] = handoff_script
-                        release_signal = (release_file, release_token)
-                    except OSError:
-                        if handoff_dir is not None:
-                            shutil.rmtree(handoff_dir, ignore_errors=True)
-                            handoff_dir = None
-                        release_signal = None
+                                child_env[LOCK_ORIG_RUNNER_SET_ENV] = "1"
+                                child_env[LOCK_ORIG_RUNNER_ENV] = orig_runner_raw or ""
+                            if next_runner_exe:
+                                child_env[LOCK_NEXT_RUNNER_EXE_ENV] = next_runner_exe
+                                if next_runner_args:
+                                    child_env[LOCK_NEXT_RUNNER_ARGS_ENV] = next_runner_args
+                            child_env[LOCK_RELEASE_FILE_ENV] = release_file
+                            child_env[LOCK_RELEASE_TOKEN_ENV] = release_token
+                            child_env[LOCK_RUNNER_ENV_VAR_ENV] = runner_var
+                            child_env[runner_var] = handoff_script
+                            release_signal = (release_file, release_token)
+                        except OSError:
+                            if handoff_dir is not None:
+                                shutil.rmtree(handoff_dir, ignore_errors=True)
+                                handoff_dir = None
+                            release_signal = None
 
                 try:
                     returncode, teardown_message = _run_with_forwarded_signals(
@@ -2001,6 +2340,7 @@ def main(argv: list[str] | None = None) -> int:
         if not decision.use_lock:
             if decision.reason == "reentrant":
                 os.environ[LOCK_HELD_ENV] = "1"
+            _strip_handoff_env_and_restore_runner(os.environ)
             os.environ.pop(CARGO_SHIM_ACTIVE_ENV, None)
             os.execvp(rest[0], rest)
         return _run_locked_command(rest, lock_exec=True, emit_policy_diagnostic=False)
@@ -2010,6 +2350,7 @@ def main(argv: list[str] | None = None) -> int:
         _write_stderr("local-cargo: cargo not found on PATH")
         return 127
     if is_non_compiling_cargo_invocation(args):
+        _strip_handoff_env_and_restore_runner(os.environ)
         os.environ.pop(CARGO_SHIM_ACTIVE_ENV, None)
         os.execvp(cargo, [cargo, *args])
     _load_desktop_schemas().configure_local_sccache(ROOT)
@@ -2017,6 +2358,7 @@ def main(argv: list[str] | None = None) -> int:
     if decision.diagnostic:
         _write_stderr(decision.diagnostic)
     if not decision.use_lock:
+        _strip_handoff_env_and_restore_runner(os.environ)
         os.environ.pop(CARGO_SHIM_ACTIVE_ENV, None)
         os.execvp(cargo, [cargo, *args])
     return _run_locked_command([cargo, *args], lock_exec=False, emit_policy_diagnostic=False)

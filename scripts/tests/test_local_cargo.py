@@ -2550,14 +2550,25 @@ time.sleep(0.06)
         host_var = mod._cargo_runner_env_var(host_target)
         self.assertIsNotNone(host_var)
 
-        self.assertEqual(
-            mod.resolve_test_compile_handoff_runner_env(
-                ["cargo", "test", "-p", "areal-host"], env={}
-            ),
-            host_var,
-        )
-        self.assertEqual(
-            mod.resolve_test_compile_handoff_runner_env(
+        clean_cwd = self.tmp / "clean-ws"
+        clean_cwd.mkdir()
+        clean_cargo_home = self.tmp / "clean-cargo-home"
+        clean_cargo_home.mkdir()
+        clean_env = {"CARGO_HOME": str(clean_cargo_home)}
+
+        for eligible_cmd, extra_env, expected_var in (
+            (["cargo", "test", "-p", "areal-host", "--lib"], {}, host_var),
+            (["cargo", "test", "--tests"], {}, host_var),
+            (["cargo", "test", "--test", "concurrency"], {}, host_var),
+            (["cargo", "test", "--test=concurrency"], {}, host_var),
+            (["cargo", "test", "--bins"], {}, host_var),
+            (["cargo", "test", "--bin", "areal"], {}, host_var),
+            (["cargo", "test", "--examples"], {}, host_var),
+            (["cargo", "test", "--example", "demo"], {}, host_var),
+            (["cargo", "test", "--benches"], {}, host_var),
+            (["cargo", "test", "--bench", "perf"], {}, host_var),
+            (["cargo", "test", "--all-targets"], {}, host_var),
+            (
                 [
                     "cargo",
                     "+stable",
@@ -2565,45 +2576,66 @@ time.sleep(0.06)
                     "test",
                     "-p",
                     "areal-host",
+                    "--lib",
                     "--",
                     "--doc",
                     "--no-run",
                 ],
-                env={},
+                {},
+                host_var,
             ),
-            host_var,
-        )
-        self.assertEqual(
-            mod.resolve_test_compile_handoff_runner_env(
-                ["cargo", "test", "--target", "x86_64-unknown-linux-gnu"], env={}
+            (
+                ["cargo", "test", "--lib", "--target", "x86_64-unknown-linux-gnu"],
+                {},
+                "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER",
             ),
-            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER",
-        )
-        self.assertEqual(
-            mod.resolve_test_compile_handoff_runner_env(
-                ["cargo", "test"], env={"CARGO_BUILD_TARGET": "aarch64-apple-darwin"}
+            (
+                ["cargo", "test", "--lib"],
+                {"CARGO_BUILD_TARGET": "aarch64-apple-darwin"},
+                "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER",
             ),
-            "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER",
-        )
+            (
+                ["cargo", "test", "--lib", "--config", "net.offline=true"],
+                {},
+                host_var,
+            ),
+        ):
+            with self.subTest(eligible_cmd=eligible_cmd, extra_env=extra_env):
+                self.assertEqual(
+                    mod.resolve_test_compile_handoff_runner_env(
+                        eligible_cmd, env={**clean_env, **extra_env}, cwd=clean_cwd
+                    ),
+                    expected_var,
+                )
 
         # Ineligible / unsafe invocations must never enable early compile-slot release.
         for cmd, extra_env, lock_exec in (
+            (["cargo", "test"], {}, False),
+            (["cargo", "test", "-p", "areal-host"], {}, False),
+            (["cargo", "test", "--workspace"], {}, False),
+            (["cargo", "test", "--", "--lib"], {}, False),
+            (["cargo", "test", "-p", "--lib"], {}, False),
             (["cargo", "test", "--no-run"], {}, False),
+            (["cargo", "test", "--lib", "--no-run"], {}, False),
             (["cargo", "test", "-p", "areal-host", "--no-run"], {}, False),
             (["cargo", "test", "--doc"], {}, False),
+            (["cargo", "test", "--lib", "--doc"], {}, False),
+            (["cargo", "test", "--test", "--doc"], {}, False),
             (["cargo", "test", "-p", "areal-host", "--doc"], {}, False),
-            (["cargo", "test", "--help"], {}, False),
+            (["cargo", "test", "--lib", "--help"], {}, False),
+            (["cargo", "-C", str(clean_cwd), "test", "--lib"], {}, False),
             (["cargo", "build"], {}, False),
             (["cargo", "check", "-p", "areal-host"], {}, False),
             (["cargo", "clippy"], {}, False),
             (["cargo", "run"], {}, False),
-            (["nsh-cargo", "test"], {}, False),
-            (["cargo", "test"], {}, True),
-            (["cargo", "test"], {"AREAL_BUILD_LOCK_HOLD_THROUGH_TESTS": "1"}, False),
+            (["nsh-cargo", "test", "--lib"], {}, False),
+            (["cargo", "test", "--lib"], {}, True),
+            (["cargo", "test", "--lib"], {"AREAL_BUILD_LOCK_HOLD_THROUGH_TESTS": "1"}, False),
             (
                 [
                     "cargo",
                     "test",
+                    "--lib",
                     "--target",
                     "aarch64-apple-darwin",
                     "--target",
@@ -2612,20 +2644,101 @@ time.sleep(0.06)
                 {},
                 False,
             ),
+            # --config runner or unparseable --config always disables handoff (even if env runner set).
+            (
+                [
+                    "cargo",
+                    "--config",
+                    f'target.{host_target}.runner="/bin/true"',
+                    "test",
+                    "--lib",
+                ],
+                {host_var: "/bin/echo"},
+                False,
+            ),
+            (
+                [
+                    "cargo",
+                    "test",
+                    "--lib",
+                    '--config=target."cfg(all())".runner=["/bin/true"]',
+                ],
+                {},
+                False,
+            ),
+            (
+                ["cargo", "test", "--lib", "--config", "not-a-valid-file-or-toml"],
+                {},
+                False,
+            ),
+            (
+                ["cargo", "test", "--lib", "--config", 'build.target="wasm32-unknown-unknown"'],
+                {},
+                False,
+            ),
+            # Non-lossless runner strings (quotes, backslashes, tabs/newlines) bail out of handoff.
+            (["cargo", "test", "--lib"], {host_var: '"/tmp/my runner" --flag'}, False),
+            (["cargo", "test", "--lib"], {host_var: "./runner 'a b'"}, False),
+            (["cargo", "test", "--lib"], {host_var: "./runner\\ --flag"}, False),
+            (["cargo", "test", "--lib"], {host_var: "./runner\t--flag"}, False),
+            (["cargo", "test", "--lib"], {host_var: "./runner\n--flag"}, False),
         ):
             with self.subTest(cmd=cmd, extra_env=extra_env, lock_exec=lock_exec):
                 self.assertIsNone(
                     mod.resolve_test_compile_handoff_runner_env(
-                        cmd, lock_exec=lock_exec, env=extra_env
+                        cmd,
+                        lock_exec=lock_exec,
+                        env={**clean_env, **extra_env},
+                        cwd=clean_cwd,
                     )
                 )
+
+        # Cargo config files in ancestor dirs or $CARGO_HOME with a runner or invalid TOML disable handoff.
+        ancestor_ws = self.tmp / "ancestor-cfg" / "sub" / "pkg"
+        ancestor_ws.mkdir(parents=True)
+        ancestor_cfg = self.tmp / "ancestor-cfg" / ".cargo" / "config"
+        ancestor_cfg.parent.mkdir(parents=True)
+        ancestor_cfg.write_text(
+            f'[target.{host_target}]\nrunner = "/bin/false"\n', encoding="utf-8"
+        )
+        self.assertIsNone(
+            mod.resolve_test_compile_handoff_runner_env(
+                ["cargo", "test", "--lib"], env=clean_env, cwd=ancestor_ws
+            )
+        )
+        # When explicit env runner overrides TOML runner, handoff remains eligible.
+        self.assertEqual(
+            mod.resolve_test_compile_handoff_runner_env(
+                ["cargo", "test", "--lib"],
+                env={**clean_env, host_var: "./runner"},
+                cwd=ancestor_ws,
+            ),
+            host_var,
+        )
+        # Unparseable TOML fails closed.
+        ancestor_cfg.write_text("[[[not valid toml", encoding="utf-8")
+        self.assertIsNone(
+            mod.resolve_test_compile_handoff_runner_env(
+                ["cargo", "test", "--lib"], env=clean_env, cwd=ancestor_ws
+            )
+        )
+        # [build].target without explicit --target or CARGO_BUILD_TARGET fails closed.
+        ancestor_cfg.write_text('[build]\ntarget = "wasm32-unknown-unknown"\n', encoding="utf-8")
+        self.assertIsNone(
+            mod.resolve_test_compile_handoff_runner_env(
+                ["cargo", "test", "--lib"], env=clean_env, cwd=ancestor_ws
+            )
+        )
 
         # Runner script path containing whitespace fails closed.
         spaced_dir = self.tmp / "dir with space"
         spaced_runner = _write_executable(spaced_dir / "runner.sh", '#!/bin/sh\nexec "$@"\n')
         self.assertIsNone(
             mod.resolve_test_compile_handoff_runner_env(
-                ["cargo", "test"], env={}, runner_script=spaced_runner
+                ["cargo", "test", "--lib"],
+                env=clean_env,
+                runner_script=spaced_runner,
+                cwd=clean_cwd,
             )
         )
 
@@ -2701,16 +2814,20 @@ raise SystemExit(0)
 """,
         )
 
+        isolated_cargo_home = self.tmp / "handoff-cargo-home"
+        isolated_cargo_home.mkdir()
         base_env = self._base_env(
             PATH=f"{handoff_bin_dir}:/usr/bin:/bin",
+            CARGO_HOME=str(isolated_cargo_home),
             AREAL_BUILD_SLOTS="1",
             **{host_var: str(next_runner)},
         )
 
         # 1) Slot stays held during compile, releases as soon as test binary runs, and chains next_runner cleanly.
         test_proc = subprocess.Popen(
-            [sys.executable, str(LOCAL_CARGO), "test", "-p", "areal-host"],
+            [sys.executable, str(LOCAL_CARGO), "test", "-p", "areal-host", "--lib"],
             env=base_env,
+            cwd=str(self.tmp),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -2771,8 +2888,9 @@ raise SystemExit(0)
             "TEST_SPAWN_GRANDCHILD": "1",
         }
         hung_test = subprocess.Popen(
-            [sys.executable, str(LOCAL_CARGO), "test", "-p", "areal-host"],
+            [sys.executable, str(LOCAL_CARGO), "test", "-p", "areal-host", "--lib"],
             env=timeout_env,
+            cwd=str(self.tmp),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -2810,8 +2928,9 @@ raise SystemExit(0)
         }
         no_next_runner_env.pop(host_var, None)
         sig_test = subprocess.Popen(
-            [sys.executable, str(LOCAL_CARGO), "test", "-p", "areal-host"],
+            [sys.executable, str(LOCAL_CARGO), "test", "-p", "areal-host", "--lib"],
             env=no_next_runner_env,
+            cwd=str(self.tmp),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -2840,13 +2959,15 @@ raise SystemExit(0)
             mod._pid_alive(sig_gc_pid), f"grandchild pid {sig_gc_pid} survived SIGTERM"
         )
 
-        # 4) --no-run and --doc must NOT enable handoff or inject AREAL_BUILD_LOCK_RELEASE_FILE.
-        for flag in ("--no-run", "--doc"):
-            with self.subTest(flag=flag):
+        # 4) --no-run, --doc, and default mixed `cargo test` must NOT enable handoff.
+        test_release.write_text("1", encoding="utf-8")
+        for extra_args in (["--no-run"], ["--doc"], []):
+            with self.subTest(extra_args=extra_args):
                 compile_started.unlink(missing_ok=True)
                 res_guarded = subprocess.run(
-                    [sys.executable, str(LOCAL_CARGO), "test", flag],
+                    [sys.executable, str(LOCAL_CARGO), "test", *extra_args],
                     env=base_env,
+                    cwd=str(self.tmp),
                     capture_output=True,
                     text=True,
                     timeout=5,
@@ -2854,6 +2975,542 @@ raise SystemExit(0)
                 )
                 self.assertEqual(res_guarded.returncode, 0, res_guarded.stderr)
                 self.assertEqual(compile_started.read_text(encoding="utf-8"), "")
+
+    def _real_cargo_env(self, cargo_home: Path, **extra: str) -> dict[str, str]:
+        path_val = os.environ.get("PATH", "/usr/bin:/bin")
+        # huacnlee/cargo fork ignores isolated target overrides and can SIGKILL ad-hoc binaries
+        # under redirected CARGO_HOME on macOS arm64; prefer stock toolchain Cargo when present.
+        try:
+            ver = subprocess.run(
+                ["cargo", "--version"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            if "huacnlee" in (ver.stdout + ver.stderr):
+                stock = subprocess.run(
+                    ["rustup", "which", "cargo"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                if stock.returncode == 0 and stock.stdout.strip():
+                    stock_dir = str(Path(stock.stdout.strip()).parent)
+                    path_val = f"{stock_dir}{os.pathsep}{path_val}"
+        except OSError:
+            pass
+        env = {
+            "PATH": path_val,
+            "HOME": os.environ.get("HOME", str(self.tmp)),
+            "CARGO_HOME": str(cargo_home),
+            "AREAL_DISABLE_SCCACHE": "1",
+            "AREAL_BUILD_LOCK_PREFIX": self.lock_prefix,
+            "AREAL_BUILD_SLOTS": "1",
+            "CI": "",
+            "GITHUB_ACTIONS": "",
+        }
+        for key in ("RUSTUP_HOME", "TMPDIR", "SDKROOT", "DEVELOPER_DIR", "CC", "CXX"):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        env.update(extra)
+        return env
+
+    def test_p1_1_ticket_minting_concurrent_status_interleaving_never_unlocks(self):
+        """P1-1: 并发 --status 探测无法抢锁未发布票据，等待者绝不降级无锁进入。"""
+        slot0_path = f"{self.lock_prefix}.0"
+        slot0_fd = os.open(slot0_path, os.O_CREAT | os.O_RDWR, 0o600)
+        self.addCleanup(os.close, slot0_fd)
+        fcntl.flock(slot0_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.addCleanup(lambda: fcntl.flock(slot0_fd, fcntl.LOCK_UN))
+
+        paused_marker = self.tmp / "p1-1-paused"
+        resume_marker = self.tmp / "p1-1-resume"
+        entered_marker = self.tmp / "p1-1-entered"
+        tickets_dir = Path(f"{self.lock_prefix}.tickets")
+
+        # 与盲审复现一致：用 sys.settrace 在 _mint_fifo_ticket 调用 flock 前暂停，
+        # 期间并发运行真实 --status --json，确认其无法看到或抢锁临时票据。
+        entered_code = (
+            f"import pathlib; pathlib.Path({str(entered_marker)!r})"
+            ".write_text('entered', encoding='utf-8')"
+        )
+        traced_driver = self.tmp / "p1_1_traced_waiter.py"
+        traced_driver.write_text(
+            f"""import importlib.util, linecache, pathlib, sys, time
+
+spec = importlib.util.spec_from_file_location("local_cargo_traced", {str(LOCAL_CARGO)!r})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+paused = pathlib.Path({str(paused_marker)!r})
+resume = pathlib.Path({str(resume_marker)!r})
+did_pause = False
+
+def tracer(frame, event, arg):
+    global did_pause
+    if (
+        not did_pause
+        and event == "line"
+        and frame.f_code.co_name == "_mint_fifo_ticket"
+    ):
+        src = linecache.getline(frame.f_code.co_filename, frame.f_lineno)
+        if "fcntl.flock(ticket_fd" in src:
+            did_pause = True
+            paused.write_text(str(frame.f_lineno), encoding="utf-8")
+            while not resume.exists():
+                time.sleep(0.01)
+    return tracer
+
+sys.settrace(tracer)
+try:
+    rc = mod.main([
+        "--lock-exec",
+        "--",
+        sys.executable,
+        "-c",
+        {entered_code!r},
+    ])
+finally:
+    sys.settrace(None)
+raise SystemExit(rc)
+""",
+            encoding="utf-8",
+        )
+
+        waiter = subprocess.Popen(
+            [sys.executable, str(traced_driver)],
+            env=self._base_env(AREAL_BUILD_SLOTS="1"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(lambda: waiter.kill() if waiter.poll() is None else None)
+        self._wait_for_file(paused_marker, timeout_s=5.0)
+
+        # 票据已创建但尚未 flock/rename：目录内只有扫描器忽略的临时文件，--status 不可见也不抢锁。
+        self.assertEqual(list(tickets_dir.glob("*.ticket")), [])
+        self.assertTrue(list(tickets_dir.glob(".tmp-*.ticket.part")))
+
+        status_before = subprocess.run(
+            [sys.executable, str(LOCAL_CARGO), "--status", "--json"],
+            env=self._base_env(AREAL_BUILD_SLOTS="1"),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(status_before.returncode, 0, status_before.stderr)
+        payload_before = json.loads(status_before.stdout)
+        self.assertEqual(payload_before["active_count"], 1)
+        self.assertEqual(payload_before["queued_waiters"], 0)
+
+        # 恢复等待者，但仍持有 slot 0：必须完成 flock + 原子发布，绝不降级无锁进入。
+        resume_marker.write_text("go", encoding="utf-8")
+        self._wait_for_ticket_count(tickets_dir, 1, timeout_s=5.0)
+        time.sleep(0.15)
+        self.assertIsNone(waiter.poll(), "waiter must remain blocked while slot 0 is held")
+        self.assertFalse(entered_marker.exists())
+
+        status_after = subprocess.run(
+            [sys.executable, str(LOCAL_CARGO), "--status", "--json"],
+            env=self._base_env(AREAL_BUILD_SLOTS="1"),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(status_after.returncode, 0, status_after.stderr)
+        payload_after = json.loads(status_after.stdout)
+        self.assertEqual(payload_after["active_count"], 1)
+        self.assertEqual(payload_after["queued_waiters"], 1)
+
+        # 释放 slot 0 后等待者正常进入并完成，且无 build semaphore unavailable 降级告警。
+        fcntl.flock(slot0_fd, fcntl.LOCK_UN)
+        _, stderr = waiter.communicate(timeout=5)
+        self.assertEqual(waiter.returncode, 0, stderr)
+        self.assertTrue(entered_marker.exists())
+        self.assertNotIn("build semaphore unavailable", stderr)
+        self.assertNotIn("continuing unlocked", stderr)
+
+    def test_p1_2_real_cargo_toml_and_cli_config_runner_not_shadowed(self):
+        """P1-2: 真实离线 Cargo 的 .cargo/config.toml、$CARGO_HOME/config.toml 与 --config runner 绝不被静默覆盖。"""
+        mod = _load_local_cargo()
+        host_target = mod._default_host_cargo_target()
+        host_var = mod._cargo_runner_env_var(host_target)
+        self.assertIsNotNone(host_target)
+        self.assertIsNotNone(host_var)
+
+        proj = self.tmp / "p1-2-toml-runner"
+        (proj / "src").mkdir(parents=True)
+        (proj / "Cargo.toml").write_text(
+            '[package]\nname = "toml-probe"\nversion = "0.1.0"\nedition = "2021"\n',
+            encoding="utf-8",
+        )
+        (proj / "src" / "lib.rs").write_text(
+            "#[test]\nfn passes() { assert_eq!(2 + 2, 4); }\n",
+            encoding="utf-8",
+        )
+
+        mandatory_runner = _write_executable(
+            self.tmp / "mandatory-runner.sh",
+            '#!/bin/sh\necho "mandatory-runner-used" >&2\nexit 42\n',
+        )
+        cargo_home = self.tmp / "p1-2-cargo-home"
+        cargo_home.mkdir()
+        env = self._real_cargo_env(cargo_home)
+
+        # 1) 项目 .cargo/config.toml 的 [target.<host_triple>].runner 必须生效并退出 42。
+        proj_cfg = proj / ".cargo" / "config.toml"
+        proj_cfg.parent.mkdir(parents=True)
+        proj_cfg.write_text(
+            f'[target.{host_target}]\nrunner = "{mandatory_runner}"\n',
+            encoding="utf-8",
+        )
+        res_proj = subprocess.run(
+            [sys.executable, str(LOCAL_CARGO), "test", "--offline", "--lib"],
+            env=env,
+            cwd=str(proj),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(res_proj.returncode, 42, res_proj.stdout + res_proj.stderr)
+        self.assertIn("mandatory-runner-used", res_proj.stderr)
+
+        # 2) $CARGO_HOME/config.toml 的 [target.'cfg(all())'].runner 同样必须生效。
+        proj_cfg.unlink()
+        (cargo_home / "config.toml").write_text(
+            f"[target.'cfg(all())']\nrunner = [\"{mandatory_runner}\"]\n",
+            encoding="utf-8",
+        )
+        res_home = subprocess.run(
+            [sys.executable, str(LOCAL_CARGO), "test", "--offline", "--lib"],
+            env=env,
+            cwd=str(proj),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(res_home.returncode, 42, res_home.stdout + res_home.stderr)
+        self.assertIn("mandatory-runner-used", res_home.stderr)
+
+        # 3) --config runner 优先级高于环境变量 runner，即便 env 已设 runner 也必须生效并退出 42。
+        (cargo_home / "config.toml").unlink()
+        passthrough_runner = _write_executable(
+            self.tmp / "passthrough-runner.sh",
+            '#!/bin/sh\nexec "$@"\n',
+        )
+        res_cli = subprocess.run(
+            [
+                sys.executable,
+                str(LOCAL_CARGO),
+                "test",
+                "--offline",
+                "--lib",
+                "--config",
+                f'target.{host_target}.runner="{mandatory_runner}"',
+            ],
+            env={**env, host_var: str(passthrough_runner)},
+            cwd=str(proj),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(res_cli.returncode, 42, res_cli.stdout + res_cli.stderr)
+        self.assertIn("mandatory-runner-used", res_cli.stderr)
+
+    def test_p1_3_real_cargo_relative_runner_anchored_to_caller_cwd_in_workspace_member(self):
+        """P1-3: workspace 根的相对路径 ./runner 在 -p member --lib 下锚定调用目录执行并原样恢复环境变量。"""
+        mod = _load_local_cargo()
+        host_target = mod._default_host_cargo_target()
+        host_var = mod._cargo_runner_env_var(host_target)
+        self.assertIsNotNone(host_target)
+        self.assertIsNotNone(host_var)
+
+        ws = self.tmp / "p1-3 ws with space"
+        member = ws / "member"
+        (member / "src").mkdir(parents=True)
+        (ws / "Cargo.toml").write_text(
+            '[workspace]\nmembers = ["member"]\nresolver = "2"\n',
+            encoding="utf-8",
+        )
+        (member / "Cargo.toml").write_text(
+            '[package]\nname = "member"\nversion = "0.1.0"\nedition = "2021"\n',
+            encoding="utf-8",
+        )
+        test_ran_marker = self.tmp / "p1-3-test-ran"
+        (member / "src" / "lib.rs").write_text(
+            f"""#[test]
+fn member_unit_test() {{
+    let runner_env = std::env::var({json.dumps(host_var)}).unwrap_or_default();
+    assert_eq!(runner_env, "./runner --marker-arg");
+    assert!(std::env::var("AREAL_BUILD_LOCK_RELEASE_FILE").is_err());
+    assert!(std::env::var("AREAL_BUILD_LOCK_CARGO_PID").is_err());
+    std::fs::write({json.dumps(str(test_ran_marker))}, runner_env).unwrap();
+}}
+""",
+            encoding="utf-8",
+        )
+
+        runner_log = self.tmp / "p1-3-runner.log"
+        # 根 runner：检查收到的参数与原始环境变量，记录标记后 exec 测试二进制。
+        _write_executable(
+            ws / "runner",
+            f"""#!/bin/sh
+set -eu
+flag="$1"
+shift
+printf 'from-root-runner flag=%s env=%s\\n' "$flag" "${{{host_var}:-}}" >> {str(runner_log)!r}
+exec "$@"
+""",
+        )
+        # 诱饵 member/runner：若错误按 member cwd 解析会静默退出 0 跳过单测。
+        _write_executable(
+            member / "runner",
+            f"""#!/bin/sh
+printf 'from-member-runner\\n' >> {str(runner_log)!r}
+exit 0
+""",
+        )
+
+        cargo_home = self.tmp / "p1-3-cargo-home"
+        cargo_home.mkdir()
+        env = self._real_cargo_env(cargo_home, **{host_var: "./runner --marker-arg"})
+        res = subprocess.run(
+            [sys.executable, str(LOCAL_CARGO), "test", "--offline", "-p", "member", "--lib"],
+            env=env,
+            cwd=str(ws),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertTrue(test_ran_marker.exists(), "member unit test must actually execute")
+        self.assertEqual(test_ran_marker.read_text(encoding="utf-8"), "./runner --marker-arg")
+        log_text = runner_log.read_text(encoding="utf-8")
+        self.assertIn("from-root-runner flag=--marker-arg env=./runner --marker-arg", log_text)
+        self.assertNotIn("from-member-runner", log_text)
+
+    def test_p1_4_real_cargo_nested_build_rs_never_releases_outer_slot(self):
+        """P1-4: build.rs 经 local-cargo.py 或直接经 $CARGO 跑嵌套 cargo test 均不得提前释放外层编译槽。"""
+        ws = self.tmp / "p1-4-nested-build"
+        tool = ws / "tool"
+        (ws / "src").mkdir(parents=True)
+        (tool / "src").mkdir(parents=True)
+
+        (tool / "Cargo.toml").write_text(
+            '[package]\nname = "tool"\nversion = "0.1.0"\nedition = "2021"\n',
+            encoding="utf-8",
+        )
+        (tool / "src" / "lib.rs").write_text(
+            "#[test]\nfn inner_ok() { assert_eq!(1 + 1, 2); }\n",
+            encoding="utf-8",
+        )
+
+        probe_out = self.tmp / "p1-4-build-rs-status.json"
+        outer_test_status = self.tmp / "p1-4-outer-test-status.json"
+        (ws / "Cargo.toml").write_text(
+            '[package]\nname = "outer"\nversion = "0.1.0"\nedition = "2021"\n',
+            encoding="utf-8",
+        )
+        (ws / "build.rs").write_text(
+            f"""use std::process::Command;
+use std::thread;
+use std::time::Duration;
+
+fn main() {{
+    println!("cargo:rerun-if-env-changed=P1_4_MODE");
+    let mode = std::env::var("P1_4_MODE").unwrap();
+    let status = if mode == "reentrant" {{
+        Command::new({json.dumps(sys.executable)})
+            .args([
+                {json.dumps(str(LOCAL_CARGO))},
+                "test",
+                "--offline",
+                "--lib",
+                "--manifest-path",
+                {json.dumps(str(tool / "Cargo.toml"))},
+                "--target-dir",
+                {json.dumps(str(tool / "target-reentrant"))},
+            ])
+            .status()
+            .expect("spawn inner local-cargo")
+    }} else {{
+        let cargo = std::env::var("CARGO").expect("CARGO env");
+        Command::new(cargo)
+            .args([
+                "test",
+                "--offline",
+                "--lib",
+                "--manifest-path",
+                {json.dumps(str(tool / "Cargo.toml"))},
+                "--target-dir",
+                {json.dumps(str(tool / "target-direct"))},
+            ])
+            .status()
+            .expect("spawn inner direct cargo")
+    }};
+    assert!(status.success(), "inner cargo test failed in mode={{mode}}");
+    thread::sleep(Duration::from_millis(200));
+    let out = Command::new({json.dumps(sys.executable)})
+        .args([{json.dumps(str(LOCAL_CARGO))}, "--status", "--json"])
+        .output()
+        .expect("run status");
+    assert!(out.status.success());
+    std::fs::write({json.dumps(str(probe_out))}, &out.stdout).unwrap();
+}}
+""",
+            encoding="utf-8",
+        )
+        (ws / "src" / "lib.rs").write_text(
+            f"""#[test]
+fn outer_test_observes_slot_released() {{
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let out = std::process::Command::new({json.dumps(sys.executable)})
+        .args([{json.dumps(str(LOCAL_CARGO))}, "--status", "--json"])
+        .output()
+        .expect("run status");
+    assert!(out.status.success());
+    std::fs::write({json.dumps(str(outer_test_status))}, &out.stdout).unwrap();
+}}
+""",
+            encoding="utf-8",
+        )
+
+        cargo_home = self.tmp / "p1-4-cargo-home"
+        cargo_home.mkdir()
+
+        for mode in ("reentrant", "direct"):
+            with self.subTest(mode=mode):
+                probe_out.unlink(missing_ok=True)
+                outer_test_status.unlink(missing_ok=True)
+                env = self._real_cargo_env(cargo_home, P1_4_MODE=mode)
+                res = subprocess.run(
+                    [sys.executable, str(LOCAL_CARGO), "test", "--offline", "--lib"],
+                    env=env,
+                    cwd=str(ws),
+                    capture_output=True,
+                    text=True,
+                    timeout=90,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                build_status = json.loads(probe_out.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    build_status["active_count"],
+                    1,
+                    f"outer compile slot was prematurely released inside build.rs ({mode})",
+                )
+                # 外层测试二进制真正启动后，编译槽仍应正常提前释放。
+                test_status = json.loads(outer_test_status.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    test_status["active_count"],
+                    0,
+                    f"outer compile slot did not release for outer test binary ({mode})",
+                )
+
+    def test_p1_5_real_cargo_mixed_doctest_holds_slot_while_explicit_lib_releases(self):
+        """P1-5: 默认混合 cargo test / -p probe / --doc 在 rustdoc --test 编译期间保持持槽；显式 --lib 正常提前放槽。"""
+        proj = self.tmp / "p1-5-doctest-probe"
+        (proj / "src").mkdir(parents=True)
+        (proj / "Cargo.toml").write_text(
+            '[package]\nname = "probe"\nversion = "0.1.0"\nedition = "2021"\n',
+            encoding="utf-8",
+        )
+        unit_status_file = self.tmp / "p1-5-unit-status.json"
+        (proj / "src" / "lib.rs").write_text(
+            f"""/// Adds two integers.
+///
+/// ```
+/// assert_eq!(probe::add(1, 2), 3);
+/// ```
+pub fn add(a: i32, b: i32) -> i32 {{
+    a + b
+}}
+
+#[test]
+fn unit_passes() {{
+    assert_eq!(add(2, 3), 5);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let out = std::process::Command::new({json.dumps(sys.executable)})
+        .args([{json.dumps(str(LOCAL_CARGO))}, "--status", "--json"])
+        .output()
+        .expect("run status");
+    assert!(out.status.success());
+    std::fs::write({json.dumps(str(unit_status_file))}, &out.stdout).unwrap();
+}}
+""",
+            encoding="utf-8",
+        )
+
+        rustdoc_status_file = self.tmp / "p1-5-rustdoc-status.json"
+        rustdoc_probe = _write_executable(
+            self.tmp / "probe-rustdoc.py",
+            f"""#!{sys.executable}
+import os, pathlib, shutil, subprocess, sys, time
+if "--test" in sys.argv[1:]:
+    time.sleep(0.2)
+    out = subprocess.check_output([{sys.executable!r}, {str(LOCAL_CARGO)!r}, "--status", "--json"])
+    pathlib.Path({str(rustdoc_status_file)!r}).write_bytes(out)
+real_rustdoc = shutil.which("rustdoc")
+assert real_rustdoc, "rustdoc not found on PATH"
+os.execv(real_rustdoc, [real_rustdoc, *sys.argv[1:]])
+""",
+        )
+
+        cargo_home = self.tmp / "p1-5-cargo-home"
+        cargo_home.mkdir()
+        env = self._real_cargo_env(cargo_home, RUSTDOC=str(rustdoc_probe))
+
+        for cargo_args in (
+            ["test", "--offline"],
+            ["test", "--offline", "-p", "probe"],
+            ["test", "--offline", "-p", "probe", "--doc"],
+        ):
+            with self.subTest(cargo_args=cargo_args):
+                rustdoc_status_file.unlink(missing_ok=True)
+                res = subprocess.run(
+                    [sys.executable, str(LOCAL_CARGO), *cargo_args],
+                    env=env,
+                    cwd=str(proj),
+                    capture_output=True,
+                    text=True,
+                    timeout=90,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertTrue(
+                    rustdoc_status_file.exists(), f"rustdoc --test did not run for {cargo_args}"
+                )
+                status = json.loads(rustdoc_status_file.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    status["active_count"],
+                    1,
+                    f"rustdoc --test compiled unlocked for {cargo_args}",
+                )
+
+        # 显式 --lib 不会触发 doctest，单测执行时编译槽已提前释放。
+        rustdoc_status_file.unlink(missing_ok=True)
+        unit_status_file.unlink(missing_ok=True)
+        res_lib = subprocess.run(
+            [sys.executable, str(LOCAL_CARGO), "test", "--offline", "-p", "probe", "--lib"],
+            env=env,
+            cwd=str(proj),
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+        self.assertEqual(res_lib.returncode, 0, res_lib.stdout + res_lib.stderr)
+        self.assertFalse(rustdoc_status_file.exists(), "--lib must not run rustdoc --test")
+        lib_status = json.loads(unit_status_file.read_text(encoding="utf-8"))
+        self.assertEqual(lib_status["active_count"], 0)
 
 
 if __name__ == "__main__":
