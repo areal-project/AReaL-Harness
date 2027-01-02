@@ -36,14 +36,9 @@ import {
   signal,
   type ViewRef,
 } from "nsh";
-import { Button as BaseButton, Input, ResizablePanel, ResizablePanelGroup, TitleBar } from "nsh/base";
+import { Button as BaseButton, Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Icon } from "nsh-icon";
 import {
-  Cloud,
-  Folder,
-  MoreHorizontal,
-  PanelLeft,
-  PanelRight,
   Settings,
   WifiOff,
 } from "nsh-icon-lucide";
@@ -53,22 +48,19 @@ import {
   AccordionPanel,
   AccordionTrigger,
   Button,
-  DropdownMenu,
-  DropdownMenuItem,
-  DropdownMenuShortcut,
   Empty,
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-  Tooltip,
 } from "nsh-longbridge";
 import { installActions, shellActions } from "./actions";
 import { commands } from "./commands";
 import { keyOf, type Anchor, type ChatActions, type WorkbenchHost, type Target } from "./contracts";
 import { WindowFocusGuard, type FocusRequest, type FocusToken } from "../shared/focusGuard";
 import { createDesktopChrome } from "./desktopChrome";
+import { WorkspaceTitleBar } from "./WorkspaceTitleBar";
 import {
   NotificationDispatcher,
   createHostNoticeGate,
@@ -177,7 +169,6 @@ import {
 import { listSchedules, scheduleDomain, watchScheduleDomain } from "../features/tasks/scheduleDomain";
 import { projectAutomations, scheduleRow, type NormalizedScheduleTask } from "../../client-ts/src/schedules/index.ts";
 import {
-  OverviewTitlebarTrigger,
   OverviewPanel,
   dismissOverviewState,
   filterContextualSchedules,
@@ -233,7 +224,6 @@ import {
   BREAKPOINTS,
   SIDEBAR_BACKDROP,
   SUBTLE_COLOR_TRANSITION,
-  TITLE_BAR_HEIGHT,
   iconClassFor,
   sidebarSurfaceTint,
   workspaceHeaderPaddingLeft,
@@ -3403,195 +3393,33 @@ export function AppShell(props: AppShellProps) {
           return (
             <View style={{ flex: 1 }}>
               {!props.demo ? (
-                <TitleBar
-                  testID="workspace.titlebar"
-            style={{
-              height: TITLE_BAR_HEIGHT,
-              borderBottomWidth: active() || draftTarget() ? 1 : 0,
-              borderColor: surfacePalette(colorScheme()).border,
-              backgroundColor: surfacePalette(colorScheme()).bg,
-              paddingLeft: workspaceHeaderPaddingLeft({
-                nativeTitleBar: true,
-                sidebarVisible: sidebarVisible(),
-                windowMode: windowState()?.mode,
-                titleBarLeftInset: titleBar()?.left,
-              }),
-              paddingRight: 12,
-              alignItems: "center",
-              gap: 8,
-            }}
-          >
-            <View
-              style={{
-                flex: 1,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 8,
-                minWidth: 0,
-              }}
-            >
-              {() =>
-                !sidebarVisible() ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    iconOnly
-                    testID="sidebar.expand"
-                    accessibilityLabel={tr("Show sidebar")}
-                    tooltip={<Tooltip>{tr("Show sidebar")}</Tooltip>}
-                    onPress={() => {
-                      overviewOpen.set(false);
-                      sidebarCollapsed.set(false);
-                      if (inspectorVisible() && !sidebarFitsWithInspector()) {
-                        inspectorOpen.set(false);
-                      }
-                    }}
-                  >
-                    <Icon icon={PanelLeft} size={15} class={iconClassFor(colorScheme(), "muted")} />
-                  </Button>
-                ) : null
-              }
-              {() => {
-                const target = active();
-                if (!target) return null;
-                const info = activeRowInfo();
-                const member = !draftTarget() ? swarm.member(target) : undefined;
-                const projectGroup =
-                  info?.group ??
-                  (member
-                    ? groups().find((g) => g.project.projectId === member.target.logicalProjectId)
-                    : undefined);
-                const isCloud = Boolean(projectGroup?.project.alias);
-                const title = draftTarget()
-                  ? tr("New conversation")
-                  : info?.row.title?.trim() || member?.memberId || tr("New conversation");
-                return (
-                  <View
-                    style={{
-                      flex: 1,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
-                      minWidth: 0,
-                    }}
-                  >
-                    <Icon
-                      icon={isCloud ? Cloud : Folder}
-                      size={15}
-                      class={iconClassFor(colorScheme(), "muted")}
-                    />
-                    {!(swarmVisible() && swarm.wide()) && (draftTarget()?.name || projectGroup?.name) ? (
-                      <Text testID="workspace.project" style={{fontSize: 13, color: surfacePalette(colorScheme()).muted, maxWidth: 150, numberOfLines: 1, textOverflow: "ellipsis"}}>
-                        {draftTarget()?.name ?? projectGroup?.name} /
-                      </Text>
-                    ) : null}
-                    <Text
-                      testID="workspace.title"
-                      style={{
-                        flex: 1,
-                        fontSize: 14,
-                        fontWeight: "500",
-                        color: surfacePalette(colorScheme()).text,
-                        numberOfLines: 1,
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {title}
-                    </Text>
-                  </View>
-                );
-              }}
-            </View>
-            <View
-              testID="workspace.toolbar"
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 2,
-              }}
-            >
-              {() =>
-                overviewAvailable() ? (
-                  <OverviewTitlebarTrigger
-                    open={() => overviewPresentation() === "popover"}
-                    showAttentionDot={showOverviewAttentionDot}
-                    onToggle={toggleOverview}
-                    anchorRef={(node) => overviewAnchorRef.set(node)}
-                  />
-                ) : null
-              }
-              {() =>
-                !isProjectlessEmpty() ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    iconOnly
-                    class="w-7 h-7"
-                    testID="workbench.toggle"
-                    accessibilityLabel={tr("Workbench")}
-                    tooltip={<Tooltip>{`${tr("Workbench")} (⌘⇧B)`}</Tooltip>}
-                    selected={inspectorVisible()}
-                    disabled={!threadVisible()}
-                    onPress={toggleWorkbench}
-                  >
-                    <Icon
-                      icon={PanelRight}
-                      size={16}
-                      class={iconClassFor(colorScheme(), inspectorVisible() ? "default" : "muted")}
-                    />
-                  </Button>
-                ) : null
-              }
-              <DropdownMenu
-                placement="bottom"
-                align="end"
-                contentStyle={{
-                  backgroundColor: surfacePalette(colorScheme()).surfaceElevated,
-                  borderColor: surfacePalette(colorScheme()).borderStrong,
-                  borderWidth: 1,
-                }}
-                trigger={
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    iconOnly
-                    class="w-7 h-7"
-                    testID="workspace.more"
-                    accessibilityLabel={tr("More options")}
-                    tooltip={<Tooltip>{tr("More")}</Tooltip>}
-                  >
-                    <Icon
-                      icon={MoreHorizontal}
-                      size={15}
-                      class={iconClassFor(colorScheme(), "muted")}
-                    />
-                  </Button>
-                }
-              >
-                <DropdownMenuItem
-                  testID="surface.trajectory"
-                  disabled={!active()}
-                  labelStyle={{ color: surfacePalette(colorScheme()).text }}
-                  onSelect={() => void openSurface("trajectory")}
-                >
-                  {tr("View Trajectory")}</DropdownMenuItem>
-                <DropdownMenuItem
-                  testID="workspace.find"
-                  disabled={!active()}
-                  labelStyle={{ color: surfacePalette(colorScheme()).text }}
-                  onSelect={() => {
+                <WorkspaceTitleBar
+                  active={active} activeRowInfo={activeRowInfo} draftTarget={draftTarget} groups={groups}
+                  member={(target) => swarm.member(target)} swarmWide={() => swarmVisible() && swarm.wide()}
+                  sidebarVisible={sidebarVisible}
+                  onExpandSidebar={() => {
+                    overviewOpen.set(false);
+                    sidebarCollapsed.set(false);
+                    if (inspectorVisible() && !sidebarFitsWithInspector()) inspectorOpen.set(false);
+                  }}
+                  overviewAvailable={overviewAvailable}
+                  overview={{
+                    open: () => overviewPresentation() === "popover",
+                    showAttentionDot: showOverviewAttentionDot,
+                    onToggle: toggleOverview,
+                    anchorRef: (node) => overviewAnchorRef.set(node),
+                  }}
+                  isProjectlessEmpty={isProjectlessEmpty} inspectorVisible={inspectorVisible}
+                  threadVisible={threadVisible} toggleWorkbench={toggleWorkbench}
+                  onViewTrajectory={() => void openSurface("trajectory")}
+                  onFind={() => {
                     overviewOpen.set(false);
                     preOverlayToken = focusGuard.captureToken();
                     focusGuard.setFirstResponder("find");
                     findOpen.set(true);
                   }}
-                >
-                  {tr("Find in thread")}<DropdownMenuShortcut>⌘F</DropdownMenuShortcut>
-                </DropdownMenuItem>
-              </DropdownMenu>
-            </View>
-          </TitleBar>
-        ) : null}
+                />
+              ) : null}
         <View class={props.demo ? "flex-1 relative" : "flex-1 relative flex-col min-h-0"}>
         {() => threadVisible() && swarm.current() ? (
           <SwarmHeader swarm={swarm} expand={swarmVisible() ? undefined : expandSwarm} />
