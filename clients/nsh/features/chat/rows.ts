@@ -39,6 +39,7 @@ export type TurnFileSummaryRowView = {
 export type TurnActivityRowView = {
   kind: "turnActivity";
   activity: ReturnType<typeof turnActivity>;
+  hasAssistantText: boolean;
   text: string;
 };
 
@@ -185,6 +186,7 @@ export class Rows implements ReadonlyListSource<Row> {
       ? previous : undefined;
     const live = prior?.tail;
     let finalAssistant: TimelineItem | undefined;
+    let hasAssistantText = false;
     const schedules = new Map<string, string>();
     const append = (
       turn: TimelineTurn,
@@ -200,7 +202,10 @@ export class Rows implements ReadonlyListSource<Row> {
         const saved = parseSavedScheduleToolItem(source);
         if (saved) schedules.set(key, saved.task.id);
       }
-      if (view.kind === "agentMessage" && !text.trim()) return;
+      if (view.kind === "agentMessage") {
+        if (!text.trim()) return;
+        hasAssistantText = true;
+      }
       const assistant = type === "agentMessage";
       if (assistant) attachTurn = turn;
       const final = assistant && source === finalAssistant;
@@ -255,6 +260,7 @@ export class Rows implements ReadonlyListSource<Row> {
 
     for (const turn of snapshot.turns) {
       let hasToolCalls = false;
+      hasAssistantText = false;
       finalAssistant = undefined;
       // Only an answer after the last tool group can close the turn.
       for (let i = turn.items.length - 1; i >= 0; i--) {
@@ -401,6 +407,7 @@ export class Rows implements ReadonlyListSource<Row> {
           {
             kind: "turnActivity",
             activity,
+            hasAssistantText,
             text: turnActivitySearchText(activity),
           },
           key,

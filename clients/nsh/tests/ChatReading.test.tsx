@@ -44,6 +44,35 @@ test("native list promotes user and assistant without remounting either cell", a
 const openReading = () => open("./ChatReadingProbe.tsx", { platform: "macos", width: 840, height: 500, reducedMotion: false });
 const pill = "id:chat.newMessages", jump = "id:chat.jumpToBottom";
 
+test("reasoning disclosure keeps accessible actions and expands the full summary", async () => {
+  const app = await openReading();
+  await app.press("id:thinking");
+  const toggle = "id:reasoning.toggle.chat.turn/17/thought";
+  await app.waitFor(toggle);
+  for (const [step, expanded] of [false, true, false].entries()) {
+    if (step) await app.press(toggle);
+    const label = expanded ? "Hide" : "Show";
+    expect(app.accessibility(toggle)?.name).toBe(label);
+    expect(app.accessibility(toggle)?.expanded).toBe(expanded);
+    expect(app.texts().includes(label)).toBe(false);
+    expect(app.texts()).toContain("Reviewing files");
+    expect(app.texts().includes("Reading the guide")).toBe(expanded);
+  }
+});
+
+test("thinking survives a tool and blank text, then yields to prose without hiding retries", async () => {
+  const app = await openReading();
+  await app.waitFor("id:chat.turn/17/local");
+  await app.press("id:thinking");
+  await app.waitFor("id:tool.toggle.read");
+  expect(app.texts()).toContain("Thinking…");
+  await app.press("id:append");
+  await app.waitFor("id:chat.turn/17/host");
+  expect(app.texts().includes("Thinking…")).toBe(false);
+  await app.press("id:retry");
+  await app.waitUntil(() => app.texts().some(t => t.includes("Retrying (attempt 2")));
+});
+
 for (const resume of [false, true]) test("stream follows " + (resume ? "after unread press" : "at bottom"), async () => {
   const app = await openReading();
   await app.waitFor("id:chat.turn/17/local");

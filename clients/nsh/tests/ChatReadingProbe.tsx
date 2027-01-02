@@ -20,7 +20,15 @@ mount(() => {
     const turns = s.turns.slice();
     const turn = turns.at(-1)!;
     const suffix = action === "burst" ? "\n\nStreaming a long line of Markdown".repeat(15) + "\n\nBurst complete" : " hello";
-    if (action === "attachment") {
+    if (action === "thinking") {
+      turns[turns.length - 1] = { ...turn, items: [
+        { id: "local", type: "agentMessage", text: "   " },
+        { id: "thought", type: "reasoning", text: "", summary: ["Reviewing files", "Reading the guide"] },
+        { id: "read", type: "dynamicToolCall", tool: "fs_read", text: "", status: "inProgress" },
+      ] };
+    } else if (action === "retry") {
+      turns[turns.length - 1] = { ...turn, modelRetry: { retry: 2, delayMs: 500 } };
+    } else if (action === "attachment") {
       turns.push({ id: "20", status: "completed", items: [{ id: "u", type: "userMessage", text: "",
         content: [{ type: "file", name: "outline.pdf" }] }] });
     } else if (action === "review") {
@@ -37,7 +45,7 @@ mount(() => {
     <Window id="main" title="Reading">
       <View style={{ flex: 1 }}>
         <View style={{ flexDirection: "row" }}>
-          {["append", "burst", "send", "switch", "review", "attachment"].map(action => <Button testID={action} onPress={() => update(action)}>{action}</Button>)}
+          {["append", "burst", "send", "switch", "review", "attachment", "thinking", "retry"].map(action => <Button testID={action} onPress={() => update(action)}>{action}</Button>)}
         </View>
         <Transcript snapshot={snapshot} publish={snapshot.set} fail={(s) => { throw Error(s); }}
           workflow={new ExistingThreadWorkflow(adapter, "p", "thread")}

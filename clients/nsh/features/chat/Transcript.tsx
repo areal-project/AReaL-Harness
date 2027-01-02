@@ -1579,6 +1579,7 @@ export function Transcript(props: {
                     <TurnActivityLine
                       rowKey={r.key}
                       turn={r.turn}
+                      hasAssistantText={view.hasAssistantText}
                       expandedFailures={expandedFailures}
                     />
                   );

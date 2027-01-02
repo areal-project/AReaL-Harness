@@ -911,75 +911,41 @@ export type ReasoningCardProps = {
   expandedStore: KeyedStore<boolean>;
 };
 
-/** 可折叠思考摘要卡片，仅渲染模型公开返回的 `summary`。 */
+/** 仅展示模型公开返回的思考摘要。 */
 export function ReasoningCard(props: ReasoningCardProps) {
   return (
-    <View testID={`reasoning.${props.rowKey}`}>
+    <View testID={`reasoning.${props.rowKey}`} class="w-full gap-0.5">
       {() => {
-        const scheme = colorScheme();
-        const palette = surfacePalette(scheme);
         const expanded = Boolean(props.expandedStore.get(props.rowKey));
         const lines = props.summary.map((s) => s.trim()).filter(Boolean);
         const preview = lines[0] ?? tr("Reasoning");
         return (
-          <View
-            style={{
-              ...l2CardStyle(scheme, { expanded, radius: tokens.radius.sm }),
-              paddingLeft: tokens.spacing.sm,
-              paddingRight: tokens.spacing.sm,
-              paddingTop: 5,
-              paddingBottom: 5,
-              gap: 6,
-            }}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: tokens.spacing.xs,
-              }}
+          <>
+            <BaseButton
+              testID={`reasoning.toggle.${props.rowKey}`}
+              accessibilityLabel={expanded ? tr("Hide") : tr("Show")}
+              accessibilityState={{ expanded }}
+              class="w-full flex-row items-center gap-2 rounded-md px-2 py-1 hover:bg-muted/60 focus-visible:border focus-visible:border-ring"
+              onPress={() => props.expandedStore.set(props.rowKey, !expanded)}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
-                <Icon icon={Brain} size={13} class={iconClassFor(scheme, "muted")} />
-                <Text
-                  style={{
-                    flex: 1,
-                    fontSize: tokens.typography.meta,
-                    color: palette.muted,
-                    numberOfLines: 1,
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {expanded ? tr("Reasoning summary") : preview}
-                </Text>
-              </View>
-              <Button
-                variant="ghost"
-                size="xs"
-                expandable
-                expanded={expanded}
-                testID={`reasoning.toggle.${props.rowKey}`}
-                onPress={() => props.expandedStore.set(props.rowKey, !expanded)}
-              >
-                <Icon
-                  icon={expanded ? ChevronDown : ChevronRight}
-                  size={13}
-                  class={iconClassFor(scheme, "muted")}
-                />
-                {expanded ? tr("Hide") : tr("Show")}
-              </Button>
-            </View>
+              <Icon icon={Brain} size={14} class={iconClassFor(colorScheme(), "muted")} />
+              <Text class="flex-1 min-w-0 text-xs text-muted-foreground truncate">
+                {expanded ? tr("Reasoning summary") : preview}
+              </Text>
+              <Icon
+                icon={expanded ? ChevronDown : ChevronRight}
+                size={13}
+                class={expanded ? "text-muted-foreground" : "text-muted-foreground/40"}
+              />
+            </BaseButton>
             {expanded && lines.length > 0 ? (
-              <View style={{ gap: 4, paddingLeft: 20, paddingBottom: 2 }}>
+              <View class="ml-3 pl-2.5 border-l border-border gap-1">
                 {lines.map((line) => (
-                  <Text style={{ fontSize: tokens.typography.meta, lineHeight: 19, color: palette.muted }}>
-                    {line}
-                  </Text>
+                  <Text class="text-xs text-muted-foreground">{line}</Text>
                 ))}
               </View>
             ) : null}
-          </View>
+          </>
         );
       }}
     </View>
