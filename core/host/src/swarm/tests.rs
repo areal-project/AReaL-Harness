@@ -375,6 +375,10 @@ async fn check_wake_barrier() -> Result<()> {
         "UPDATE swarm_members SET state='waiting',service_generation='live' WHERE swarm_id=?",
         [&id],
     )?;
+    b.store.0.execute(
+        "INSERT INTO swarm_bindings VALUES(?,?,'live')",
+        params![id, COORD],
+    )?;
     b.arm(&id, COORD, &json!({"condition":"mentions"}))?;
     b.post(&id, &json!({"text":"wake","mentions":[COORD]}), None)?;
     b.fire(&host, &id, None)?;
@@ -863,5 +867,38 @@ async fn restart_during_swarm_worktree_setup_keeps_brief_blocked_for_retry() -> 
     let row = worktree_catalog::record(&host.home, &home, &request, "project")?;
     assert_eq!(row["setup"]["status"], "failed");
     assert!(worktree_catalog::domain::allow_send(&host, "worker", "thread").is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn swarm_boot_preserves_old_working_binding_and_never_reclaims_it_on_scan() -> Result<()> {
+    let (root, host, id) = fixture()?;
+    let previous = host.identity.generation.clone();
+    let b = host.swarm_bus()?;
+    b.post(&id, &json!({"text":"retained message"}), None)?;
+    let wait = b.arm(&id, COORD, &json!({"condition":"mentions"}))?;
+    b.store.0.execute("UPDATE swarm_members SET state='working',active_turn_id='old-turn',service_generation='old-service',worktree_request_id='checkout' WHERE swarm_id=?",[&id])?;
+    let snapshot = b.snapshot(&id, true)?;
+    drop(host);
+    let host = Rc::new(super::super::schedules::tests::fixture(root.path()));
+    assert_ne!(host.identity.generation, previous);
+    host.gateway.enable_swarm.set(true);
+    let bus = host.swarm_bus()?;
+    bus.recover(&host, None).await?;
+    assert_eq!(bus.snapshot(&id, true)?, snapshot);
+    assert_eq!(bus.store.member(&id, COORD)?["target"]["bound"], false);
+    assert_eq!(
+        bus.store.list(&id, &json!({}), None)?["messages"][0]["text"],
+        "retained message"
+    );
+    assert_eq!(bus.store.0.query_row(
+        "SELECT count(*) FROM swarms s JOIN swarm_members m USING(swarm_id) JOIN swarm_waits w USING(swarm_id)
+         WHERE s.swarm_id=? AND s.status='open' AND s.host_generation=? AND m.service_generation='old-service'
+         AND m.active_turn_id='old-turn' AND m.worktree_request_id='checkout' AND w.wait_id=? AND w.status='armed'",
+        params![id,previous,wait["waitId"].as_str()], |r| r.get::<_, i64>(0))?,1);
+    assert!(!host.swarm_demand(None)?);
+    assert!(!host.swarm_blocks_host_stop()?);
+    let receipt = crate::server::tests::stop_if_idle(&host).await;
+    assert!(crate::server::completed_stop(&receipt), "{receipt}");
     Ok(())
 }
