@@ -219,7 +219,8 @@ impl Host {
         };
         let complete = observed.is_some_and(completed_stop);
         let refusal = observed.is_some_and(proven_refusal);
-        let dispatch = observed
+        let dispatch = current
+            .as_ref()
             .and_then(|s| s["projects"].as_array())
             .and_then(|targets| {
                 targets.iter().find(|t| {
@@ -263,23 +264,11 @@ impl Host {
             || self.stop_admission.update_reserved.get()
             || self.registry.vault.idle().is_err()
             || domains.iter().any(|s| s == "inventoryUnverifiable");
-        let remote_reference =
-            storage::read_optional::<Value>(&self.home.join("host/remote-command-reference.json"));
-        let remote = remote_reference.is_err()
-            || remote_reference.ok().flatten().is_some_and(|r| {
-                !r["pending"].is_null()
-                    && r["pending"]["requestId"].as_str().is_none_or(|id| {
-                        !self
-                            .receipt(id)
-                            .is_ok_and(|op| op.is_some_and(|o| o.settled()))
-                    })
-            });
         let outcome = if complete {
             "completed"
         } else if refusal {
             "refused"
         } else if previous
-            || remote
             || !unavailable.is_empty()
             || (observed.is_some() && !self.stop_admission.stopping.get())
         {
@@ -291,7 +280,7 @@ impl Host {
             "partial_live"
         } else if pending {
             "draining"
-        } else if survivor {
+        } else if survivor || self.stop_admission.busy() {
             "running"
         } else {
             "idle"
@@ -303,14 +292,8 @@ impl Host {
         if !pending || previous || refusal {
             view["operationOutcome"] = json!(outcome);
         }
-        view["blocksLifecycle"] = json!(blocked || remote);
-        view["blockScope"] = json!(if blocked {
-            "host_shutdown"
-        } else if remote {
-            "remote_domain"
-        } else {
-            "none"
-        });
+        view["blocksLifecycle"] = json!(blocked);
+        view["blockScope"] = json!(if blocked { "host_shutdown" } else { "none" });
         view["observationGeneration"] = json!(self.identity.generation);
         if pending {
             view["lifecycleAction"] = json!("queryOriginal");

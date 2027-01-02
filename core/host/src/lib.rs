@@ -278,6 +278,10 @@ pub fn operation_offline(
     wire::request_id(request_id)?;
     let record: Option<Value> = records::optional(&wire::operation_path(home, request_id))?;
     if let Some(record) = record {
+        anyhow::ensure!(
+            record["receipt"]["requestId"] == request_id,
+            wire::error("readError", "foreign operation")
+        );
         if record["receipt"]["method"] == "project.runtimeDrain" {
             return server::runtime_drain::offline(home, request_id, record).map(Some);
         }

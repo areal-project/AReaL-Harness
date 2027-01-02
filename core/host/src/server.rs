@@ -2874,13 +2874,19 @@ impl Host {
             "host.operation" => {
                 let query: OperationQuery = serde_json::from_value(params)?;
                 wire::request_id(&query.request_id)?;
-                if self
-                    .receipt(&query.request_id)?
-                    .is_some_and(|record| record.receipt["method"] == "host.update")
-                {
-                    return Ok(
-                        json!({"operation":self.reconcile_update(&query.request_id).await?}),
-                    );
+                if let Some(record) = self.receipt(&query.request_id)? {
+                    if record.receipt["method"] == "host.update" {
+                        return Ok(
+                            json!({"operation":self.reconcile_update(&query.request_id).await?}),
+                        );
+                    }
+                    // A status read must never stop workers or the Relay, even if
+                    // the original executor exited after stopping its projects.
+                    if record.receipt["method"] == "host.stop"
+                        || record.receipt["projects"].is_array()
+                    {
+                        return Ok(json!({"operation":record.receipt}));
+                    }
                 }
                 if let Some(operation) = self.registry.operation(&query.request_id)? {
                     return Ok(json!({"operation":operation}));

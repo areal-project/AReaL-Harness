@@ -2613,10 +2613,6 @@ async fn local_desktop_principal_sends_through_the_shared_journal_without_device
             let (session,missing)=Fixture::dispatch(session,miss).await.unwrap();
             assert_eq!(missing.unwrap()["admissionState"],"notFound");
             let fresh=Fixture::dispatch(session,send);
-            let mut caps = Fixture::capabilities();
-            caps["features"]["ordinaryTurnSubmit"] = json!(true);
-            caps["methods"].as_array_mut().unwrap().push(json!("areal/turn/submit"));
-            f.call("areal/capabilities").await.reply(caps);
             f.call("areal/thread/observe").await.reply(Fixture::idle_thread(1));
             f.workspace_admission().await;
             f.call("areal/turn/submit").await.reply(json!({"turn":{"id":"independent-turn"}}));
