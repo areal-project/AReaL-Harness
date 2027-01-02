@@ -18,6 +18,7 @@ import {
   X,
 } from "nsh-icon-lucide";
 import { iconClassFor } from "../../ui-kit/design";
+import { floatingMaterialStyle } from "../../ui-kit/material";
 import { createFeatureI18n } from "../../shared/featureI18n";
 import { tr } from "../../shared/i18n";
 import type { SlotContext } from "../../shared/slotContext";
@@ -606,6 +607,7 @@ export function BrowserWorkbench(props: Props) {
                 press={() => run({ op: "external" })}
               />
               <DropdownMenu
+                contentStyle={floatingMaterialStyle(colorScheme(), "native")}
                 placement="bottom"
                 align="end"
                 trigger={

@@ -31,6 +31,7 @@ import {
 } from "nsh-longbridge";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { iconClassFor } from "../../ui-kit/design";
+import { floatingMaterialStyle } from "../../ui-kit/material";
 import { SurfaceButton } from "../../ui-kit/SurfacePrimitives";
 import { tr, uiLocale } from "../../shared/i18n";
 import {
@@ -831,6 +832,7 @@ function Member(props: {
                     <Text class={memberStateTextClass(m())}>{memberStateLabel(m())}</Text>
                 </Button>
                 <DropdownMenu
+                    contentStyle={floatingMaterialStyle(colorScheme(), "native")}
                     placement="bottom"
                     align="end"
                     size="sm"

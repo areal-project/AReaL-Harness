@@ -45,7 +45,7 @@ import {
   iconClassFor,
   statusDotColors,
 } from "../../ui-kit/design";
-import { materialPalette } from "../../ui-kit/material";
+import { floatingMaterialStyle, materialPalette } from "../../ui-kit/material";
 import { surfacePalette, tokens } from "../../ui-kit/desktopTokens";
 import { move, ordered, page, search, type Target, type Group, type Row, type Sort } from "./index";
 
@@ -394,13 +394,16 @@ export function Sidebar(props: {
               <View class="relative justify-center">
                 {context}
                 <View class="absolute right-0.5 top-0 bottom-0 justify-center">
-                  <DropdownMenu placement="bottom" align="end" trigger={
-                    <Button variant="ghost" size="xs" iconOnly
-                      testID={"sidebar.actions/" + encodeURIComponent(id) + "/" + encodeURIComponent(row.summary.id)}
-                      accessibilityLabel={tr("More options") + " · " + row.title}>
-                      <Icon icon={Ellipsis} size={14} class={iconClassFor(scheme, "muted")} />
-                    </Button>
-                  }>
+                  <DropdownMenu
+                    placement="bottom" align="end"
+                    contentStyle={floatingMaterialStyle(scheme, "native")}
+                    trigger={
+                      <Button variant="ghost" size="xs" iconOnly
+                        testID={"sidebar.actions/" + encodeURIComponent(id) + "/" + encodeURIComponent(row.summary.id)}
+                        accessibilityLabel={tr("More options") + " · " + row.title}>
+                        <Icon icon={Ellipsis} size={14} class={iconClassFor(scheme, "muted")} />
+                      </Button>
+                    }>
                     {actions.map(action => (
                       <DropdownMenuItem disabled={action.disabled} onSelect={action.onSelect}>
                         {action.label}
@@ -599,11 +602,7 @@ export function Sidebar(props: {
         <DropdownMenu
           placement="bottom"
           align="end"
-          contentStyle={{
-            backgroundColor: surfacePalette(colorScheme()).surfaceElevated,
-            borderColor: surfacePalette(colorScheme()).borderStrong,
-            borderWidth: 1,
-          }}
+          contentStyle={floatingMaterialStyle(colorScheme(), "elevated")}
           trigger={
             <Button
               variant="ghost"
