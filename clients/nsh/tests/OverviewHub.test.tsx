@@ -16,7 +16,7 @@ test("Option 1: calm titlebar Overview trigger left of Workbench toggle, anchore
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
 
-  // Main title bar right group is ONE clean horizontal row: [Overview] [Workbench] [More] (zero floating canvas pill, zero diff/active counters in titlebar).
+  // Main title bar right group is ONE clean horizontal row of icon-only buttons: [Overview] [Workbench] [More].
   expect(app.count("id:overview.toggle")).toBe(1);
   expect(app.count("id:workbench.toggle")).toBe(1);
   expect(app.count("id:workspace.more")).toBe(1);
@@ -24,15 +24,22 @@ test("Option 1: calm titlebar Overview trigger left of Workbench toggle, anchore
   expect(app.count("id:overview.popover")).toBe(0);
   expect(app.count("id:overview.toggle.attention")).toBe(0);
   expect(app.count("id:overview.toggle.diff")).toBe(0);
-  expect(firstText(app, "id:overview.toggle")).toBe("Overview");
+  expect(firstText(app, "id:overview.toggle")).toBe("");
+  expect(app.accessibility("id:overview.toggle")?.name).toBe("Overview");
 
-  // Overview trigger sits cleanly inside the top titlebar, immediately left of Workbench toggle.
+  // Overview trigger sits cleanly inside the top titlebar, immediately left of Workbench toggle, matching icon-only dimensions.
   const titleBar = app.layout("id:workspace.titlebar")!;
   const trigger = app.layout("id:overview.toggle")!;
   const workbenchToggle = app.layout("id:workbench.toggle")!;
+  const moreButton = app.layout("id:workspace.more")!;
   expect(trigger.y).toBeGreaterThanOrEqual(titleBar.y);
   expect(trigger.y + trigger.height).toBeLessThanOrEqual(titleBar.y + titleBar.height);
   expect(trigger.x + trigger.width).toBeLessThanOrEqual(workbenchToggle.x + 1);
+  expect(Math.abs(trigger.width - workbenchToggle.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(trigger.height - workbenchToggle.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(trigger.width - moreButton.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(trigger.height - moreButton.height)).toBeLessThanOrEqual(1);
+  expect(trigger.width).toBeLessThanOrEqual(32);
 
   // Capture chat width before opening popover to assert ZERO layout shift.
   const chatWidthBefore = app.layout("id:chat.list")!.width;
@@ -187,8 +194,16 @@ test("Overview popover populated sections cap at 4 + See all, show worktree badg
   await app.press("id:workbench.close");
   await app.waitFor("id:workbench.tabbar", { state: "gone" });
 
-  // Attention dot shows on floating overview.toggle pill while Overview is closed and Swarm is active!
+  // Attention dot shows tucked on icon-only overview.toggle while Overview is closed and Swarm is active without inflating width!
   await app.waitFor("id:overview.toggle.attention");
+  const triggerWithDot = app.layout("id:overview.toggle")!;
+  const workbenchWithDot = app.layout("id:workbench.toggle")!;
+  const dotFrame = app.layout("id:overview.toggle.attention")!;
+  expect(Math.abs(triggerWithDot.width - workbenchWithDot.width)).toBeLessThanOrEqual(1);
+  expect(dotFrame.x).toBeGreaterThanOrEqual(triggerWithDot.x);
+  expect(dotFrame.x + dotFrame.width).toBeLessThanOrEqual(triggerWithDot.x + triggerWithDot.width + 1);
+  expect(dotFrame.y).toBeGreaterThanOrEqual(triggerWithDot.y);
+  expect(dotFrame.y + dotFrame.height).toBeLessThanOrEqual(triggerWithDot.y + triggerWithDot.height + 1);
 
   // Open Overview popover -> attention dot hides; Worktree, Swarm launcher, Schedules, and Background Tasks appear.
   await app.press("id:overview.toggle");
@@ -393,12 +408,13 @@ test("R1 P1-3: titlebar Overview trigger stays calm without +N -M counters, whil
   });
   await app.waitUntil(() => app.count("id:chat.turn/turn-1/a1") === 1);
 
-  // Titlebar trigger stays calm: NO +N -M diff counters on overview.toggle itself.
+  // Titlebar trigger stays icon-only and calm: NO visible text or +N -M diff counters on overview.toggle itself.
   expect(app.count("id:overview.popover")).toBe(0);
   expect(app.count("id:workbench.tabbar")).toBe(0);
   expect(app.count("id:review.pane")).toBe(0);
   expect(app.count("id:overview.toggle.diff")).toBe(0);
-  expect(firstText(app, "id:overview.toggle")).toBe("Overview");
+  expect(firstText(app, "id:overview.toggle")).toBe("");
+  expect(app.accessibility("id:overview.toggle")?.name).toBe("Overview");
 
   // Opening Overview displays the live +42 / -9 workspace delta inside row.changes.
   await app.press("id:overview.toggle");
