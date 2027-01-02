@@ -181,6 +181,8 @@ pub(crate) struct Vault {
     authority: Arc<Mutex<Option<crate::credential_io::Authority>>>,
     #[cfg(test)]
     isolated_files: bool,
+    #[cfg(all(test, target_os = "macos"))]
+    legacy_fixture_key: Option<[u8; 32]>,
     #[cfg(test)]
     pub(crate) locked: std::cell::Cell<bool>,
     #[cfg(test)]
@@ -1637,6 +1639,8 @@ impl Vault {
             interaction_allowed: true,
             #[cfg(test)]
             isolated_files: false,
+            #[cfg(all(test, target_os = "macos"))]
+            legacy_fixture_key: None,
             #[cfg(test)]
             locked: std::cell::Cell::new(false),
             #[cfg(test)]
@@ -1677,6 +1681,8 @@ impl Vault {
             gates: Arc::new(Mutex::new(BTreeMap::new())),
             interaction_allowed: true,
             isolated_files: true,
+            #[cfg(all(test, target_os = "macos"))]
+            legacy_fixture_key: None,
             locked: std::cell::Cell::new(false),
             #[cfg(test)]
             read_failure: std::cell::Cell::new(None),
@@ -1819,6 +1825,27 @@ impl Vault {
                 results.insert(entry.clone(), self.read(entry));
             }
             return Ok(results);
+        }
+        #[cfg(all(test, target_os = "macos"))]
+        if let Some(key) = self.legacy_fixture_key {
+            self.backend_reads.fetch_add(1, Ordering::Relaxed);
+            if self.interaction_allowed {
+                self.interactive_reads.fetch_add(1, Ordering::Relaxed);
+            }
+            let raw = crate::credential_io::read_batch_with_key(
+                &self.home,
+                "fixture",
+                entries,
+                _inspect_only,
+                || {
+                    ensure!(
+                        !self.locked.get() || self.interaction_allowed,
+                        error("storageAuthorizationRequired", "fixture is locked")
+                    );
+                    Ok(key)
+                },
+            )?;
+            return crate::credential_io::parse_batch_reply(Some(raw));
         }
         #[cfg(target_os = "macos")]
         {

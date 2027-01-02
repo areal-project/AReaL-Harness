@@ -116,8 +116,18 @@ struct Invocation {
 #[serde(deny_unknown_fields)]
 struct Reply {
     status: i32,
+    // A stored JSON null is a completed revocation, distinct from an absent entry.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
     value: Option<Value>,
     diagnostic: Option<String>,
+}
+
+fn present_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
 }
 
 fn write_all_with_deadline(
@@ -1236,7 +1246,20 @@ fn read_sealed_batch(
     })
 }
 
-fn read_batch_with_key(
+#[cfg(test)]
+pub(crate) fn seed_sealed(
+    home: &Path,
+    key: &[u8; 32],
+    entry: &str,
+    value: &Value,
+) -> Result<PathBuf> {
+    let path = sealed_path(home, entry);
+    storage::private_dir(path.parent().unwrap())?;
+    storage::write_bytes(&path, &seal(key, &serde_json::to_vec(value)?)?)?;
+    Ok(path)
+}
+
+pub(crate) fn read_batch_with_key(
     home: &Path,
     service: &str,
     entries: &[String],

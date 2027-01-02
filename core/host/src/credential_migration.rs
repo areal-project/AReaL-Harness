@@ -185,3 +185,141 @@ impl Vault {
         Ok(())
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    fn seed(vault: &Vault, slot: Slot, value: &Value) -> Result<(String, Vec<(PathBuf, Vec<u8>)>)> {
+        let entry = uuid::Uuid::new_v4().to_string();
+        let sealed = crate::credential_io::seed_sealed(&vault.home, &[19; 32], &entry, value)?;
+        let path = vault.state_path(&slot)?;
+        vault.save_state(&SlotState {
+            version: None,
+            slot,
+            revision: 3,
+            entry_id: Some(entry.clone()),
+            receipt: None,
+        })?;
+        let backup = [path, sealed]
+            .into_iter()
+            .map(|p| Ok((p.clone(), std::fs::read(p)?)))
+            .collect::<Result<_>>()?;
+        Ok((entry, backup))
+    }
+
+    #[tokio::test]
+    async fn sealed_credentials_migrate_once_preserving_slots_envelopes_and_revocations()
+    -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let owner = WorkbenchOwner::new(home)?;
+        let mut vault = Vault::new(home);
+        vault.legacy_fixture_key = Some([19; 32]);
+        let source = uuid::Uuid::new_v4().to_string();
+        let records = [
+            (
+                Slot::model(&source, "AREAL_CREDENTIAL_fixture"),
+                json!("synthetic-key"),
+            ),
+            (
+                Slot::SubscriptionAccount {
+                    source_id: source.clone(),
+                    provider_id: "openai".into(),
+                },
+                json!({"kind":"grant","payload":{"access":"synthetic-access","refresh":"synthetic-refresh","idToken":"synthetic-id","extensions":[1,2,3]}}),
+            ),
+            (
+                Slot::SubscriptionTransport {
+                    source_id: source.clone(),
+                },
+                Value::Null,
+            ),
+        ];
+        let mut backups = vec![];
+        for (slot, value) in &records {
+            let (id, files) = seed(&vault, slot.clone(), value)?;
+            backups.push((id, files));
+        }
+        assert!(vault.inventory_legacy(&owner)?);
+        vault.import_pending_credentials(false).await?;
+        assert_eq!(vault.backend_read_count(), 1);
+        assert_eq!(vault.interactive_reads.load(Ordering::Relaxed), 0);
+        let restarted = Vault::new(home);
+        assert!(!restarted.inventory_legacy(&owner)?);
+        restarted
+            .authorize_provider_storage(&source, ProviderStorage::default(), &owner)
+            .await?;
+        for ((id, files), (slot, value)) in backups.iter().zip(records) {
+            assert!(restarted.read_slot(&slot, id)?.as_ref() == Some(&value));
+            for (path, bytes) in files {
+                assert!(std::fs::read(path)? == *bytes);
+            }
+        }
+        assert_eq!(restarted.backend_read_count(), 0);
+        let db = restarted.credential_db()?;
+        assert_eq!(
+            db.query_row(
+                "SELECT COUNT(*) FROM credential_migrations WHERE status='completed'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            3
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn locked_import_allows_new_saves_and_explicit_authorization_retries_only_pending_entries()
+    -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let owner = WorkbenchOwner::new(temp.path())?;
+        let mut vault = Vault::new(temp.path());
+        vault.legacy_fixture_key = Some([19; 32]);
+        vault.locked.set(true);
+        let source = uuid::Uuid::new_v4().to_string();
+        let slot = Slot::model(&source, "AREAL_CREDENTIAL_previous");
+        let (old, backup) = seed(&vault, slot.clone(), &json!("previous"))?;
+        assert!(vault.inventory_legacy(&owner)?);
+        let err = vault.import_pending_credentials(false).await.unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<wire::Error>().unwrap().code,
+            "storageAuthorizationRequired"
+        );
+        assert_eq!(
+            vault
+                .read_slot(&slot, &old)
+                .unwrap_err()
+                .downcast_ref::<wire::Error>()
+                .unwrap()
+                .code,
+            "storageAuthorizationRequired"
+        );
+        let fresh = uuid::Uuid::new_v4().to_string();
+        vault.write_slot(&slot, &fresh, &json!("new"))?;
+        let db = vault.credential_db()?;
+        db.execute_batch("CREATE TRIGGER interrupt_copy BEFORE INSERT ON credentials BEGIN SELECT RAISE(ABORT,'interrupted'); END;")?;
+        assert!(
+            vault
+                .authorize_provider_storage(&source, ProviderStorage::default(), &owner)
+                .await
+                .is_err()
+        );
+        assert!(vault.inventory_legacy(&owner)?);
+        db.execute_batch("DROP TRIGGER interrupt_copy")?;
+        vault
+            .authorize_provider_storage(&source, ProviderStorage::default(), &owner)
+            .await?;
+        assert_eq!(vault.read_slot(&slot, &fresh)?, Some(json!("new")));
+        assert_eq!(vault.read_slot(&slot, &old)?, Some(json!("previous")));
+        vault
+            .authorize_provider_storage(&source, ProviderStorage::default(), &owner)
+            .await?;
+        assert_eq!(vault.backend_read_count(), 3);
+        assert_eq!(vault.interactive_reads.load(Ordering::Relaxed), 2);
+        for (path, bytes) in backup {
+            assert!(std::fs::read(path)? == bytes);
+        }
+        Ok(())
+    }
+}
