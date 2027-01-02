@@ -1,0 +1,22 @@
+core/host/tests/host_boundary/server/tests.rs
+  s_8b5764483ed8c9::t_bec3a9559c481c 694,699-712,715,719
+  s_8b5764483ed8c9::t_5db78c9571a88a 39,53-60,215,232,234-235,249,252,255-260,267,269-272,287,295-301,319-326,529,536,672-688,690,692-693,718,720-721,723-725
+core/host/src/activation_recovery_tests.rs
+  s_8b5764483ed8c9::t_8b67c0cf4325e6 1456-1457,1459-1475
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5d7cfa0cf266c30e36d1928b1195a3fcc6a29a36",
+  "prompts": {},
+  "sessions": {
+    "s_8b5764483ed8c9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d722-747e-70c3-99d4-6bf63f40b28f",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
