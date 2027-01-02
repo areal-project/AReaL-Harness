@@ -1,4 +1,5 @@
 //! 仅观察已有的生命周期锁。不能调用会创建锁或重新取得启动门的状态接口。
+pub use crate::project::engine_generation_present;
 use crate::storage;
 use anyhow::{Result, ensure};
 use fs2::FileExt;

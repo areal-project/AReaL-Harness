@@ -4814,13 +4814,17 @@ impl Host {
                             Some(_) => "remappedStopIoError",
                             None => "remappedStopUnverified",
                         };
-                        crate::fault_events::record_and_log(
-                            code,
-                            "host.retireRemappedStop",
-                            "project",
-                            target["projectId"].as_str().unwrap_or(project_id),
-                            false,
+                        let reason = cause
+                            .downcast_ref::<lifecycle_v2::RemapCheck>()
+                            .map_or("registration", |check| check.0);
+                        let scope = "host.retireRemappedStop";
+                        let resource = target["projectId"].as_str().unwrap_or(project_id);
+                        let diag =
+                            crate::fault_events::record(code, scope, "project", resource, false);
+                        let line = crate::fault_events::format_diagnostic_line(
+                            code, scope, "project", resource, &diag,
                         );
+                        eprintln!("{line} reason={reason}");
                     }
                 }
                 continue;
