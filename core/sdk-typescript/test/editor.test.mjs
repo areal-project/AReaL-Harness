@@ -182,6 +182,36 @@ test(
   },
 );
 
+test("real DSH editor preserves the UTF-8 BOM outside the edit", { timeout: 10000 }, async (t) => {
+  const host = await fixture(t);
+  const original = '\uFEFF// header\r\nexport const greeting = "Hello";\r\n';
+  host.text = original;
+  assert.equal((await host.call({ command: "view" })).success, true);
+  const edit = await host.call({ command: "str_replace", old_str: "Hello", new_str: "你好" });
+  assert.equal(edit.success, true);
+  const writes = host.files.filter((command) => command.kind === "write");
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].expected.value, hash(original));
+  assert.deepEqual(
+    Buffer.from(writes[0].dataBase64, "base64"),
+    Buffer.from(original.replace("Hello", "你好")),
+  );
+});
+
+test("the UTF-8 BOM counts toward the plugin write limit", { timeout: 10000 }, async (t) => {
+  const host = await fixture(t);
+  const prefix = "\uFEFFHello";
+  host.text = prefix + "x".repeat(32 * 1024 - Buffer.byteLength(prefix));
+  assert.equal((await host.call({ command: "view" })).success, true);
+  const edit = await host.call({ command: "str_replace", old_str: "Hello", new_str: "Hello!" });
+  assert.equal(edit.success, false);
+  assert.match(edit.contentItems[0].text, /32 KiB/);
+  assert.equal(
+    host.files.some((command) => command.kind === "write"),
+    false,
+  );
+});
+
 test(
   "session isolation, stale writes, ambiguous edits, unsupported commands and paths",
   { timeout: 10000 },
