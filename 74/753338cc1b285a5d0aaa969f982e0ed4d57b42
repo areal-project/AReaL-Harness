@@ -1,0 +1,26 @@
+clients/nsh/features/chat/ComposerTriggerMenu.tsx
+  s_508bdf38a1de81::t_d615e25277c324 116
+clients/nsh/ui-kit/material.ts
+  s_508bdf38a1de81::t_d615e25277c324 68,74,98,101
+clients/nsh/verification/style-budget.json
+  s_508bdf38a1de81::t_d615e25277c324 2-4,6-10,12-13,17-19,22,31-35,37-38,47-48,70-74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "74753338cc1b285a5d0aaa969f982e0ed4d57b42",
+  "prompts": {},
+  "sessions": {
+    "s_508bdf38a1de81": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d74b-6f57-7253-b117-dc88df711949",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_d615e25277c324": 1
+  }
+}
