@@ -61,7 +61,7 @@ impl<'a> Composer<'a> {
     }
 
     pub(super) fn rejected(&self, error: Value) -> Value {
-        let mut reply = json!({"admissionState":"rejected", "error":error});
+        let mut reply = json!({"admissionState":"rejected", "error":error, "target":self.target()});
         self.attach(&mut reply, Disposition::Rejected);
         reply
     }
@@ -71,7 +71,6 @@ impl<'a> Composer<'a> {
             reply["commandId"] = json!(command);
         }
         reply["method"] = json!(self.method);
-        reply["target"] = self.target();
         reply["submissionUnknown"] = json!(disposition == Disposition::Unknown);
     }
 
@@ -280,17 +279,9 @@ impl Session {
         };
         let details = &mut response["error"];
         let (disposition, stage) = composer.classify(self, Some(error), details, false).await;
-        // RemoteError denies extra fields. Only RemoteCommandResult carries
-        // method and target. Preserve RPC errors for ambiguous submissions.
-        if disposition == Disposition::Unknown {
-            details["submissionUnknown"] = json!(true);
-            composer.warn(self, details, stage);
-            return response;
-        }
-        details["submissionUnknown"] = json!(false);
-        let result = composer.rejected(details.take());
-        composer.warn(self, &result, stage);
-        json!({"id":request["id"], "result":result})
+        details["submissionUnknown"] = json!(disposition == Disposition::Unknown);
+        composer.warn(self, details, stage);
+        response
     }
 }
 

@@ -79,10 +79,19 @@ fn send(f: &Fixture, created: &Value, text: &str) -> Value {
     )
 }
 
-fn identity(reply: &Value, request: &Value, unknown: bool) {
+fn command_identity(reply: &Value, request: &Value, unknown: bool) {
     assert_eq!(reply["commandId"], request["commandId"], "{reply}");
     assert_eq!(reply["submissionUnknown"], unknown, "{reply}");
     assert_eq!(reply["method"], request["method"], "{reply}");
+}
+
+fn loopback_error(error: &Value, request: &Value, unknown: bool) {
+    serde_json::from_value::<areal_protocol::host::LoopbackError>(error.clone()).unwrap();
+    command_identity(error, request, unknown);
+}
+
+fn identity(reply: &Value, request: &Value, unknown: bool) {
+    command_identity(reply, request, unknown);
     assert_eq!(
         reply["target"]["projectId"], request["context"]["projectId"],
         "{reply}"
@@ -232,6 +241,7 @@ async fn resync_rejection_has_original_target() {
         let reply = &frame["result"];
         assert_eq!(reply["error"]["code"], "RESYNC_REQUIRED", "{frame}");
         assert_eq!(reply["admissionState"], "rejected");
+        serde_json::from_value::<areal_protocol::host::RemoteCommandResult>(reply.clone()).unwrap();
         identity(reply, &req, false);
         assert_eq!(reply["target"]["projectId"], "project");
     })
@@ -266,7 +276,7 @@ async fn seventeenth_write_rejected_before_admission() {
             duplicate["id"] = json!(uuid::Uuid::new_v4());
             let frame = exchange(socket, &duplicate).await;
             assert_eq!(frame["error"]["reason"], "commandQueueFull", "{frame}");
-            identity(&frame["error"], req, unknown);
+            loopback_error(&frame["error"], req, unknown);
         }
         release.send(()).unwrap();
         for req in std::iter::once(first).chain(queued) {
@@ -293,7 +303,7 @@ async fn pending_target_and_undispatched_rejection_release_the_thread() {
         let next = send(f, created, "3");
         let frame = exchange(&mut other, &next).await;
         assert_eq!(frame["error"]["code"], "SUBMISSION_PENDING", "{frame}");
-        identity(&frame["error"], &next, false);
+        loopback_error(&frame["error"], &next, false);
         assert_eq!(
             exchange(&mut other, &lookup(&next)).await["result"]["admissionState"],
             "notFound"
@@ -305,7 +315,7 @@ async fn pending_target_and_undispatched_rejection_release_the_thread() {
         conflict["params"]["text"] = json!("different");
         let refused = exchange(&mut other, &conflict).await;
         assert_eq!(refused["error"]["code"], "COMMAND_CONFLICT");
-        identity(&refused["error"], &conflict, true);
+        loopback_error(&refused["error"], &conflict, true);
         drop(release);
         let frame = read(socket, &first).await;
         assert_eq!(frame["result"]["error"]["stage"], "pre_dispatch");
@@ -373,15 +383,27 @@ async fn adapter_commands_remote_rejections_resolve_alias_and_sanitize_diagnosti
                 "values":{"unexpected":"private-message"}}),Some(&id));
         request["context"]["projectId"] = json!("project");
         let error = session.request(&request).await.unwrap_err();
-        let response = session.remote_error(&request, &error).await;
-        let result = &response["result"];
-        assert_eq!(result["admissionState"],"rejected","{response}");
-        assert_eq!(result["error"]["code"],"INVALID_PARAMS");
-        identity(result,&request,false);
-        serde_json::from_value::<areal_protocol::host::RemoteCommandResult>(result.clone()).unwrap();
+        let assert_rpc_error = |response: Value, code: &str, unknown: bool| {
+            assert_eq!(response["id"], request["id"]);
+            assert!(response.get("result").is_none(), "{response}");
+            let details = serde_json::from_value::<areal_protocol::host::RemoteError>(
+                response["error"].clone(),
+            ).unwrap();
+            assert_eq!(details.code, code);
+            assert_eq!(details.command_id.as_deref(), Some(id.as_str()));
+            assert_eq!(details.submission_unknown, Some(unknown));
+            assert!(details.diagnostic_id.is_some());
+            details
+        };
+        assert_rpc_error(session.remote_error(&request, &error).await, "INVALID_PARAMS", false);
+        let changed = crate::wire::staged_error("GRANT_CHANGED", "authorize", "grant changed", None, false);
+        let details = assert_rpc_error(session.remote_error(&request, &changed).await, "GRANT_CHANGED", false);
+        assert_eq!(details.message, "grant changed");
+        assert_eq!(details.stage.as_deref(), Some("authorize"));
+        assert_eq!(details.retryable, Some(false));
         let diagnostic = Composer::parse(&request).unwrap().diagnostic(&session,
             &json!({"code":"private-code","message":"private-message","detail":"private-auth",
-                    "target":result["target"],"submissionUnknown":false}), "pre_admit");
+                    "submissionUnknown":false}), "pre_admit");
         assert_eq!(diagnostic["command_id"],id);
         assert_eq!(diagnostic["thread_id"],Value::Null);
         assert!(!diagnostic.to_string().contains("private"));
@@ -390,9 +412,6 @@ async fn adapter_commands_remote_rejections_resolve_alias_and_sanitize_diagnosti
             "remote":{"hostId":session.host_peer,"devicePeerId":session.peer,"projectId":f.alias,
                 "commandId":id,"method":"session.control","target":{"threadId":"thread"}}
         }),true).await.unwrap();
-        let repeat = session.remote_error(&request, &error).await;
-        assert_eq!(repeat["error"]["submissionUnknown"],true,"{repeat}");
-        assert_eq!(repeat["error"]["commandId"],id);
-        serde_json::from_value::<areal_protocol::host::RemoteError>(repeat["error"].clone()).unwrap();
+        assert_rpc_error(session.remote_error(&request, &error).await, "INVALID_PARAMS", true);
     })).await;
 }
