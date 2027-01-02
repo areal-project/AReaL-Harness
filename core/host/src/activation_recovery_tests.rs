@@ -1933,6 +1933,9 @@ async fn assert_busy_engine_survives_idle_stop(
     assert_eq!(refused["state"], "blocked", "{refused}");
     let targets = refused["projects"].as_array().unwrap();
     assert_eq!(targets.len(), 2);
+    let projected = host.project_stop_diagnostic("host.stop", refused.clone())?;
+    assert_eq!(projected["stopDiagnostic"]["category"], "activeWork");
+    assert_eq!(projected["stopDiagnostic"]["projectId"], "project");
     assert_eq!(targets[0]["projectId"], "peer");
     assert_eq!(targets[1]["serviceGeneration"], service.identity.generation);
     for target in targets {
@@ -2929,5 +2932,44 @@ async fn reading_an_interrupted_stop_does_not_finish_the_relay_or_release_admiss
     assert_eq!(host.stop.borrow().as_ref(), Some(&pending));
     assert!(host.admission().is_err());
     assert_eq!(crate::records::fixture::read(&path), bytes);
+    Ok(())
+}
+
+#[tokio::test]
+async fn canonical_alias_cannot_admit_while_original_ensure_waits_for_gate() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let host = schedules::tests::fixture(root.path());
+    let mut sibling = sibling_slot(&host, "sibling");
+    let dir = host.slots.borrow()["project"].registration.data_dir.clone();
+    std::fs::create_dir_all(&dir)?;
+    sibling.registration.data_dir = root.path().join("data-link");
+    std::os::unix::fs::symlink(&dir, &sibling.registration.data_dir)?;
+    host.slots.borrow_mut().insert("sibling".into(), sibling);
+    let _gate = host.gate("project")?.write_owned().await;
+    let mut alias = input(&host);
+    alias.project_id = "sibling".into();
+    {
+        let running = host.ensure_generation(input(&host), false, None);
+        tokio::pin!(running);
+        tokio::select! {
+            biased;
+            result = &mut running => panic!("ensure crossed held gate: {result:?}"),
+            _ = tokio::task::yield_now() => {}
+        }
+        assert!(host.slots.borrow()["project"].live_ensure.is_some());
+        let err = host
+            .ensure_generation(alias.clone(), false, None)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("admissionUnknown"), "{err}");
+        assert!(host.receipt(&alias.request_id)?.is_none());
+    }
+    assert!(host.slots.borrow()["project"].live_ensure.is_none());
+    assert!(
+        host.admit_ensure(&alias, false, None, None)
+            .await?
+            .2
+            .is_none()
+    );
     Ok(())
 }

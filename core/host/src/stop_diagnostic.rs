@@ -65,7 +65,10 @@ pub(super) fn diagnostic(receipt: &Value, evidence: &Value) -> Value {
         return out;
     }
     out["category"] = json!(UNKNOWN_REFUSAL);
-    if receipt["hostBlocked"] == true && evidence["activeWork"] == true {
+    if evidence["activeWork"] == true && evidence["projectId"].is_string() {
+        out["category"] = json!("activeWork");
+        out["projectId"] = evidence["projectId"].clone();
+    } else if receipt["hostBlocked"] == true && evidence["activeWork"] == true {
         out["category"] = json!("activeWork");
     } else if let Some(target) = receipt["projects"]
         .as_array()
