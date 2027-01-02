@@ -191,6 +191,8 @@ pub(super) enum SubmitFault {
 pub(super) struct Connections {
     #[cfg(test)]
     pub(super) submit_fault: Cell<Option<SubmitFault>>,
+    #[cfg(test)]
+    pub(super) hold_request_read: Cell<Option<oneshot::Sender<oneshot::Sender<()>>>>,
     pub browsers: super::browser_service::BrowserService,
     sessions: RefCell<BTreeMap<String, Rc<CoreSession>>>,
     terminals: RefCell<BTreeMap<String, Rc<CoreSession>>>,
@@ -202,6 +204,8 @@ impl Default for Connections {
         Self {
             #[cfg(test)]
             submit_fault: Cell::new(None),
+            #[cfg(test)]
+            hold_request_read: Cell::new(None),
             browsers: Default::default(),
             sessions: RefCell::new(BTreeMap::new()),
             terminals: RefCell::new(BTreeMap::new()),
@@ -461,6 +465,14 @@ impl Connections {
             entered.send(release).unwrap();
             wait.await
                 .map_err(|_| PreDispatchError::wrap(unavailable(), true))?;
+        }
+        #[cfg(test)]
+        if method == "areal/request/read"
+            && let Some(entered) = self.hold_request_read.take()
+        {
+            let (release, wait) = oneshot::channel();
+            entered.send(release).unwrap();
+            wait.await.unwrap();
         }
         let result = session.request(method, params).await?;
         #[cfg(test)]

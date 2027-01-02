@@ -159,7 +159,9 @@ impl gateway_owner::LocalSession {
         reply: &mut Value,
     ) {
         let method = request["method"].as_str().unwrap_or_default();
-        if let Some(composer) = Composer::parse(request) {
+        if (method != "session.sendDeferred" || self.0.deferred_send)
+            && let Some(composer) = Composer::parse(request)
+        {
             return composer.refuse(&self.0, Some(error), reply, false).await;
         }
         // 禁用期间这两个方法在解析项目和查日志前就已拒绝，不能依赖项目可用性。
@@ -228,14 +230,27 @@ impl Composer<'_> {
         reply: &mut Value,
         duplicate: bool,
     ) -> (ComposerDisposition, &'static str) {
+        if reply["code"] == "CAPABILITY_UNAVAILABLE"
+            && !session.deferred_send
+            && self.method == "session.sendDeferred"
+        {
+            return (ComposerDisposition::Rejected, "pre_admit");
+        }
         let pending = error.is_some_and(|e| e.is::<crate::journal::PendingTarget>());
-        let uncertain = !pending
-            && matches!(
-                reply["code"].as_str(),
-                Some(
-                    UNKNOWN_SUBMISSION_CODE | "admissionUnknown" | "readError" | "COMMAND_CONFLICT"
+        let uncertain = if self.method == "session.sendDeferred" {
+            error.is_some_and(|e| submission_unknown(reply["code"].as_str().unwrap_or_default(), e))
+        } else {
+            !pending
+                && matches!(
+                    reply["code"].as_str(),
+                    Some(
+                        UNKNOWN_SUBMISSION_CODE
+                            | "admissionUnknown"
+                            | "readError"
+                            | "COMMAND_CONFLICT"
+                    )
                 )
-            );
+        };
         let unknown = duplicate || uncertain || !matches!(self.absent(session).await, Ok(true));
         if pending && !unknown {
             reply["code"] = json!("SUBMISSION_PENDING");

@@ -7,7 +7,18 @@ use tokio_util::task::AbortOnDropHandle;
 
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
+#[path = "unified_fifo_tests.rs"]
+mod unified_fifo_tests;
+
 async fn connect(f: &Fixture) -> Socket {
+    connect_with(f, false).await
+}
+
+async fn connect_with(f: &Fixture, deferred: bool) -> Socket {
+    let mut capabilities = vec!["gui-read-v1", "gui-write-v1"];
+    if deferred {
+        capabilities.push("deferredSendV1");
+    }
     let ticket = f
         .host
         .loopback
@@ -25,12 +36,19 @@ async fn connect(f: &Fixture) -> Socket {
     let hello = exchange(
         &mut socket,
         &json!({"version":1,"id":"hello","method":"hello","params":{
-            "protocolVersions":[1],"capabilities":["gui-read-v1","gui-write-v1"],
+            "protocolVersions":[1],"capabilities":capabilities,
             "ticket":ticket.ticket,"expectedGeneration":ticket.generation
         }}),
     )
     .await;
     assert_eq!(hello["result"]["hostId"], f.host.identity.host_id);
+    assert_eq!(
+        hello["result"]["negotiatedCapabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("deferredSendV1")),
+        deferred
+    );
     assert_eq!(
         hello["result"]["gatewayGeneration"],
         f.host.identity.generation
@@ -112,6 +130,19 @@ fn identity(reply: &Value, request: &Value, unknown: bool) {
 }
 
 async fn run(case: impl AsyncFnOnce(&Fixture, &areal_engine::Engine, &mut Socket, &Value)) {
+    run_held(async |f, engine, socket, created, _, _| case(f, engine, socket, created).await).await;
+}
+
+async fn run_held(
+    case: impl AsyncFnOnce(
+        &mut Fixture,
+        &std::sync::Arc<areal_engine::Engine>,
+        &mut Socket,
+        &Value,
+        &mut mpsc::UnboundedReceiver<(Value, oneshot::Sender<()>)>,
+        &AbortOnDropHandle<Result<()>>,
+    ),
+) {
     tokio::task::LocalSet::new()
         .run_until(Box::pin(async {
             tokio::time::timeout(
@@ -141,10 +172,10 @@ async fn run(case: impl AsyncFnOnce(&Fixture, &areal_engine::Engine, &mut Socket
                         runtime,
                     )
                     .unwrap();
-                    let f = Fixture::with_server_in(root, None, None, Some(engine.clone())).await;
+                    let mut f = Fixture::with_server_in(root, None, None, Some(engine.clone())).await;
                     let _model = AbortOnDropHandle::new(model_server);
                     let mut listener = loopback::bind(f.host.clone(), true).await.unwrap();
-                    let _listener = AbortOnDropHandle::new(tokio::task::spawn_local(async move {
+                    let listener = AbortOnDropHandle::new(tokio::task::spawn_local(async move {
                         listener.run().await
                     }));
                     let mut socket = connect(&f).await;
@@ -157,7 +188,7 @@ async fn run(case: impl AsyncFnOnce(&Fixture, &areal_engine::Engine, &mut Socket
                     assert!(created["turnId"].is_string() && created["configRevision"].is_u64());
                     assert!(f.host.home.join("host/host.db").is_file());
                     let (_, hold) = calls.recv().await.unwrap();
-                    case(&f, &engine, &mut socket, created).await;
+                    case(&mut f, &engine, &mut socket, created, &mut calls, &listener).await;
                     assert!(calls.is_empty());
                     drop(socket);
                     drop(f);

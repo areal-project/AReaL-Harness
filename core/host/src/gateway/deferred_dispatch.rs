@@ -187,6 +187,7 @@ impl Host {
         };
         self.changed();
         if matches!(row.phase, Phase::Preparing) {
+            let mut settlement = None;
             let result = match self.dispatch_deferred(&row).await {
                 Ok(result) => result,
                 Err(error) => {
@@ -200,8 +201,11 @@ impl Host {
                     let cause = self.revalidate_deferred(&current).err().unwrap_or(error);
                     let reason = cause.to_string();
                     let expired = gateway_owner::now_ms() >= current.expires_at_ms;
+                    settlement = cause
+                        .downcast_ref::<crate::journal::PendingTarget>()
+                        .map(|pending| pending.0.clone());
                     let action = if !expired
-                        && (cause.is::<crate::journal::PendingTarget>()
+                        && (settlement.is_some()
                             || matches!(reason.as_str(), "RECONNECTING" | "RESYNC_REQUIRED"))
                     {
                         Action::Release(row.receipt_sequence)
@@ -225,7 +229,12 @@ impl Host {
             };
             if matches!(result.phase, Phase::Stored) && self.stop.borrow().is_none() {
                 // 全局连接变化与本线程的准入阻塞无关，退避期间仍持有工作槽。
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                let fallback = Duration::from_secs(2);
+                if let Some(wake) = settlement {
+                    let _ = tokio::time::timeout(fallback, wake.notified()).await;
+                } else {
+                    tokio::time::sleep(fallback).await;
+                }
             }
         }
         if self.stop.borrow().is_none() && !self.stop_admission.exiting.get() {

@@ -1065,7 +1065,14 @@ async fn check_coalesced_retries() {
                 .await
                 .unwrap();
         }
-        submit(&mut f).await.reply(json!({"turn":{"id":"done"}}));
+        let call = if pending_target {
+            tokio::time::timeout(Duration::from_secs(1), submit(&mut f))
+                .await
+                .expect("settlement should wake the head before the two-second fallback")
+        } else {
+            submit(&mut f).await
+        };
+        call.reply(json!({"turn":{"id":"done"}}));
         phase(&f, &req, "accepted").await;
         assert!(f.calls.try_recv().is_err());
     }
