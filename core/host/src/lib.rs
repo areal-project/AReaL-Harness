@@ -293,7 +293,17 @@ pub fn operation_offline(
         } else {
             None
         };
-        return Ok(Some(restore_host_stop(record["receipt"].clone(), snapshot)));
+        let mut receipt = restore_host_stop(record["receipt"].clone(), snapshot);
+        if receipt["projects"].is_array()
+            && record["evidence"].get("retirementPending").is_none()
+            && areal_local_service::storage::read_optional::<String>(
+                &home.join("host/identity.json"),
+            )?
+            .is_some_and(|id| receipt["hostId"] == id)
+        {
+            server::observe_stop_children(home, &mut receipt)?;
+        }
+        return Ok(Some(receipt));
     }
     if let Some(receipt) = workbench_owner::WorkbenchOwner::operation_offline(home, request_id)? {
         return Ok(Some(receipt));

@@ -2900,7 +2900,14 @@ impl Host {
                     if record.receipt["method"] == "host.stop"
                         || record.receipt["projects"].is_array()
                     {
-                        return Ok(json!({"operation":record.receipt}));
+                        let mut receipt = record.receipt;
+                        if receipt["generation"] != self.identity.generation
+                            && receipt["hostId"] == self.identity.host_id
+                            && record.evidence.get("retirementPending").is_none()
+                        {
+                            observe_stop_children(&self.home, &mut receipt)?;
+                        }
+                        return Ok(json!({"operation":receipt}));
                     }
                 }
                 if let Some(operation) = self.registry.operation(&query.request_id)? {
@@ -5236,6 +5243,91 @@ fn previous_result(receipt: Value) -> Result<Value> {
         "operation has no completed result; query host.operation with the original requestId",
     ))
 }
+// Inspect only durable replies for this stop. Never contact a successor,
+// create a registry, settle the Relay or rewrite the original tombstone.
+pub(crate) fn observe_stop_children(home: &std::path::Path, receipt: &mut Value) -> Result<()> {
+    if !valid_stop_pointer(receipt)
+        || receipt.get("method").is_some_and(|m| m != "host.stop")
+        || receipt["preparationPending"] == true
+        || completed_stop(receipt)
+        || settled_refusal(receipt)
+    {
+        return Ok(());
+    }
+    let strategy: StopStrategy = serde_json::from_value(receipt["strategy"].clone())?;
+    let mut changed = false;
+    for target in receipt["projects"].as_array_mut().unwrap() {
+        if target["dispatch"] != "started"
+            || ReceiptState::settled(ReceiptState::of(&target["receipt"]))
+        {
+            continue;
+        }
+        let service = target["serviceId"]
+            .as_str()
+            .context("missing stop service ID")?;
+        let child = target["requestId"]
+            .as_str()
+            .context("missing stop request ID")?;
+        let dir = storage::registry(home, service)?;
+        let Some(saved) = storage::read_stop_receipt(&dir, child)? else {
+            continue;
+        };
+        let mut op = saved.operation;
+        let identity = &saved.service.identity;
+        if op.version != VERSION
+            || op.request_id != child
+            || op.service_id != service
+            || op.generation != target["serviceGeneration"]
+            || op.cancel != strategy.cancel()
+            || identity.service_id != service
+            || identity.generation != op.generation
+        {
+            continue;
+        }
+        match op.state {
+            StopOperationState::Blocked => {}
+            StopOperationState::Completed if saved.cleanup_confirmed => {}
+            // An in-process Engine persists cleanup on its pending receipt.
+            // A matching stopped descriptor and free leases prove it exited.
+            StopOperationState::AcceptedPending if saved.cleanup_confirmed => {
+                let Some(current) = storage::read_optional::<Service>(&dir.join("service.json"))?
+                else {
+                    continue;
+                };
+                if current.identity != *identity
+                    || current.owner != saved.service.owner
+                    || current.state != State::Stopped
+                    || storage::project_locks(&identity.data_dir)? != storage::ProjectLocks::Free
+                {
+                    continue;
+                }
+                op.state = StopOperationState::Completed;
+            }
+            _ => continue,
+        }
+        target["receipt"] = stop_receipt(
+            target["projectId"]
+                .as_str()
+                .context("missing stop project ID")?,
+            strategy,
+            &op,
+        );
+        changed = true;
+    }
+    // A child can prove a refusal, never a clean exit of its parent Host.
+    if changed
+        && receipt["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| ReceiptState::settled(ReceiptState::of(&t["receipt"])))
+        && !all_projects_completed(receipt)
+    {
+        receipt["state"] = json!(aggregate(receipt));
+    }
+    Ok(())
+}
+
 fn stop_receipt(project: &str, strategy: StopStrategy, operation: &StopOperation) -> Value {
     let mut value = json!({"version":VERSION,"requestId":operation.request_id,"projectId":project,"serviceId":operation.service_id,"serviceGeneration":operation.generation,"strategy":strategy,"state":operation.state});
     if let Some(message) = &operation.message {
