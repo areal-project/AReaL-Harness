@@ -161,11 +161,22 @@ async fn deferred_restart_reclaims_only_before_dispatch() -> Result<()> {
     let root = tempfile::tempdir()?;
     let old = Journal::new(root.path())?;
     let a = key();
-    let b = key();
+    // 两个线程才能同时有 preparing 和 dispatching 队首。
+    let b = Key {
+        thread_id: "other".into(),
+        ..key()
+    };
+    let message = |k: &Key| {
+        let Submit(mut input) = submit("message") else {
+            unreachable!()
+        };
+        input.params.thread_id.clone_from(&k.thread_id);
+        Submit(input)
+    };
     let mut seq = 0;
     let binding = fence();
     for k in [&a, &b] {
-        let stored = old.deferred(k, submit("message")).await?;
+        let stored = old.deferred(k, message(k)).await?;
         let claim = old.deferred(k, Claim(stored.receipt_sequence)).await?;
         if k == &a {
             seq = claim.receipt_sequence;
@@ -183,7 +194,7 @@ async fn deferred_restart_reclaims_only_before_dispatch() -> Result<()> {
             .await
             .is_err()
     );
-    let unknown = new.deferred(&b, submit("message")).await?;
+    let unknown = new.deferred(&b, message(&b)).await?;
     assert!(matches!(unknown.phase, Phase::Unknown));
     assert_eq!(unknown.fence.unwrap().request_id, binding.request_id);
     assert!(
@@ -494,7 +505,14 @@ async fn deferred_lookup_and_fifo_survive_release_and_restart() -> Result<()> {
         0
     );
     let a = journal.deferred(&first, submit("one")).await?;
-    journal.deferred(&second, submit("two")).await?;
+    let b = journal.deferred(&second, submit("two")).await?;
+    assert!(b.stored_at_ms > a.stored_at_ms);
+    assert!(
+        journal
+            .deferred(&second, Claim(b.receipt_sequence))
+            .await
+            .is_err()
+    );
     let claimed = journal.deferred(&first, Claim(a.receipt_sequence)).await?;
     let returned = journal
         .deferred(&first, Release(claimed.receipt_sequence))
@@ -553,6 +571,22 @@ async fn deferred_blocks_native_admission_only_on_unsettled_target() -> Result<(
     let claim = journal.deferred(&k, Claim(stored.receipt_sequence)).await?;
     let native = json!({"operationId":Uuid::new_v4(),"method":"areal/turn/submit","params":{"threadId":"thread"}});
     journal.native_preflight("project", &native, true).await?;
+    let mut legacy = native.clone();
+    legacy["remote"] = json!({"method":"session.send"});
+    assert!(
+        journal
+            .native_preflight("project", &legacy, true)
+            .await
+            .unwrap_err()
+            .is::<PendingTarget>()
+    );
+    assert!(
+        journal
+            .native_admit("project", legacy, true)
+            .await
+            .unwrap_err()
+            .is::<PendingTarget>()
+    );
     let proof = fence();
     let token = proof.ownership_token;
     journal
@@ -690,5 +724,31 @@ async fn deferred_updates_follow_commits_and_isolate_slow_readers() -> Result<()
     journal.deferred(&k, Read).await?;
     journal.deferred(&k, submit("private")).await?;
     assert!(active.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn deferred_sequence_survives_clock_rollback_and_receipt_updates() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let first = key();
+    let journal = Journal::new(root.path())?;
+    let stored = journal.deferred(&first, submit("one")).await?;
+    drop(journal);
+    let path = root
+        .path()
+        .join("host/journals/records")
+        .join(format!("{}.json", storage::digest(b"project")));
+    let mut record: Record = crate::records::read(&path)?;
+    let future = stored.stored_at_ms + 60_000;
+    record.deferred_send_v1[0].stored_at_ms = future;
+    crate::records::write(&path, &record)?;
+    let journal = Journal::new(root.path())?;
+    let second = journal.deferred(&key(), submit("two")).await?;
+    let claimed = journal
+        .deferred(&first, Claim(stored.receipt_sequence))
+        .await?;
+    assert!(claimed.receipt_sequence > second.receipt_sequence);
+    assert_eq!(claimed.stored_at_ms, future);
+    assert_eq!(second.stored_at_ms, future + 1);
     Ok(())
 }
