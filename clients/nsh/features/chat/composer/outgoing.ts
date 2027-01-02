@@ -223,7 +223,7 @@ export class ThreadOutbox {
     this.publish(settleDraft(this.rows, id, unknownId ? "unknown" : "failed", { reason, requestId: unknownId }));
   }
   accept(id: string, result: Admission) {
-    const job = this.rows.find(row => row.id === id);
+    const job = this.rows.find(row => row.id === id && (row.status === "active" || row.status === "unknown"));
     if (!job) return;
     const accepted = acceptedDraft(job, this.steeredTurn, result);
     if (accepted && job.optimistic) this.echo = { row: job, turnId: accepted.turnId };

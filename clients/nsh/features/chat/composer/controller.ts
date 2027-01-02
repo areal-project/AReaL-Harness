@@ -2,8 +2,9 @@ import { allocate } from "../../worktree/model";
 import { recordUnknownReviewSubmission, reconcileReviewSubmission, reviewContextParts,
   type ReviewBatch } from "../../diff/reviewComments";
 import {
-  SubmissionLocks, modelChange, composerReceipt, continuedTurnId, creationMissing, isConfirmedDefiniteRejection, recoverableSendId, recoveredOutcome,
+  ReceiptReconciler, SubmissionLocks, messageReceipt, modelChange, composerReceipt, continuedTurnId, creationMissing, isConfirmedDefiniteRejection, recoverableSendId, recoveredOutcome,
 } from "../../../../client-ts/src/composer-session/index.ts";
+import type { ThreadOutbox } from "./outgoing";
 import { Storage } from "nsh";
 import type {
   RemoteCommandResult,
@@ -46,6 +47,7 @@ type Pending = {
   firstMessage?: boolean;
   connectionId?: string;
   outboxId?: string;
+  unknownSince?: number;
   worktree?: boolean;
   domainAllocate?: boolean;
   commandId: string;
@@ -69,6 +71,13 @@ export type SubmissionEvent =
 
 // 键不含连接或订阅，切回同一授权主体的同一线程时仍须先核对原命令。
 const locks = new SubmissionLocks<Pending>();
+const receipts = new ReceiptReconciler({
+  now: Date.now,
+  after(ms, run) {
+    const timer = setTimeout(run, ms);
+    return () => clearTimeout(timer);
+  },
+});
 const submissionListeners = new Map<string, Set<(event: SubmissionEvent) => void>>();
 
 type SidePending = {
@@ -109,18 +118,7 @@ export function scopeKey(host: ShellHostAdapter, p: Pick<Project, "projectId">, 
   if (!auth?.hostId || !auth.principal || !p.projectId) throw Error("Missing authority");
   return JSON.stringify([auth.hostId, auth.principal, p.projectId, threadId]);
 }
-export function messageReceipt(result: RemoteCommandResult) {
-  const receipt = ownProp(result, "receipt");
-  const nested = isPlainObject(receipt) ? ownProp(receipt, "result") : undefined;
-  const id = (name: string) => {
-    for (const source of [result, nested, receipt]) {
-      if (!isPlainObject(source)) continue;
-      const value = ownProp(source, name);
-      if (typeof value === "string" && value) return value;
-    }
-  };
-  return { turnId: id("turnId"), queueItemId: id("queueItemId"), messageId: id("messageId") };
-}
+export { messageReceipt } from "../../../../client-ts/src/composer-session/index.ts";
 
 function settle(key: string, p: Pending, r: RemoteCommandResult) {
   if (!locks.current(key, p)) return;
@@ -190,7 +188,7 @@ export class Submissions {
   ) {
     if (scopeKey(this.host, this.project, input.threadId) !== this.key)
       throw Error("Authority changed");
-    const p = {
+    const p: Pending = {
       ...input,
       projectId: this.project.projectId,
       commandId: crypto.randomUUID(),
@@ -214,6 +212,7 @@ export class Submissions {
       throw error;
     } finally {
       p.sending = false;
+      if (locks.current(this.key, p)) p.unknownSince = Date.now();
       notifyKey(this.key);
     }
   }
@@ -225,6 +224,45 @@ export class Submissions {
     notifyKey(this.key);
     return true;
   }
+  private async readOriginal(p: Pending, current: () => boolean, onMissing?: (commandId: string) => void) {
+    const connection = this.host.connectionIdentity?.()?.connectionId;
+    const receipt = await this.host.readFrozenReceipt!(p.projectId, p.commandId) as RemoteCommandResult;
+    if (!current() || !locks.current(this.key, p) || scopeKey(this.host, this.project, p.threadId) !== this.key ||
+        connection !== this.host.connectionIdentity?.()?.connectionId) return;
+    if (p.method === "session.create" && !p.worktree && creationMissing(receipt, p.commandId, p.connectionId, connection)) {
+      onMissing?.(p.commandId);
+      return;
+    }
+    return settle(this.key, p, receipt);
+  }
+
+  watchSend(commandId: string, outgoing: ThreadOutbox, onSlow: () => void) {
+    const p = locks.send(this.key);
+    if (!p || p.sending || !p.outboxId || !p.threadId || p.commandId !== commandId) return;
+    const { threadId, projectId, outboxId } = p;
+    const watch = receipts.watch(this.key, commandId, {
+      onSlow,
+      read: async (id, current) => {
+        if (!locks.current(this.key, p) || p.commandId !== id) return true;
+        if (scopeKey(this.host, this.project, threadId) !== this.key) return true;
+        let confirmed;
+        try {
+          confirmed = await this.readOriginal(p, current);
+        } catch (error) {
+          // Only a validated rejection releases this lock. A failed read never rejects a row.
+          if (locks.current(this.key, p) || !isConfirmedDefiniteRejection(error, id)) throw error;
+          outgoing.reject(outboxId, error instanceof Error ? error.message : String(error));
+          return true;
+        }
+        if (!confirmed) return false;
+        outgoing.accept(outboxId, messageReceipt(confirmed));
+        return true;
+      },
+    }, p.unknownSince);
+    const unwatch = this.host.deferred?.()?.watch(commandId, { executionProjectId: projectId, threadId }, watch.wake);
+    return { commandId, wake: watch.wake, stop() { watch.stop(); unwatch?.(); } };
+  }
+
   async check(onMissing?: (commandId: string) => void) {
     const p = locks.send(this.key) ?? locks.queue(this.key).find(entry => !entry.sending);
     if (!p) return;
@@ -251,18 +289,7 @@ export class Submissions {
       return settle(this.key, p, { method: p.method, commandId, submissionUnknown: false,
         admissionState: rejected ? "rejected" : "accepted", target: { threadId: p.threadId }, turnId: outcome.turnId });
     }
-    const connection = this.host.connectionIdentity?.()?.connectionId;
-    const r = (await this.host.readFrozenReceipt!(
-      this.project.projectId,
-      commandId,
-    )) as RemoteCommandResult;
-    if (!locks.current(this.key, p) || scopeKey(this.host, this.project, p.threadId) !== this.key ||
-        connection !== this.host.connectionIdentity?.()?.connectionId) return;
-    if (p.method === "session.create" && !p.worktree && creationMissing(r, commandId, p.connectionId, connection)) {
-      onMissing?.(commandId);
-      return;
-    }
-    return settle(this.key, p, r);
+    return this.readOriginal(p, () => true, onMissing);
   }
 }
 

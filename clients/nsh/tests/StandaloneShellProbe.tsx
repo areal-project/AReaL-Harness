@@ -158,7 +158,7 @@ host.readFrozenReceipt = async (projectId, commandId) => {
   if (projectId !== "proj-areal" || !reviewId || commandId !== reviewId) throw Error("Wrong receipt");
   checks++;
   sent.set([...sent(), "check-" + checks]);
-  return { method: "session.send", commandId: checks === 1 ? "foreign" : reviewId,
+  return { method: "session.send", turnId: "review-turn", commandId: checks === 1 ? "foreign" : reviewId,
     admissionState: "accepted", submissionUnknown: false,
     target: { projectId, threadId: "thread-main", expectedConfigRevision: 2 } };
 };
@@ -178,7 +178,7 @@ host.composerSend = async (id, commandId, params) => {
       receipt: { queueItemId: "queue-follow" } };
   }
   sent.set([...sent(), params.enqueue ? "queue/" + params.expectedTurnId : id.threadId + "/" + params.text]);
-  return { method: "session.send", commandId, admissionState: "accepted", submissionUnknown: false,
+  return { method: "session.send", commandId, admissionState: "accepted", submissionUnknown: false, turnId: "sent-turn",
     target: { projectId: id.projectId, threadId: id.threadId, expectedConfigRevision: params.expectedConfigRevision } };
 };
 mount(() => (

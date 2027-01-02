@@ -1,4 +1,4 @@
-import { Text, View, mount, signal } from "nsh";
+import { Text, View, host, mount, signal } from "nsh";
 import { Button } from "nsh-longbridge";
 import { Window } from "nsh/desktop";
 import { ChatFeature, type ChatComposerHandle } from "../features/chat/ChatFeature";
@@ -19,9 +19,11 @@ const mounted = signal(true);
 const log = signal<string[]>([]);
 const pushLog = (entry: string) => log.set([...log(), entry]);
 
+const rejectConfigureOnRead = host.params?.rejectConfigureOnRead === true;
 const activeFix = createActiveComposerFixture({
   threadId: "thread-ui-active",
-  planMode: true,
+  planMode: !rejectConfigureOnRead,
+  rejectConfigureOnRead,
   usageMode: "unavailable",
 });
 
@@ -91,8 +93,29 @@ const busyFix = createActiveComposerFixture({
   threadId: "thread-ui-busy",
   running: true,
   withQueue: true,
-  triggerUnknownSend: true,
 });
+const busySend = busyFix.host.composerSend!;
+const busyRead = busyFix.host.readFrozenReceipt!;
+const sent: string[] = [];
+let original: string | undefined;
+let releaseReceipt = false;
+busyFix.host.composerSend = async (...args) => {
+  const result = await busySend(...args);
+  sent.push(args[2].text);
+  if (!original) {
+    original = args[1];
+    if (host.params?.receipt === "accepted") return { ...result, receipt: undefined };
+    throw Error("Transport closed");
+  }
+  pushLog("follow-ups:" + sent.slice(1).join(","));
+  return result;
+};
+busyFix.host.readFrozenReceipt = async (project, id) => {
+  if (id !== original) throw Error("Wrong command");
+  const receipt = await busyRead(project, id);
+  if (host.params?.receipt && releaseReceipt) return { ...receipt as object, admissionState: host.params.receipt };
+  return releaseReceipt ? receipt : { commandId: id, admissionState: "notFound", submissionUnknown: false };
+};
 
 // 共享内存草稿存储，供跨重挂载粘贴块 ID 防碰撞与迟到发送清空旧稿 UI 回归测试使用。
 const probeDrafts = new Map<string, ThreadDraftPayload>();
@@ -275,6 +298,9 @@ mount(() => (
         holdActivation = !holdActivation;
         if (!holdActivation) resumeActivation?.();
       }}>Pause/resume activation</Button> : null}
+      {() => mode() === "busy" ? <Button testID="probe.receipt" onPress={() => {
+        releaseReceipt = true;
+      }}>Release receipt</Button> : null}
       <Text testID="probe.log">{() => log().join(" | ")}</Text>
 
       <View style={{ flex: 1 }}>

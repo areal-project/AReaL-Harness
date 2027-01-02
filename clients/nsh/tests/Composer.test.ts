@@ -281,6 +281,7 @@ test("accepted send clears only matching persisted revision on the target thread
     composerSend: async (_: unknown, commandId: string) => ({
       commandId,
       method: "session.send",
+      turnId: "accepted-turn",
       target: { threadId: owner.threadId, expectedConfigRevision: 2 },
       submissionUnknown: false,
       admissionState: "accepted",
@@ -650,6 +651,7 @@ test("[R1 P1-2] clear on accepted respects original expectedRevision and preserv
     readFrozenReceipt: async () => ({
       commandId: capturedCmd,
       method: "session.send",
+      turnId: "accepted-turn",
       submissionUnknown: false,
       admissionState: "accepted",
       target: { projectId: owner.projectId, threadId: threadOwner.threadId, expectedConfigRevision: 2 },
@@ -662,6 +664,7 @@ test("[R1 P1-2] clear on accepted respects original expectedRevision and preserv
   releaseSend({
     commandId: capturedCmd,
     method: "session.send",
+    turnId: "accepted-turn",
     submissionUnknown: false,
     admissionState: "accepted",
     target: { projectId: owner.projectId, threadId: threadOwner.threadId, expectedConfigRevision: 2 },
@@ -687,6 +690,7 @@ test("[R1 P1-2] clear on accepted respects original expectedRevision and preserv
     readFrozenReceipt: async () => ({
       commandId: cmd2,
       method: "session.send",
+      turnId: "accepted-turn",
       submissionUnknown: false,
       admissionState: "accepted",
       target: { projectId: owner.projectId, threadId: threadOwner2.threadId, expectedConfigRevision: 4 },
@@ -1012,6 +1016,7 @@ test("[R2 P1-1] DraftComposer first-send completes after unmount: remounted view
   releaseSend({
     commandId: sendCmdId,
     method: "session.send",
+    turnId: "accepted-turn",
     submissionUnknown: false,
     admissionState: "accepted",
     target: { projectId: proj.projectId, threadId: "t-sent-after-unmount", expectedConfigRevision: 1 },
@@ -1188,6 +1193,7 @@ test("[R2 P1-4] Submissions notifies remounted listeners with confirmed draftRev
   releaseSend({
     commandId: cmdId,
     method: "session.send",
+    turnId: "accepted-turn",
     submissionUnknown: false,
     admissionState: "accepted",
     target: { projectId: owner.projectId, threadId: threadOwner.threadId, expectedConfigRevision: 1 },
@@ -1536,7 +1542,7 @@ test("Composer sends review context across files once and reconciles only the ma
     composerSend: async (_: unknown, commandId: string, params: unknown) => {
       writes++; id = commandId; sent = params; throw Error("disconnect");
     },
-    readFrozenReceipt: async () => ({ commandId: receiptId, method: "session.send", admissionState: "accepted",
+    readFrozenReceipt: async () => ({ commandId: receiptId, method: "session.send", admissionState: "accepted", turnId: "review-turn",
       submissionUnknown: false, target: { threadId: owner.threadId, expectedConfigRevision: 2 } }),
   });
   const message = { text: "", draftRevision: 9, review: { key, comments } };
@@ -1763,4 +1769,56 @@ test("unconfirmed queue rows survive remount independently and never hold sends 
   expect(first.submissions.queuePending.map(p => p.targetQueueItemId)).toEqual(["b"]);
   second.submissions.reconcileQueue(identity.threadId, { ...queue, revision: 5, items: [] });
   expect(first.submissions.pending).toBe(undefined);
+});
+
+test("a command event wakes one original read and a replaced connection cannot admit its reply", async () => {
+  const threadId = "watch-send";
+  const outbox = new ThreadOutbox();
+  const message = { text: "2", draftRevision: 2 };
+  outbox.enqueue(message, 1, false, "running");
+  const { row, target } = outbox.take("running")!;
+  let command = "", connectionId = "old", reads = 0, writes = 0;
+  let event!: () => void, release!: () => void;
+  let unwatched = false;
+  const host = adapter({
+    connectionIdentity: () => ({ connectionId }),
+    composerSend: async (_: unknown, id: string) => { command = id; writes++; throw Error("lost"); },
+    readFrozenReceipt: async (project: string, id: string) => {
+      if (project !== owner.projectId || id !== command) throw Error("wrong command");
+      reads++;
+      await new Promise<void>(resolve => { release = resolve; });
+      return { commandId: id, method: "session.send", admissionState: "accepted", submissionUnknown: false,
+        target: { threadId, expectedConfigRevision: 1 }, turnId: connectionId + "-" + reads };
+    },
+    deferred: () => ({
+      watch(id: string, target: object, wake: () => void) {
+        expect(id).toBe(command);
+        expect(target).toEqual({ executionProjectId: owner.projectId, threadId });
+        event = wake;
+        return () => { unwatched = true; };
+      },
+    }),
+  });
+  const composer = new Composer(host, { ...owner, threadId });
+  await fails(() => composer.send(1, message, target, row.id), "lost");
+  outbox.reject(row.id, "lost", command);
+  const watch = composer.submissions.watchSend(command, outbox, () => {})!;
+  expect(reads).toBe(1);
+  connectionId = "new";
+  event();
+  watch.wake();
+  expect(reads).toBe(1);
+  release();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(reads).toBe(2);
+  expect(outbox.rows[0].status).toBe("unknown");
+  expect(composer.submissions.sendPending?.commandId).toBe(command);
+  release();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(outbox.acceptedTurn).toBe("new-2");
+  expect(composer.submissions.sendPending).toBe(undefined);
+  watch.stop();
+  event();
+  expect(unwatched).toBe(true);
+  expect([reads, writes]).toEqual([2, 1]);
 });

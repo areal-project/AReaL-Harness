@@ -50,8 +50,22 @@ export function enqueueDraft<T extends OutgoingDraft>(items: readonly T[], draft
   return [...items, { ...draft, status: "waiting" }];
 }
 
+/** Capture depends on this editor and its authority only. Receipt barriers belong to dispatch. */
+export function canCapture(input: {
+  hasContent: boolean; composing: boolean; invalidAttachment: boolean;
+  writable: boolean; archived?: boolean; permitted: boolean;
+  localOutbox: boolean; dispatchReady: boolean;
+}) {
+  return input.hasContent && !input.composing && !input.invalidAttachment &&
+    input.writable && !input.archived && input.permitted && (input.localOutbox || input.dispatchReady);
+}
+
+export function ownsDraftRevision(current: number, captured?: number) {
+  return captured === undefined || captured === current;
+}
+
 export function submitDraft<T extends OutgoingDraft>(items: readonly T[], draft: T, isTurnActive: boolean) {
-  const starting = items.some(row => row.status === "waiting" || row.status === "active");
+  const starting = items.some(row => row.status === "waiting" || row.status === "active" || row.status === "unknown");
   return enqueueDraft<T>(items, { ...draft, optimistic: !isTurnActive && !starting });
 }
 
@@ -68,12 +82,20 @@ export function outboxFrame<T extends OutgoingDraft>(
 
 export function settleDraft<T extends OutgoingDraft>(items: readonly T[], id: string,
   status: OutgoingDraft["status"], fields?: Pick<OutgoingDraft, "requestId" | "queueItemId" | "reason">) {
-  if (!items.some(item => item.id === id)) return items;
+  const row = items.find(item => item.id === id);
+  if (!row || row.status === "queued" || row.status === "failed" ||
+      (row.status === "unknown" && (status === "active" || status === "waiting" ||
+        (fields?.requestId && fields.requestId !== row.requestId)))) return items;
   return items.map(item => item.id === id ? { ...item, ...fields, status } : item);
 }
 
+export function canDispatch(items: readonly OutgoingDraft[], submissionPending = false, pendingUnknownCount = 0) {
+  return !submissionPending && pendingUnknownCount === 0 &&
+    !items.some(item => item.status === "active" || item.status === "unknown");
+}
+
 export function nextDraft<T extends OutgoingDraft>(items: readonly T[]) {
-  if (items.some((item) => item.status === "active" || item.status === "unknown")) return;
+  if (!canDispatch(items)) return;
   return items.find((item) => item.status === "waiting");
 }
 

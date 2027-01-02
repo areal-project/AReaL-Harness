@@ -1,5 +1,5 @@
 import {
-  SubmissionLocks, composerActions, configurationRevision, isConfirmedDefiniteRejection,
+  SubmissionLocks, canCapture, canDispatch, ownsDraftRevision, composerActions, configurationRevision, isConfirmedDefiniteRejection,
   hasTurnActivityData, modelChange, nextDraft, outboxFrame, pendingMessage, projectUnifiedQueue, reconcilePendingQueueMutation,
   settleDraft, showsWorking, submissionScope, submitDraft, type OutgoingDraft,
 } from "./index.ts";
@@ -151,3 +151,62 @@ for (const name of [
 ]) {
   check(exercised.has(name), "seed missed " + name);
 }
+
+// Independent reference FIFO. Messages can have identical text but never share an editor revision.
+seed = 403;
+const model: string[] = [];
+const dispatched = new Set<string>();
+const terminal = new Map<string, "queued" | "failed">();
+let rows: readonly OutgoingDraft[] = [];
+let active: string | undefined;
+let uncertain = false, behindUnknown = 0, editorRevision = 0;
+function capture() {
+  const id = String(++editorRevision);
+  check(canCapture({ hasContent: true, composing: false, invalidAttachment: false, permitted: true,
+    writable: true, localOutbox: true, dispatchReady: canDispatch(rows, !!active, Number(uncertain)) }),
+    "input blocked behind " + active);
+  if (uncertain) behindUnknown++;
+  model.push(id);
+  rows = submitDraft(rows, { id, text: "same", files: [], status: "waiting", steer: false,
+    context: { draftRevision: editorRevision } }, false);
+  check(rows.at(-1)?.id === id && rows.at(-1)?.status === "waiting", "lost capture " + id);
+  check(ownsDraftRevision(editorRevision, Number(id)), "wrong draft at capture");
+  editorRevision++;
+}
+function dispatch() {
+  const next = nextDraft(rows);
+  check(next?.id === (active ? undefined : model[0]), "wrong FIFO head");
+  if (!next) return;
+  active = next.id;
+  check(!dispatched.has(active), "duplicate dispatch " + active);
+  dispatched.add(active);
+  rows = settleDraft(rows, active, "active", { requestId: "command-" + active });
+}
+function finish(status: "queued" | "failed") {
+  if (!active) return;
+  check(!ownsDraftRevision(editorRevision, Number(active)), "late receipt cleared new revision");
+  check(model.shift() === active && !terminal.has(active), "duplicate or out-of-order terminal " + active);
+  terminal.set(active, status);
+  rows = settleDraft(rows, active, status, { queueItemId: status === "queued" ? "q-" + active : undefined });
+  rows = settleDraft(rows, active, "unknown");
+  rows = settleDraft(rows, active, status === "queued" ? "failed" : "queued");
+  active = undefined;
+  uncertain = false;
+}
+for (step = 0; step < 800; step++) {
+  const action = random(8);
+  if (action < 3) capture();
+  else if (action < 5) dispatch();
+  else if (action === 5 && active) {
+    rows = settleDraft(rows, active, "unknown", { requestId: "command-" + active });
+    uncertain = true;
+  } else if (active) finish(action === 6 ? "failed" : "queued");
+  check(rows.every(row => !terminal.has(row.id) || terminal.get(row.id) === row.status), "terminal regression");
+  check(rows.filter(row => !terminal.has(row.id)).map(row => row.id).join() === model.join(), "FIFO mismatch");
+  if (uncertain) check(!nextDraft(rows), "dispatch passed an unknown");
+}
+while (model.length) {
+  dispatch();
+  finish("queued");
+}
+check(behindUnknown > 0 && dispatched.size === rows.length && terminal.size === rows.length, "incomplete admissions");
