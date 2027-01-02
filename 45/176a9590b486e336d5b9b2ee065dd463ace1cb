@@ -1,0 +1,39 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_8b5764483ed8c9::t_a2e0e970de64a3 5,34-35,41-42,50,60,123,130,167,169,171,183-185,271,2350-2354,2457-2465,2514,2684-2700,2825-2833,2836-2837,2839-2853,2855-2897,2901-2957,2959-2976,2978-3149,3168-3175,3231,3247,3315-3334,3340-3354,3356,3360-3391,3393-3395,3397-3418,3421-3431,3433-3451,3453-3484,3486-3563,3565,3571
+clients/nsh/app-shell/OverlayLayer.tsx
+  s_8b5764483ed8c9::t_8b8d15a246d3bf 1-244
+clients/nsh/app-shell/RightWorkbenchShell.tsx
+  s_8b5764483ed8c9::t_01eb2eed976355 1-286
+clients/nsh/app-shell/SidebarShell.tsx
+  s_8b5764483ed8c9::t_6145667d752cae 1-189
+clients/nsh/app-shell/WorkbenchPanes.tsx
+  s_8b5764483ed8c9::t_7eb574042237ae 1-282
+clients/nsh/app-shell/WorkspaceContent.tsx
+  s_8b5764483ed8c9::t_fc67b8e007d250 1-219
+clients/nsh/app-shell/WorkspaceTitleBar.tsx
+  s_8b5764483ed8c9::t_4f031bbcbf76b2 1-209
+clients/nsh/app-shell/nativeSettings.ts
+  s_8b5764483ed8c9::t_6b376bece624e1 78-107
+scripts/cargo-test-runner.sh
+  s_8b5764483ed8c9::t_310981e14de675 1-80
+scripts/local-cargo.py
+  s_8b5764483ed8c9::t_b75980f73526f5 6,15,17,22,31-35,48-68,72-98,359-758,890-1121,1586,1597,1800-1801,1806,1812,1814-1815,1863-1881,1885-1894,1896,1900,1931-1933,1936,1938,1960,2049-2050,2060,2076-2085,2089,2100-2110,2235,2244,2247-2253,2255-2288,2322,2332,2340
+scripts/tests/test_local_cargo.py
+  s_8b5764483ed8c9::t_51c623ff27282e 2349-3573
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "45176a9590b486e336d5b9b2ee065dd463ace1cb",
+  "prompts": {},
+  "sessions": {
+    "s_8b5764483ed8c9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d722-747e-70c3-99d4-6bf63f40b28f",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}
