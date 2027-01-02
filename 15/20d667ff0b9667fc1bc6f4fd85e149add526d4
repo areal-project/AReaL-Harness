@@ -1,0 +1,29 @@
+clients/nsh/features/overview/OverviewPanel.tsx
+  s_508bdf38a1de81::t_af94f2f157dd54 21,164,167,490
+clients/nsh/ui-kit/Workbench.tsx
+  s_508bdf38a1de81::t_af94f2f157dd54 16,44,60-61,114
+clients/nsh/ui-kit/material.ts
+  s_508bdf38a1de81::t_af94f2f157dd54 8,67-73,77-108
+clients/nsh/ui-kit/SurfacePrimitives.tsx
+  s_508bdf38a1de81::t_af94f2f157dd54 1,3,156-158,161,163-173,191,194,198
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1520d667ff0b9667fc1bc6f4fd85e149add526d4",
+  "prompts": {},
+  "sessions": {
+    "s_508bdf38a1de81": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d74b-6f57-7253-b117-dc88df711949",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_af94f2f157dd54": 1,
+    "t_f5ab38a5ebf052": 1
+  }
+}
