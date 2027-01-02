@@ -1,0 +1,219 @@
+clients/gui/renderer/src/state/useConversationObservation.test.tsx
+  s_3900c9db449170::t_8f418a09b29141 18,31-37,58-67
+  s_3900c9db449170::t_cd20efcffd7be1 68
+clients/gui/renderer/src/bots/BotRoster.tsx
+  s_3900c9db449170::t_8f418a09b29141 1-396
+clients/gui/renderer/src/i18n/messages/botsInspector.ts
+  s_3900c9db449170::t_8f418a09b29141 203
+clients/gui/packages/ui/src/conversation/composer-surface/composer-surface.css
+  s_3900c9db449170::t_8f418a09b29141 91-94
+clients/gui/renderer/src/task-center/types.ts
+  s_3900c9db449170::t_8f418a09b29141 23
+clients/gui/renderer/src/messages/turnNoticeCoalescing.ts
+  s_3900c9db449170::t_8f418a09b29141 40,92,253-258,306-307,311
+clients/gui/scripts/smoke-navigation.mjs
+  s_3900c9db449170::t_8f418a09b29141 11-20
+clients/gui/scripts/schedule-reliability-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 1,446,1149
+clients/gui/renderer/src/state/useWorkbenchSurfaces.ts
+  s_3900c9db449170::t_8f418a09b29141 33-37,55,135-136
+clients/gui/renderer/src/MessagesRender.test.tsx
+  s_3900c9db449170::t_8f418a09b29141 59-64,139-141,165-244
+  s_3900c9db449170::t_76ba2a6ff2b2b9 245
+clients/gui/renderer/src/bots/BotAccountView.tsx
+  s_3900c9db449170::t_8f418a09b29141 2,11
+clients/gui/renderer/src/state/conversationCatalog.ts
+  s_3900c9db449170::t_8f418a09b29141 37-39,59-99,114,120,157,165
+clients/gui/scripts/plugin-detail-ui-smoke.mjs
+  s_3900c9db449170::t_45cb8a405c496f 250-251
+  s_3900c9db449170::t_8f418a09b29141 97,219-245,374-375,380-381,395-405,427-428
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.css
+  s_3900c9db449170::t_8f418a09b29141 3,14,36-39
+clients/gui/renderer/src/state/conversationStage.test.tsx
+  s_3900c9db449170::t_8f418a09b29141 368-369
+clients/gui/renderer/src/i18n/messages/timeline.ts
+  s_3900c9db449170::t_8f418a09b29141 43-82,100-101,104,112-113,120-121,124-125
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_3900c9db449170::t_8f418a09b29141 11,18,58,101-126,129
+clients/gui/renderer/src/views/SidebarProjectGroup.tsx
+  s_3900c9db449170::t_8f418a09b29141 2,79,92,96-124,197,200-205,256,337,368-372,378-391,403,499
+clients/gui/renderer/src/views/TaskWorkspace.tsx
+  s_3900c9db449170::t_8f418a09b29141 50,132,136-137,139,141
+clients/gui/renderer/src/settings/PluginCenter.css
+  s_3900c9db449170::t_8f418a09b29141 5,13,16-17,20,22-23,25-26,28-30,32-34,36-41,43-46,48-54,408,425,435-436,446-448,450,452-454,456-484,486-528,635,846
+clients/gui/renderer/src/UpdateIndicator.tsx
+  s_3900c9db449170::t_8f418a09b29141 19-22
+clients/gui/renderer/src/task-center/ScheduleCreationView.tsx
+  s_3900c9db449170::t_8f418a09b29141 40-94,103-109,111-130
+  s_3900c9db449170::t_83cf504bca003f 39
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  s_3900c9db449170::t_8f418a09b29141 6,28,616-622
+clients/gui/renderer/src/state/useSidebarNavigation.ts
+  s_3900c9db449170::t_8f418a09b29141 44,151,777-780,783,801,1026-1027,1046
+clients/gui/renderer/src/views/SidebarOrganizeMenu.tsx
+  s_3900c9db449170::t_8f418a09b29141 16,72,74
+clients/gui/renderer/src/Messages.tsx
+  s_3900c9db449170::t_8f418a09b29141 1366-1370
+clients/gui/renderer/src/views/WorkbenchChrome.test.tsx
+  s_3900c9db449170::t_8f418a09b29141 128-130,146
+clients/gui/renderer/src/settings/plugin-center/PluginCatalogList.tsx
+  s_3900c9db449170::t_8f418a09b29141 1,5,16-35,103,128,154,164
+clients/gui/renderer/src/state/useConversationObservation.ts
+  s_3900c9db449170::t_8f418a09b29141 9,87
+clients/gui/renderer/test-fixtures/sidebar-p2.tsx
+  s_3900c9db449170::t_8f418a09b29141 575
+clients/gui/renderer/src/ConversationTimeline.layout.css
+  s_3900c9db449170::t_8f418a09b29141 1-12
+clients/gui/scripts/conversation-flow-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 256,263
+clients/gui/renderer/src/conversationPresentation.ts
+  s_3900c9db449170::t_8f418a09b29141 1581-1589,1591,1593-1595,1597,1599-1602,1604-1607,1609-1613,1616-1617
+clients/gui/renderer/src/settings/plugin-center/pluginMetadata.ts
+  s_3900c9db449170::t_8f418a09b29141 15,18-19
+clients/gui/renderer/src/views/sidebarRows.ts
+  s_3900c9db449170::t_8f418a09b29141 8,48
+clients/gui/renderer/src/App.tsx
+  s_3900c9db449170::t_8f418a09b29141 59,134,243,273,296,334,405-409,412,427,462-468,470,553,702,704,708-715,719,731,755,784-785
+clients/gui/packages/ui/src/workbench/task-title-overflow/task-title-overflow.md
+  s_3900c9db449170::t_8f418a09b29141 4,9,30
+clients/gui/renderer/src/views/WorkbenchChrome.tsx
+  s_3900c9db449170::t_8f418a09b29141 50-52,54,64,69,76,88,110,144,157-159,167,175,186,197-198,204-256
+  s_3900c9db449170::t_50fadc4d23e291 257-258
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 34,41-43,53,55-56,67,139,149-199
+clients/gui/renderer/src/bots/BotsWorkspace.tsx
+  s_3900c9db449170::t_8f418a09b29141 27,66,74-80,171,177,215,231-376,391,415,430,433,543-544,546,876-880,883,892,901
+clients/gui/scripts/design-system-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 990-1006
+clients/gui/scripts/plugin-p0-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 245-246,297,302,447-448
+clients/gui/scripts/task-conversation-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 1,572,606-610
+clients/gui/renderer/src/TaskListItem.tsx
+  s_3900c9db449170::t_8f418a09b29141 142
+clients/gui/renderer/src/views/ConversationNavigation.test.tsx
+  s_3900c9db449170::t_8f418a09b29141 5,90-91,103-104,113-150,152-157,179-191,339,348,361-377,418,583-587,589,601,610,690,849,920,967,1009
+clients/gui/renderer/src/bots/botsWorkspace.test.tsx
+  s_3900c9db449170::t_8f418a09b29141 54,58,774,793-794,992-1017,1038,1044,1062,1068-1070,1142,1152,1179-1182,1782,1797,1819-1820,1890
+clients/gui/renderer/src/TaskCenter.tsx
+  s_3900c9db449170::t_8f418a09b29141 109,134,139-140,142-145,385,389-393,419-420
+clients/gui/renderer/src/settings/plugin-center/PluginResourceLists.tsx
+  s_3900c9db449170::t_8f418a09b29141 1,14,23,48
+clients/gui/renderer/src/settings/PluginCenter.tsx
+  s_3900c9db449170::t_8f418a09b29141 2,7-9,21-23,48,115,121-122,127,159-215,217,223,226,228-279,283-284,309,311-313,321,356,394
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.md
+  s_3900c9db449170::t_8f418a09b29141 50,52-54
+clients/gui/renderer/src/sidebarDrag.tsx
+  s_3900c9db449170::t_8f418a09b29141 10,253,262-263,316-317
+clients/gui/renderer/src/state/useWorkbenchNavigation.ts
+  s_3900c9db449170::t_8f418a09b29141 36-41,54,67,75,92,103,138,152-154,168
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_3900c9db449170::t_8f418a09b29141 432-435,437
+clients/gui/packages/ui/src/workbench/workbench-shell/workbench-shell.css
+  s_3900c9db449170::t_8f418a09b29141 88,101-112,127,130,313-314,621-623,639,642,647-651,713-717,787
+clients/gui/scripts/plugin-resource-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 43-45
+clients/gui/scripts/sidebar-p2-ui-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 110
+clients/gui/scripts/plugin-p1-auth-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 379-380
+clients/gui/scripts/sidebar-p0-ui-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 70-177,319-320,328-329
+clients/gui/packages/ui/src/workbench/task-title-overflow/task-title-overflow.tsx
+  s_3900c9db449170::t_8f418a09b29141 18,31,34-35,41-42,49,52
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_3900c9db449170::t_8f418a09b29141 13-14,31,36,40,49-56,62-63,77-83,90-93,95-98,102-113,196,203-220
+clients/gui/scripts/plugin-concepts-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 567-568,739,1081,1084-1085,1088
+clients/gui/scripts/scheduled-workspace-ui-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 14,56,95,97-102,108-112,117-129,154,168,171,202,232
+clients/gui/renderer/src/task-center/useScheduleCreation.ts
+  s_3900c9db449170::t_8f418a09b29141 22-29,162,246
+clients/gui/scripts/web-journeys.mjs
+  s_3900c9db449170::t_8f418a09b29141 734-735,737-747,749,754-755,757
+clients/gui/renderer/src/bots/BotServicesView.tsx
+  s_3900c9db449170::t_8f418a09b29141 2
+clients/gui/renderer/src/i18n/messages/bots.ts
+  s_3900c9db449170::t_8f418a09b29141 27-28,63,67,71,654-676
+clients/gui/packages/ui/src/workbench/bots-workspace/bots-workspace.css
+  s_3900c9db449170::t_8f418a09b29141 5-8,37,135-158,160,172-175,178-183,187,345-357,397-400,410-416,435-436,719,740,1030,1698,1700,3017-3021,3024-3029,3032-3035,3038-3040,3043-3050,3054-3057,3084-3098
+clients/gui/renderer/src/bots/LazyBotsWorkspace.tsx
+  s_3900c9db449170::t_8f418a09b29141 3,29-39,41
+clients/gui/renderer/src/ConversationTimeline.tsx
+  s_3900c9db449170::t_8f418a09b29141 1,13-14,25,137-150,284-356,361,363,365-367,371-379
+clients/gui/renderer/src/i18n/messages/userStates.ts
+  s_3900c9db449170::t_8f418a09b29141 10
+clients/gui/renderer/test-fixtures/scheduled-workspace.tsx
+  s_3900c9db449170::t_8f418a09b29141 4-5,8,10,77-89,119,136-137,139-140,156-173
+clients/gui/renderer/src/settings/plugin-center/pluginMetadata.test.ts
+  s_3900c9db449170::t_8f418a09b29141 41-48
+clients/gui/scripts/pending-project-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 379-380
+clients/gui/renderer/src/design-system/ConversationTimelinePreview.tsx
+  s_3900c9db449170::t_8f418a09b29141 286,289-295,453
+clients/gui/scripts/schedule-reliability-lifecycle-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 1,492
+clients/gui/renderer/src/app-shell/ApplicationNavigation.tsx
+  s_3900c9db449170::t_8f418a09b29141 21,26,33-36,40-42,45,47,53,72,76,83
+clients/gui/renderer/src/views/WorkbenchPlugins.tsx
+  s_3900c9db449170::t_8f418a09b29141 11,18,35
+clients/gui/renderer/src/composer/ComposerToolbar.tsx
+  s_3900c9db449170::t_8f418a09b29141 2,128-134,139,156
+clients/gui/renderer/src/design-system/SpecNavigation.tsx
+  s_3900c9db449170::t_8f418a09b29141 13,18,140,194,200-213,216,222-223,228-229,234-235,237-238,243-247,274,287,292-300,322,329
+clients/gui/renderer/src/settings/PluginSkillsPage.tsx
+  s_3900c9db449170::t_8f418a09b29141 6,105,119,422,561,565,576
+clients/gui/renderer/src/state/conversationCatalog.test.ts
+  s_3900c9db449170::t_8f418a09b29141 3,213,275,322-352
+clients/gui/renderer/src/views/SidebarCustomSection.tsx
+  s_3900c9db449170::t_8f418a09b29141 2,114,145-149
+clients/gui/packages/ui/src/workbench/task-title-overflow/task-title-overflow.css
+  s_3900c9db449170::t_8f418a09b29141 1
+clients/gui/renderer/test-fixtures/navigation-cache.tsx
+  s_3900c9db449170::t_8f418a09b29141 47,49-93
+clients/gui/renderer/src/design-system/package-controls-examples.tsx
+  s_3900c9db449170::t_8f418a09b29141 874
+clients/gui/renderer/src/bots/BotApprovalInbox.tsx
+  s_3900c9db449170::t_8f418a09b29141 2
+clients/gui/renderer/src/StandaloneSurface.tsx
+  s_3900c9db449170::t_8f418a09b29141 169-172
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.test.tsx
+  s_3900c9db449170::t_8f418a09b29141 28,38,70,87,164-165,180-181,185,204-205,210-233,254-255,260,292,319,324,327,335,343,348,364,367-368,372,395,397-398,418
+clients/gui/renderer/src/i18n/messages/conversation.ts
+  s_3900c9db449170::t_8f418a09b29141 253-254
+clients/gui/packages/ui/src/workbench/task-list-item/task-list-item.tsx
+  s_3900c9db449170::t_8f418a09b29141 4-6,145,161-174,193,198,229-237,239-251,253-274,351-355
+  s_3900c9db449170::t_3a1bcec4ba86c8 356
+clients/gui/renderer/src/TaskCenter.css
+  s_3900c9db449170::t_8f418a09b29141 11,13-15,18-19,26,28-29,32
+clients/gui/renderer/src/TaskListItem.test.tsx
+  s_3900c9db449170::t_8f418a09b29141 1,32-48,50,58-60,63-69
+clients/gui/renderer/src/views/ConversationNavigation.tsx
+  s_3900c9db449170::t_8f418a09b29141 1-5,23,30,32-33,120-140,180-181,186-187,194-202,213-214,227-228,236,245-246,250-251,253-267
+clients/gui/renderer/src/views/SidebarScrollTree.tsx
+  s_3900c9db449170::t_8f418a09b29141 284
+clients/gui/scripts/plugin-p2-hooks-smoke.mjs
+  s_3900c9db449170::t_8f418a09b29141 252-253
+clients/gui/renderer/test-fixtures/sidebar-p0.tsx
+  s_3900c9db449170::t_8f418a09b29141 11-15,26,37,40-52,57,86,114,118-119,205-208,248-254,287-292,305,310-337
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5e53430dafb7e343641644d58882554d229274ac",
+  "prompts": {},
+  "sessions": {
+    "s_3900c9db449170": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a273c1-2e9c-7681-8f00-7920961d144a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_45cb8a405c496f": 2,
+    "t_8f418a09b29141": 2
+  }
+}

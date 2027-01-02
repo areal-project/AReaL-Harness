@@ -1,0 +1,21 @@
+services/remote-relay/package-lock.json
+  s_8ca8a7f1039305::t_674b3da6f5a869 11,18-20
+services/remote-relay/package.json
+  s_8ca8a7f1039305::t_dd112eb3bd5824 14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "03f75f362cba5d55d987d83065f7e0623849f8aa",
+  "prompts": {},
+  "sessions": {
+    "s_8ca8a7f1039305": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a734-1540-7253-a7f6-1f764353911b",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

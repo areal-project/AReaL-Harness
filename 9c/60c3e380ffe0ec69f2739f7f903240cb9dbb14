@@ -1,0 +1,27 @@
+clients/gui/renderer/src/client-state-contract-vectors.test.ts
+  s_4cb7b228192b08::t_2b4bd894f65575 161,190,207
+clients/gui/packages/client/src/command.ts
+  s_4cb7b228192b08::t_2b4bd894f65575 20,97,104
+clients/gui/renderer/src/host-command-lifecycle.ts
+  s_4cb7b228192b08::t_2b4bd894f65575 12,40-43,48-57,63
+  s_4cb7b228192b08::t_7f6a78cb721c75 44-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9c60c3e380ffe0ec69f2739f7f903240cb9dbb14",
+  "prompts": {},
+  "sessions": {
+    "s_4cb7b228192b08": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26a7f-257b-73f2-9325-ad5ba2094ebf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2b4bd894f65575": 1
+  }
+}

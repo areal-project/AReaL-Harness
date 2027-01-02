@@ -1,0 +1,66 @@
+clients/gui/renderer/src/DraftComposer.tsx
+  s_afbafffb035450::t_ca90fd5c552fe3 75,1398-1400,1407-1420,1446,1464-1467
+clients/gui/renderer/src/views/WorkbenchSettings.tsx
+  s_afbafffb035450::t_8097936a2079d4 2
+clients/gui/renderer/src/composer/useComposerRecovery.ts
+  s_afbafffb035450::t_e911baecafab15 23,80-97
+clients/gui/renderer/src/conversationStop.ts
+  s_afbafffb035450::t_a0eb5fdbf3d077 3,14-21,42-51,69-72,89,91-93,98-100,102-121,123,150-157,163,171-187,196-209,211-214,219,233,237-254
+  s_afbafffb035450::t_6b295be63ed888 84-88,94-97
+clients/gui/renderer/src/views/LazyWorkbenchSettings.tsx
+  s_afbafffb035450::t_e830f6f7888140 14-28
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_afbafffb035450::t_c472897a7a1e6c 4496-4497,4501-4504,4592-4593,4596-4599,4687-4688,4692-4695
+  s_afbafffb035450::t_2e6bd6c936e0de 13-16,31-35,4423-4495,4498-4500,4505-4591,4594-4595,4600-4686,4689-4691,4696-4814
+  s_afbafffb035450::t_7f542a4107a080 4815
+clients/gui/renderer/src/views/WorkbenchChrome.tsx
+  s_afbafffb035450::t_0a1f291d478bf2 11,335
+clients/gui/renderer/src/Composer.tsx
+  s_afbafffb035450::t_04a7528fe26332 32,425-432
+  s_afbafffb035450::t_6b295be63ed888 525
+clients/gui/renderer/src/composer/outbox.ts
+  s_afbafffb035450::t_0b7d47665be008 387-423
+clients/gui/renderer/src/host-command-lifecycle.test.ts
+  s_afbafffb035450::t_a9fc21735817c6 566-569,582-586,592-594,596-613,618-639
+  s_afbafffb035450::t_4c2aa88688ce09 7,595
+  s_afbafffb035450::t_54d21270e5d075 570-581,587-591,614-617
+clients/gui/renderer/src/draft-composer/sendFirstDraftTurn.ts
+  s_afbafffb035450::t_7d0b91878e7d37 17-19,92-101,130,137-151
+clients/gui/renderer/src/App.tsx
+  s_afbafffb035450::t_e4e94f08fe1862 8,622
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "72b0dbc6e2f01ad9531ea9ae8af9d453b049f1d9",
+  "prompts": {},
+  "sessions": {
+    "s_afbafffb035450": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "f2453261-7be5-41f8-9f7b-545a9b156762",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_04a7528fe26332": 3,
+    "t_0a1f291d478bf2": 3,
+    "t_0b7d47665be008": 3,
+    "t_0d5b87d18c9f4b": 3,
+    "t_2e6bd6c936e0de": 3,
+    "t_4c2aa88688ce09": 3,
+    "t_54d21270e5d075": 3,
+    "t_6b295be63ed888": 3,
+    "t_7d0b91878e7d37": 3,
+    "t_8097936a2079d4": 3,
+    "t_a0eb5fdbf3d077": 3,
+    "t_a9fc21735817c6": 3,
+    "t_c472897a7a1e6c": 3,
+    "t_ca90fd5c552fe3": 3,
+    "t_e4e94f08fe1862": 3,
+    "t_e830f6f7888140": 3,
+    "t_e911baecafab15": 3
+  }
+}

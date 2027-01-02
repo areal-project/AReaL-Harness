@@ -1,0 +1,48 @@
+clients/gui/scripts/application-cleanup.mjs
+  s_0794519f9c77cb::t_0fb92cbc27d303 6,9,24-46,48-67
+  s_0794519f9c77cb::t_788956815edb80 47
+  s_0794519f9c77cb::t_e26fdbd2819280 68
+clients/gui/scripts/schedule-reliability-lifecycle-smoke.mjs
+  s_0794519f9c77cb::t_0a7f6853952358 17-20,322
+  s_0794519f9c77cb::t_04028c12fe5447 16
+clients/gui/scripts/remote-gui-quit-e2e.mjs
+  s_0794519f9c77cb::t_cdca00f01df23e 2,1084-1086
+clients/gui/scripts/application-cleanup.test.mjs
+  s_0794519f9c77cb::t_24456e9462bffe 15,55-76,78-82,85-97,99-191
+  s_0794519f9c77cb::t_9f34d166ac8043 8,19-53,77,83-84,98
+  s_0794519f9c77cb::t_3e073fe6e2498d 54
+clients/gui/scripts/migration-smoke.mjs
+  s_0794519f9c77cb::t_544e3ca7e82747 20,28,451
+clients/gui/scripts/update-smoke.mjs
+  s_0794519f9c77cb::t_4c0fdc80b8d5a3 17,20-21,94-97,99,102-130,280-311
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "19da69d749f3dac90765cfccca12f0576866d264",
+  "prompts": {},
+  "sessions": {
+    "s_0794519f9c77cb": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "186bcf10-2fa9-48f3-ade3-d24ee7e51628",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0a7f6853952358": 1,
+    "t_0fb3e934a30495": 1,
+    "t_0fb92cbc27d303": 1,
+    "t_24456e9462bffe": 1,
+    "t_3af4005479e26b": 1,
+    "t_4c0fdc80b8d5a3": 1,
+    "t_544e3ca7e82747": 1,
+    "t_788956815edb80": 1,
+    "t_9f34d166ac8043": 1,
+    "t_cc90a320e9a645": 1,
+    "t_cdca00f01df23e": 1,
+    "t_f5696e800da098": 1
+  }
+}

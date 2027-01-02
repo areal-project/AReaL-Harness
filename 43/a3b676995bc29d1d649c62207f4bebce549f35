@@ -1,0 +1,24 @@
+clients/nsh/features/chat/composer/controller.ts
+  s_88c9366bcf0319::t_2d635b01334254 710-717
+clients/nsh/tests/Composer.test.ts
+  s_88c9366bcf0319::t_ee2132858e0cb3 1488-1506
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "43a3b676995bc29d1d649c62207f4bebce549f35",
+  "prompts": {},
+  "sessions": {
+    "s_88c9366bcf0319": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2be0c-8e5f-76b2-9f68-9ddd19e42b7d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2d635b01334254": 1
+  }
+}

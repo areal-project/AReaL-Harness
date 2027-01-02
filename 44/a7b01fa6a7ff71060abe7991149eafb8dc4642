@@ -1,0 +1,31 @@
+clients/gui/scripts/update-smoke.mjs
+  s_476f9a4d9667a5::t_01ee04b304b971 12,18,21,280
+clients/gui/package.json
+  s_476f9a4d9667a5::t_e4c58491e35a0a 19
+clients/gui/scripts/support/update-smoke-copy.test.mjs
+  s_476f9a4d9667a5::t_af4e0b58d03977 1-193
+clients/gui/scripts/support/update-smoke-copy.mjs
+  s_476f9a4d9667a5::t_c2940d32c4790d 1-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "44a7b01fa6a7ff71060abe7991149eafb8dc4642",
+  "prompts": {},
+  "sessions": {
+    "s_476f9a4d9667a5": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "381cf6cc-afbc-49a9-99f5-f719b9a3e7c1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01ee04b304b971": 1,
+    "t_af4e0b58d03977": 1,
+    "t_c2940d32c4790d": 1,
+    "t_e4c58491e35a0a": 1
+  }
+}

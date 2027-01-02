@@ -1,0 +1,72 @@
+core/app-server/tests/browser_attach/swarm.rs
+  s_4ebbfb8fbf0298::t_cf943179a8fd3a 244,246-247,344-347,350-358,373-376,391-394
+  s_4ebbfb8fbf0298::t_36e36ac50342b1 63,248,267,276,316-343,348-349,359-360,364-368,390,395,417,424,431
+  s_4ebbfb8fbf0298::t_6409b846ebdb5a 57-62,155,177-190,221,243,245,261-266,275,277-279,283,287,315,361-363,369-372,377-389,396-416,418-423,425-430
+core/engine/src/deployment_mcp/tests.rs
+  s_4ebbfb8fbf0298::t_6bac38a641127a 169-171,173,175-182,232,238-240,266,352-353,520,550-552,554-565,567,569-589,591,593-615
+  s_4ebbfb8fbf0298::t_3ab5188386cee4 172,174,553,566,568,590,592
+core/engine/src/desktop/state.rs
+  s_4ebbfb8fbf0298::t_65526b982cd2fb 1410-1415
+core/engine/src/permissions.rs
+  s_4ebbfb8fbf0298::t_65526b982cd2fb 259,264
+  s_4ebbfb8fbf0298::t_49223278f95413 272-274
+core/engine/src/desktop/processes.rs
+  s_4ebbfb8fbf0298::t_65526b982cd2fb 250-252
+core/engine/src/tools/scheduling.rs
+  s_4ebbfb8fbf0298::t_87a9de72524384 265
+core/engine/src/agents.rs
+  s_4ebbfb8fbf0298::t_cf943179a8fd3a 846-852
+  s_4ebbfb8fbf0298::t_36e36ac50342b1 840,843-845,853-854
+  s_4ebbfb8fbf0298::t_27540d5ed00337 551-556,837,841-842,855,873,895
+runtime/client/src/lib.rs
+  s_4ebbfb8fbf0298::t_fc8d418caf9955 28-30,32,196,532-536,547,549,551-556,562-566,569
+  s_4ebbfb8fbf0298::t_26255e165e47d5 567-568
+core/engine/src/generation.rs
+  s_4ebbfb8fbf0298::t_cf943179a8fd3a 490-494
+  s_4ebbfb8fbf0298::t_27540d5ed00337 471,473-474,476,488,505,521,524,540-543,1511
+  s_4ebbfb8fbf0298::t_87a9de72524384 4,472,475,477-483,489,523,525-526,528-539,544-546,1725-1729,1794
+  s_4ebbfb8fbf0298::t_f235555ddc884f 522,527,547
+runtime/daemon/src/lib.rs
+  s_4ebbfb8fbf0298::t_2c12c5aa041783 213,222-226
+  s_4ebbfb8fbf0298::t_fc8d418caf9955 210-212,218-221,227,243,407-412,432,453
+  s_4ebbfb8fbf0298::t_ccd418591c6191 448-451
+core/engine/src/tools.rs
+  s_4ebbfb8fbf0298::t_87a9de72524384 1038,1109-1111,1116,1126,1139,1169,1232,1258,1276-1277
+core/engine/src/tools/extensions.rs
+  s_4ebbfb8fbf0298::t_65526b982cd2fb 674-691
+core/engine/src/desktop/toolset.rs
+  s_4ebbfb8fbf0298::t_65526b982cd2fb 13
+core/engine/src/desktop/processes/tests.rs
+  s_4ebbfb8fbf0298::t_6bac38a641127a 352-360
+runtime/client/tests/transport.rs
+  s_4ebbfb8fbf0298::t_3e9bf62788b5ed 195-202
+runtime/daemon/tests/transport.rs
+  s_4ebbfb8fbf0298::t_7f41fb9f15a171 408-532
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "bba47431862c1562b9e7f3c9b6c72ae0c95376e1",
+  "prompts": {},
+  "sessions": {
+    "s_4ebbfb8fbf0298": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bf6c-e1ce-7ba0-984c-8c50624e14af",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_27540d5ed00337": 1,
+    "t_2c12c5aa041783": 1,
+    "t_36e36ac50342b1": 1,
+    "t_65526b982cd2fb": 1,
+    "t_6bac38a641127a": 1,
+    "t_87a9de72524384": 1,
+    "t_ccd418591c6191": 1,
+    "t_cf943179a8fd3a": 1,
+    "t_fc8d418caf9955": 1
+  }
+}

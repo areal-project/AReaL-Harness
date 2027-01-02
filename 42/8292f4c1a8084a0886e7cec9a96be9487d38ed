@@ -1,0 +1,24 @@
+docs/api/desktop.md
+  s_78ba5fb08ee27a::t_98edd763076934 166-169
+docs/api/desktop.en.md
+  s_78ba5fb08ee27a::t_98edd763076934 166-169
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "428292f4c1a8084a0886e7cec9a96be9487d38ed",
+  "prompts": {},
+  "sessions": {
+    "s_78ba5fb08ee27a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bda5-a80b-7c01-b596-33320a168da4",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_98edd763076934": 1
+  }
+}

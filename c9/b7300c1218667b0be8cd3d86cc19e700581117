@@ -1,0 +1,169 @@
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_5796ad66a514dc::t_cf863df9c55b20 77,143,226
+  s_5796ad66a514dc::t_9f47c2bfbfb46f 59,134,140,142,144-145,219
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_5796ad66a514dc::t_5fb7c91f8e0431 971-972,978-980
+  s_2640fe585d5b94::t_d6ecacd7ac4853 981
+clients/nsh/features/chat/composer/catalog.ts
+  s_5796ad66a514dc::t_8e6607c0d98b64 224,226
+clients/nsh/tests/visual/ComposerVisual.test.tsx
+  s_5796ad66a514dc::t_af8d7144c10ac3 51
+clients/nsh/tests/ComposerUI.test.tsx
+  s_5796ad66a514dc::t_3a0c122b568142 263,502,505,529
+  s_5796ad66a514dc::t_6e61dff781af3c 96,165,168,324,335,419,422,424
+  s_5796ad66a514dc::t_336e5a1a12a8df 504
+  s_5796ad66a514dc::t_a78f45269b6e79 527-528
+clients/nsh/features/chat/UserFeedbackBar.tsx
+  s_5796ad66a514dc::t_da57e03b6719f3 78
+clients/nsh/features/chat/RichComposer.tsx
+  s_5796ad66a514dc::t_1bac10f47f4ba7 137
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_5796ad66a514dc::t_ef6a98ac08b12c 9,40,142,1157
+  s_5796ad66a514dc::t_619dc6d4690b1e 900
+  s_5796ad66a514dc::t_ee362a6bd7ee3d 689,1297
+clients/nsh/features/chat/ComposerTriggerMenu.tsx
+  s_5796ad66a514dc::t_c59dfb0e03eb69 147
+  s_5796ad66a514dc::t_4bf8e2b69d529d 129
+  s_5796ad66a514dc::t_60051205211b2a 44,47-49,196
+  s_5796ad66a514dc::t_3500d50035f7f9 62,197
+  s_5796ad66a514dc::t_9d1f3cc2405e9d 5
+clients/nsh/features/chat/Transcript.tsx
+  s_5796ad66a514dc::t_335893b2473fb8 1706,1721
+clients/nsh/tests/Stage2VisualContracts.test.tsx
+  s_5796ad66a514dc::t_0f9637a0671440 111-112,118,339
+  s_5796ad66a514dc::t_cbd561a5cfc285 330
+clients/nsh/tests/ModeAR1AppShellProbe.tsx
+  s_5796ad66a514dc::t_a8887d0a13dd15 1
+  s_5796ad66a514dc::t_eca0fafd2ac316 2
+clients/nsh/features/chat/ChatFeature.tsx
+  s_5796ad66a514dc::t_12a17794eb9380 2761,2814
+  s_5796ad66a514dc::t_77fd8e3960178c 296,3102
+  s_5796ad66a514dc::t_d011be8c4e9350 2579
+  s_5796ad66a514dc::t_db482fc8d47393 3021
+clients/nsh/tests/DefaultIdleAbsence.test.tsx
+  s_5796ad66a514dc::t_14f173f9b9fd7f 35
+clients/nsh/tests/ModeA.test.tsx
+  s_5796ad66a514dc::t_a72d65e3cced40 1013,2965,2967,2978,2981
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_5796ad66a514dc::t_122d9b4eb27e27 229
+  s_5796ad66a514dc::t_d44b9bb0a98122 208,215-216
+  s_5796ad66a514dc::t_db3e51e0579655 56,203,230,554,599,669
+clients/nsh/app-shell/AppShell.tsx
+  s_5796ad66a514dc::t_56e2de159c2e6e 2359,2364,2370,2373
+  s_5796ad66a514dc::t_35bd000deef782 778,948,2360-2361,2363,2366,2371,2374-2376,2443-2444
+  s_5796ad66a514dc::t_232ce435b0be08 2362,2367-2369,2372,2419
+  s_5796ad66a514dc::t_822b24efd4218b 786
+  s_5796ad66a514dc::t_f94584e4613702 3210
+clients/nsh/features/browser/BrowserPane.tsx
+  s_5796ad66a514dc::t_afa19fa8951625 686,1283,1303,1306-1307
+  s_5796ad66a514dc::t_7136974869a568 688
+clients/nsh/features/chat/ComposerControls.tsx
+  s_5796ad66a514dc::t_8808b21f46b1f6 450,463,465
+  s_5796ad66a514dc::t_f1a80a95f7f601 398
+  s_5796ad66a514dc::t_77c5678f09128f 655
+  s_5796ad66a514dc::t_d61df91b45c609 391,654,656
+clients/nsh/features/diff/Review.tsx
+  s_5796ad66a514dc::t_31e534ca2a8178 526
+  s_5796ad66a514dc::t_9992404da1d275 130-132
+  s_5796ad66a514dc::t_2012f095254544 126
+clients/nsh/features/chat/composerLook.ts
+  s_5796ad66a514dc::t_079a40879b439c 31,36
+clients/nsh/tests/ComposerLifecycle.test.tsx
+  s_5796ad66a514dc::t_35b87ebf3bb840 59
+clients/nsh/shared/i18n.ts
+  s_5796ad66a514dc::t_bd329c573cd5bf 1582-1590
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c9b7300c1218667b0be8cd3d86cc19e700581117",
+  "prompts": {},
+  "sessions": {
+    "s_2640fe585d5b94": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "5fc185fb-5da3-49e1-99f4-c08cd35a2606",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_5796ad66a514dc": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "7a1d8bc3-5735-4769-a8fc-9c65f31d12ae",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_079a40879b439c": 1,
+    "t_0f9637a0671440": 1,
+    "t_122d9b4eb27e27": 1,
+    "t_12a17794eb9380": 1,
+    "t_14f173f9b9fd7f": 1,
+    "t_15f17753271862": 1,
+    "t_1bac10f47f4ba7": 1,
+    "t_2012f095254544": 1,
+    "t_232ce435b0be08": 1,
+    "t_26cabbad69aa37": 1,
+    "t_28fe1f4d8dfa58": 1,
+    "t_31e534ca2a8178": 1,
+    "t_335893b2473fb8": 1,
+    "t_336e5a1a12a8df": 1,
+    "t_3500d50035f7f9": 1,
+    "t_35b87ebf3bb840": 1,
+    "t_35bd000deef782": 1,
+    "t_3a0c122b568142": 1,
+    "t_4283f2d4dd9cb6": 1,
+    "t_464778a00b23b6": 1,
+    "t_4bf8e2b69d529d": 1,
+    "t_56e2de159c2e6e": 1,
+    "t_5ad4349c6ad368": 1,
+    "t_5d01942e4fa72d": 1,
+    "t_5fb7c91f8e0431": 1,
+    "t_60051205211b2a": 1,
+    "t_619dc6d4690b1e": 1,
+    "t_6daf2b33c3042e": 1,
+    "t_6e61dff781af3c": 1,
+    "t_7136974869a568": 1,
+    "t_77c5678f09128f": 1,
+    "t_77fd8e3960178c": 1,
+    "t_822b24efd4218b": 1,
+    "t_8808b21f46b1f6": 1,
+    "t_8e6607c0d98b64": 1,
+    "t_937d14b033984b": 1,
+    "t_98d0b048364aac": 1,
+    "t_9992404da1d275": 1,
+    "t_9d1f3cc2405e9d": 1,
+    "t_9f47c2bfbfb46f": 1,
+    "t_a72d65e3cced40": 1,
+    "t_a78f45269b6e79": 1,
+    "t_a8887d0a13dd15": 1,
+    "t_a9fa323b741c6a": 1,
+    "t_ab9c5f16886dee": 1,
+    "t_af8d7144c10ac3": 1,
+    "t_afa19fa8951625": 1,
+    "t_b7607acb4ce2f0": 1,
+    "t_bd329c573cd5bf": 1,
+    "t_c59dfb0e03eb69": 1,
+    "t_c5bb1e28510d35": 1,
+    "t_cbd561a5cfc285": 1,
+    "t_cf672a0ced1aed": 1,
+    "t_cf863df9c55b20": 1,
+    "t_d011be8c4e9350": 1,
+    "t_d44b9bb0a98122": 1,
+    "t_d61df91b45c609": 1,
+    "t_da57e03b6719f3": 1,
+    "t_db3e51e0579655": 1,
+    "t_db482fc8d47393": 1,
+    "t_dbeab4d056e4d7": 1,
+    "t_ded3fb8f515b28": 1,
+    "t_ebf6eb11417331": 1,
+    "t_eca0fafd2ac316": 1,
+    "t_ee362a6bd7ee3d": 1,
+    "t_ef6a98ac08b12c": 1,
+    "t_f1a80a95f7f601": 1,
+    "t_f94584e4613702": 1
+  }
+}

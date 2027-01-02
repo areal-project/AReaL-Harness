@@ -1,0 +1,23 @@
+clients/gui/renderer/src/i18n/messages/worktrees.ts
+  s_c7010beba0e57e::t_1acb2c01763aae 224-225
+clients/gui/scripts/send-admission-smoke.mjs
+  s_c7010beba0e57e::t_6dded4e0e993a0 701,712-717,721-724,726-727
+clients/gui/scripts/worktree-ui-smoke.mjs
+  s_c7010beba0e57e::t_628bed3629d879 78,916-918,923-930
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e0b5f0a0b5c1a307f6391ad63ba30472765dcb74",
+  "prompts": {},
+  "sessions": {
+    "s_c7010beba0e57e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c4b5-a566-7450-a41d-786ad279fbf6",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

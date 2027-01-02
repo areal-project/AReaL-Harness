@@ -1,0 +1,29 @@
+clients/nsh/app-shell/updater.ts
+  s_0ab7fa8ee8d162::t_7129c87e54da6f 20-21,389-412,421-468
+clients/nsh/tests/Stage4Standalone.test.tsx
+  s_bd88603e6235d9::t_991b4d9d420a38 320-400
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "51d17ad1b23e2608f5b436d2742d8b945818d6c7",
+  "prompts": {},
+  "sessions": {
+    "s_0ab7fa8ee8d162": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd80-5775-7de0-a048-07492bcaaa77",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_bd88603e6235d9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd7c-c6bd-7c70-8aec-f6ab3e41cb31",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

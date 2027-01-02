@@ -1,0 +1,37 @@
+clients/nsh/tests/ChatReading.test.tsx
+  s_1c5ee0ae6e7233::t_e06e1e00d639ae 190-209
+clients/nsh/features/chat/DecisionCards.tsx
+  s_1c5ee0ae6e7233::t_472e2ff6d6c67d 1,409,432,464,957,1032,1046-1048
+clients/nsh/features/chat/Transcript.tsx
+  s_1c5ee0ae6e7233::t_386bc70a00fa05 1481-1482,1512,1520,1524
+clients/nsh/features/chat/rows.ts
+  s_1c5ee0ae6e7233::t_b7e81fc23fb6a4 133-138
+clients/nsh/shared/i18n.ts
+  s_1c5ee0ae6e7233::t_2053b8dc094acf 889
+clients/nsh/tests/ChatReadingProbe.tsx
+  s_1c5ee0ae6e7233::t_39fd1ac983775a 23-26,40,44
+clients/nsh/tests/ChatStreamUI.test.tsx
+  s_1c5ee0ae6e7233::t_994f6a7501a082 410,423-441
+clients/nsh/tests/visual/ProdDecisionCardsApp.tsx
+  s_1c5ee0ae6e7233::t_07d0db828c8e6f 1,8,20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6f857507dc7ca2d0c68902d272d239f09e09b3c3",
+  "prompts": {},
+  "sessions": {
+    "s_1c5ee0ae6e7233": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c161-e530-7b43-968f-e8b5af865bdb",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_e06e1e00d639ae": 1,
+    "t_fb4170e6d3df33": 1
+  }
+}

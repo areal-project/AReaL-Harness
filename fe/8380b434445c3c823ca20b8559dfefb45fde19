@@ -1,0 +1,19 @@
+deliverables/AReaL-Harness_递归自我改进实践.md
+  s_d69d61b5478e2b::t_6713cf143881e6 1-198
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "fe8380b434445c3c823ca20b8559dfefb45fde19",
+  "prompts": {},
+  "sessions": {
+    "s_d69d61b5478e2b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a274f6-d574-7550-8002-da991901a677",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

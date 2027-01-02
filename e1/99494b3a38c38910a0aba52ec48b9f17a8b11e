@@ -1,0 +1,29 @@
+clients/client-ts/src/testing/deterministicSim.ts
+  s_ba758fddf9da85::t_c7e1d20cf86cdf 57,62,64
+  s_ba758fddf9da85::t_2bd813f4b05f1f 1-56,58-61,63,65-256
+clients/client-ts/src/testing/deterministicSim.test.ts
+  s_ba758fddf9da85::t_405f91390e3402 1-68
+clients/client-ts/src/index.ts
+  s_ba758fddf9da85::t_405f91390e3402 21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e199494b3a38c38910a0aba52ec48b9f17a8b11e",
+  "prompts": {},
+  "sessions": {
+    "s_ba758fddf9da85": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c9c1-261c-7a31-ab47-86d6e2bd41ad",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2bd813f4b05f1f": 1,
+    "t_405f91390e3402": 1,
+    "t_c7e1d20cf86cdf": 1
+  }
+}

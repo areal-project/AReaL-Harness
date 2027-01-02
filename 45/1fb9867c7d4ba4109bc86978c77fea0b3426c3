@@ -1,0 +1,23 @@
+clients/nsh/tests/Browser.test.tsx
+  s_aa489072f4f87e::t_d4ab44b5aca42f 1804,1814,1820,1826,1828,1833,1835-1839
+clients/nsh/tests/RightPaneWorkbench.test.tsx
+  s_aa489072f4f87e::t_d4ab44b5aca42f 134,194,207,214-222,224-226
+  s_aa489072f4f87e::t_0a02dd23748850 303-324
+  s_aa489072f4f87e::t_0771da767e168b 325
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "451fb9867c7d4ba4109bc86978c77fea0b3426c3",
+  "prompts": {},
+  "sessions": {
+    "s_aa489072f4f87e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c782-d730-76a3-b588-afb8274f6632",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

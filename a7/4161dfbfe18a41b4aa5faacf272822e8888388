@@ -1,0 +1,193 @@
+clients/nsh/shared/featureI18n.ts
+  s_fb359689f95a6e::t_efd438ffed8182 1-73
+clients/nsh/features/sidebar/index.ts
+  s_fb359689f95a6e::t_0cc536fffeede5 2
+clients/nsh/verification/style.mjs
+  s_fb359689f95a6e::t_05e15eea63292e 96-98,132-192,194-196,200-225,227-232,239-240,246,302-314,316-322,326-328
+clients/nsh/app-shell/RightWorkbenchTabBar.tsx
+  s_fb359689f95a6e::t_a7182e5b5b8615 11,19-29,61-64,83-89,100,107,267-275
+  s_d4919f156485dc::t_3f2e71b3e3b4ae 276
+clients/nsh/shared/domainTransport.ts
+  s_fb359689f95a6e::t_7bc5d3e70c0322 1-131,142-151,155,163-169,171-390,399-461,497,506-622,631-635,637,644,663-664,678,686,690,714,716,723-724,751-919,978-1004,1006-1008,1012-1013,1015-1017,1021,1029-1031
+  s_fb359689f95a6e::t_615826b7b47245 623-630,636,638-643,645-662,665-677,679-685,687-689,691-713,715,717-722,725-750
+  s_bfd137745f3e33::t_1c56cfbc373743 132-141,152-154,156-162,170,391-398,462-496,498-505,920-940,942-977,1005,1009-1011,1014,1018-1020,1022-1028
+  s_bfd137745f3e33::t_8bdf1d67edc6c2 941
+clients/client-core/tests/domain-command-locator-vectors.json
+  s_fb359689f95a6e::t_e9398aea4204f6 1-2,4-8,12,14-21,25-26,31-33,35-40,42-45,47-54,57-62,64-72,76,78-84,88-100,104-110,114-115,119-131,133-134,138,140-146,150-151,156-160,162-174,178,180-186,190-191,195,197-199,201-207
+  s_fb359689f95a6e::t_2c885eee2573ed 3,9-11,13,22-24,27-30,34,41,46,55-56,63,73-75,77,85-87,101-103,111-113,116-118,132,135-137,139,147-149,152-155,161,175-177,179,187-189,192-194,196,200
+clients/nsh/features/chat/ChatFeature.tsx
+  s_fb359689f95a6e::t_ed23b586093e39 10
+clients/nsh/features/chat/rows.ts
+  s_fb359689f95a6e::t_1f8bb0f4220bcc 9
+clients/nsh/verification/style-budget.json
+  s_fb359689f95a6e::t_43693dcc348e7c 4-61
+clients/nsh/features/chat/hostMedia.ts
+  s_fb359689f95a6e::t_b9705a9c77cbba 1
+clients/nsh/features/chat/ProjectlessEmptyComposer.tsx
+  s_fb359689f95a6e::t_969d68d07b6a4b 23
+clients/nsh/features/side/sideController.ts
+  s_fb359689f95a6e::t_7aa13336402c6c 2
+clients/nsh/App.tsx
+  s_fb359689f95a6e::t_29aea379fb19ca 30-31,34,40-41
+clients/nsh/shared/slotRegistry.ts
+  s_fb359689f95a6e::t_bfe3f745d2fbb2 1,341-342
+  s_fb359689f95a6e::t_baa9377011ae64 3-340,343-505
+  s_fb359689f95a6e::t_293811bfe70ff7 2
+clients/nsh/tests/SlotPluginRegistry.test.tsx
+  s_fb359689f95a6e::t_fee8a369644799 1-87,89-114
+  s_f4ca69cd2f058e::t_987650a09d9efa 88
+clients/nsh/shared/slotContext.ts
+  s_fb359689f95a6e::t_7ace5e3a647986 1-69,76,83-88,95-341
+  s_bfd137745f3e33::t_c39db34a82140c 70-75,77-82,89-94
+clients/nsh/features/chat/Transcript.tsx
+  s_fb359689f95a6e::t_649240f60eb186 20
+clients/client-core/tests/client_state_contract_vectors.rs
+  s_fb359689f95a6e::t_414aceb90500f2 304,329,347,351-353,358,371,377,385,402,414,465,473,481,484
+  s_fb359689f95a6e::t_4cd61fdf1d6bc1 287-303,305-318,323-328,330-346,348-350,354-357,359-370,372-376,378-384,390-401,403-413,415-464,466-472,474-480,482-483,485-514
+  s_bfd137745f3e33::t_8400009eae93e4 319-322,386-389
+clients/nsh/features/files/FilesPane.tsx
+  s_fb359689f95a6e::t_dc669df8bb8baa 25
+clients/nsh/features/side/SidePane.tsx
+  s_fb359689f95a6e::t_40db31ac75a420 2
+clients/nsh/features/chat/ForkActionAndInheritedHeader.tsx
+  s_fb359689f95a6e::t_56f72fdce2be7c 2
+clients/nsh/features/chat/ToolEventCard.tsx
+  s_fb359689f95a6e::t_cf67aff599b222 4
+clients/nsh/features/chat/workflows.ts
+  s_fb359689f95a6e::t_3b4694f7c77a17 2
+clients/nsh/shared/focusGuard.ts
+  s_fb359689f95a6e::t_13ebaa70db396a 108-117
+  s_fb359689f95a6e::t_5ec9aa5d86ec99 86
+clients/nsh/transports/localHostTransport.ts
+  s_fb359689f95a6e::t_61843db20bad87 8-13,287-288,291,470-472,504-509,527,758-759,871,895,1127-1151,1154,1478,2894
+clients/client-core/src/lib.rs
+  s_fb359689f95a6e::t_1e27c78e07d3a7 14-17
+scripts/tests/test_check_architecture.py
+  s_fb359689f95a6e::t_b7fe3549a1f367 175-192
+clients/nsh/features/registry.json
+  s_fb359689f95a6e::t_2230d264db9773 1-4
+clients/nsh/features/chat/types.ts
+  s_fb359689f95a6e::t_fb7a129c4a980f 521
+clients/nsh/oxlint-plugin-nsh/rules.test.mjs
+  s_fb359689f95a6e::t_f7ff8fd43c8a8f 15,214-279
+  s_bfd137745f3e33::t_5214b6551754b5 280-320
+clients/nsh/app-shell/AppShell.tsx
+  s_bfd137745f3e33::t_6cf845f1937061 4539-4586,4588-4591
+  s_fb359689f95a6e::t_a657206d45234b 134,139-150,253-268,285-288,1127-1130,1134,2056,2546,2592-2594,2692-2701,2709-2910,2918-2921,2928-2935,2939,2947-2950,2958-2976,3331,4178-4179,4336-4341,4587
+  s_141ad01fd04bfe::t_85f53641a55d78 2702-2708
+clients/nsh/features/settings/index.ts
+  s_fb359689f95a6e::t_180b8b06c33893 17
+clients/nsh/features/settings/pages/McpAndSkillsSections.tsx
+  s_fb359689f95a6e::t_b39e1d6077bf2f 2
+clients/nsh/shared/markdownRuntime.ts
+  s_fb359689f95a6e::t_32ed8a8b743315 1
+clients/nsh/shared/modeARuntime.ts
+  s_fb359689f95a6e::t_f7dff248ea559e 1-6
+clients/nsh/shared/sessionStateRuntime.ts
+  s_fb359689f95a6e::t_7cccbf74e499c8 1
+clients/nsh/tests/SlotPluginRegistryProbe.tsx
+  s_fb359689f95a6e::t_6ad71939a3e800 1-13,27-294,297-302,305-394,399-413,415-418,420-495
+  s_f4ca69cd2f058e::t_c35fcf23287251 14-26,295-296,303-304,395-398,414,419
+schemas/architecture-manifest.json
+  s_fb359689f95a6e::t_4e1d61e5fb5476 104-106,112,117
+clients/nsh/tests/domainTransportAndDevLoop.test.mjs
+  s_fb359689f95a6e::t_3f17750ae98f21 1-418,420,422-500,502-531,565-570,573-587,590-733,735-880
+  s_bfd137745f3e33::t_971ffe8a4348e8 532-564
+  s_fb359689f95a6e::t_4fbf0e601caa3e 501,734
+  s_bfd137745f3e33::t_ffdcfd5d72c668 571-572,588-589
+  s_bfd137745f3e33::t_83761edd0a0974 419,421
+clients/nsh/nsh.json
+  s_fb359689f95a6e::t_359d51e7d9513f 60
+clients/client-core/src/recovery.rs
+  s_fb359689f95a6e::t_ca4d52b6e6c6b7 378-397,399-401,415,417-434,436-438,441-459,462-472,474-495,497-498,500-505,507-538,541-560,562-570,572-618,621-623,634-656,658-686,688-710,712-715,717-731,733-735,738-796,798-800,802-840,842-843,845-847,850-855,857-859,862-887,890-895,897-901,903-909,911-916,918-922
+  s_fb359689f95a6e::t_89cd29688b05b1 539-540,561,571,619-620,624-627,657,687,711,732,736-737,797,801,841,844,848-849,856,860-861,888-889,896,902,910,917
+  s_fb359689f95a6e::t_a2ca702754e30b 398,402-414,416,435,439-440,460-461,473,496,499,506
+  s_bfd137745f3e33::t_8400009eae93e4 628-633,716
+clients/nsh/oxlint-plugin-nsh/index.mjs
+  s_bfd137745f3e33::t_48d9d24455fc88 227-294,299
+clients/nsh/oxlint.nsh-style.json
+  s_bfd137745f3e33::t_fc4a5c4053dce8 7
+clients/nsh/shared/i18n.ts
+  s_fb359689f95a6e::t_3b5d63d0d23510 2090-2097
+clients/nsh/features/surfaces/ManageWindow.tsx
+  s_fb359689f95a6e::t_f7f31dc6b0e651 9
+clients/nsh/features/settings/crud/plugins.ts
+  s_fb359689f95a6e::t_3553aace764a7c 2
+clients/nsh/features/browser/viewport.ts
+  s_fb359689f95a6e::t_d8618525ce2bde 5
+clients/nsh/scripts/dev-with-isolated-host.mjs
+  s_fb359689f95a6e::t_f8f798fba0ac01 16-20,22-39,42-139,176-180,182,185-198,201-212,215-216,218-252,254-287,289,291-295,297-309,311-350,354-451,453-480,482-483,486,488-491
+  s_bfd137745f3e33::t_18b35f13763149 21
+clients/nsh/features/settings/NativeSettingsWindow.tsx
+  s_bfd137745f3e33::t_2ae9caaed197e0 21,215,217,220-225,582-599,601
+  s_fb359689f95a6e::t_a512eade996328 22-23,120-139,145,152-153,173,184-191,194-204,208-211,213-214,216,218-219,226-227,231-236,238,242,301-311,389-420,422-426,429-492,535-537,540-558,600,602,774-775
+  s_141ad01fd04bfe::t_f5f395e2cbc766 205-207,212
+clients/nsh/scripts/smoke.sh
+  s_bfd137745f3e33::t_a651b96ad13c61 191-193
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_fb359689f95a6e::t_3cae6580327db6 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a74161dfbfe18a41b4aa5faacf272822e8888388",
+  "prompts": {},
+  "sessions": {
+    "s_141ad01fd04bfe": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "8908772f-fe12-480d-9abf-c1856edbbf93",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_bfd137745f3e33": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "2d3ca6b9-720c-408f-a295-eb0dacbf2a64",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_d4919f156485dc": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "de5eb50c-f18d-4247-8b82-aeb1c3402ad9",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_f4ca69cd2f058e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c650-42b9-77b1-8000-b14e7e1354bd",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_fb359689f95a6e": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "05afd778-f0af-4026-a3ba-7ff75c478c7a",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_18b35f13763149": 1,
+    "t_1c56cfbc373743": 1,
+    "t_2ae9caaed197e0": 1,
+    "t_48d9d24455fc88": 1,
+    "t_5214b6551754b5": 1,
+    "t_6cf845f1937061": 1,
+    "t_83761edd0a0974": 1,
+    "t_8400009eae93e4": 1,
+    "t_8bdf1d67edc6c2": 1,
+    "t_971ffe8a4348e8": 1,
+    "t_a651b96ad13c61": 1,
+    "t_c39db34a82140c": 1,
+    "t_fc4a5c4053dce8": 1,
+    "t_ffdcfd5d72c668": 1
+  }
+}

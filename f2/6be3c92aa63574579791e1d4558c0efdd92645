@@ -1,0 +1,96 @@
+core/engine/src/store/lazy/tests.rs
+  s_84bf68249663a7::t_99b033f75262f6 353,356,369
+core/engine/src/desktop/mod.rs
+  s_84bf68249663a7::t_ba4c1b8ab0e6eb 150-157
+  s_84bf68249663a7::t_0c2a710eb64fd1 38-40
+core/engine/tests/goals.rs
+  s_84bf68249663a7::t_99b033f75262f6 278
+  s_84bf68249663a7::t_94be821b852b29 619-629
+core/engine/src/desktop/state.rs
+  s_84bf68249663a7::t_5aa6c7a885de43 310
+core/host/src/gateway/queue_tests.rs
+  s_84bf68249663a7::t_0c2a710eb64fd1 1-4,8-32,90-94,105,160,231
+  s_84bf68249663a7::t_d65ba97101a54d 5-7,33-89,95-104,106-159,161-230
+core/host/src/gateway/interaction_tests.rs
+  s_84bf68249663a7::t_0c2a710eb64fd1 12-14
+core/app-server/tests/contracts.rs
+  s_84bf68249663a7::t_5aa6c7a885de43 944,953
+  s_84bf68249663a7::t_94be821b852b29 945,1043-1046
+core/engine/tests/context_usage.rs
+  s_84bf68249663a7::t_94be821b852b29 319-322,328
+  s_84bf68249663a7::t_56c6acdec41af3 23,305,317-318,323,329
+core/engine/src/store.rs
+  s_84bf68249663a7::t_94be821b852b29 783-789,791-794
+core/engine/src/turns.rs
+  s_84bf68249663a7::t_ba4c1b8ab0e6eb 696-698
+  s_84bf68249663a7::t_94be821b852b29 610-612,659-661,1339-1342
+core/engine/src/goals/mod.rs
+  s_84bf68249663a7::t_94be821b852b29 512-517,935-937,939-944,953-962,966-969,977,985-987,989,991,993-997,999-1005
+  s_84bf68249663a7::t_ba4c1b8ab0e6eb 898
+  s_84bf68249663a7::t_ffed76d8dd4bbb 928-934,938,945-952,963-965,970-976,978-984,988,990,992,998,1006-1008
+core/engine/src/desktop/submissions/tests/concurrent_creation.rs
+  s_84bf68249663a7::t_94be821b852b29 336
+  s_84bf68249663a7::t_99b033f75262f6 351,370-371
+core/host/src/gateway/send.rs
+  s_84bf68249663a7::t_ec37478d4d47d2 145,163-166,172-173,175,177,180,192,196,245,250-255
+  s_84bf68249663a7::t_94be821b852b29 167-170,246-249
+core/engine/tests/queue_transfer.rs
+  s_84bf68249663a7::t_46f12e97209c5e 207-221,231-234
+  s_84bf68249663a7::t_94be821b852b29 222-230,243-245,260-270,279-286,289-301,308,310-329,332,335,341,344,346,348-361,369-381,386
+  s_84bf68249663a7::t_74264ffeded19d 235-242,246-259,271-278,287-288,302-307,309,330-331,333-334,336-340,342-343,345,347,362-364,366-367,382-385,387-389
+  s_84bf68249663a7::t_0c2a710eb64fd1 365,368
+core/engine/tests/exact_interrupt.rs
+  s_84bf68249663a7::t_99b033f75262f6 50,82-84,168-170,177
+core/engine/src/desktop/server.rs
+  s_84bf68249663a7::t_5aa6c7a885de43 622
+  s_84bf68249663a7::t_94be821b852b29 623-624
+core/engine/src/desktop/queue.rs
+  s_84bf68249663a7::t_0c2a710eb64fd1 50-51,64,328,344-345
+  s_84bf68249663a7::t_94be821b852b29 6-9,12-17,542-547,549-557
+  s_84bf68249663a7::t_50ec80e0cf62fb 4-5,10-11,18-26,52-55,72,215-219,329-331,346-365,536-541,548,558-566,590-597,599-600
+  s_84bf68249663a7::t_ba4c1b8ab0e6eb 140,151,266,378,456,459,473-475,509,528,639
+core/engine/tests/admission_guards.rs
+  s_84bf68249663a7::t_d41c1b69adaf06 75,84,101,126,146-147,368,379,383
+  s_84bf68249663a7::t_94be821b852b29 116-124,127-128,145,148-150,355-363,369-370,378,381-382
+  s_84bf68249663a7::t_ce43947fd42d49 380
+core/engine/src/store/lazy.rs
+  s_84bf68249663a7::t_5aa6c7a885de43 134
+core/host/src/gateway/controls.rs
+  s_84bf68249663a7::t_d41c1b69adaf06 358,657
+  s_84bf68249663a7::t_94be821b852b29 359,362
+  s_84bf68249663a7::t_d65ba97101a54d 360-361,658-659
+core/engine/src/desktop/side.rs
+  s_84bf68249663a7::t_ba4c1b8ab0e6eb 848
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "f26be3c92aa63574579791e1d4558c0efdd92645",
+  "prompts": {},
+  "sessions": {
+    "s_84bf68249663a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a622-15d1-7012-b673-e3a5b585329d",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0c2a710eb64fd1": 1,
+    "t_46f12e97209c5e": 1,
+    "t_50ec80e0cf62fb": 1,
+    "t_56c6acdec41af3": 1,
+    "t_5aa6c7a885de43": 1,
+    "t_633f5df1ea7711": 1,
+    "t_74264ffeded19d": 1,
+    "t_94be821b852b29": 1,
+    "t_99b033f75262f6": 1,
+    "t_ba4c1b8ab0e6eb": 1,
+    "t_d41c1b69adaf06": 1,
+    "t_d65ba97101a54d": 1,
+    "t_ec37478d4d47d2": 1,
+    "t_ffed76d8dd4bbb": 1
+  }
+}

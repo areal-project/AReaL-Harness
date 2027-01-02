@@ -1,0 +1,22 @@
+scripts/trajectory-semantics-smoke.mjs
+  s_483b8121fb85c4::t_b26e9169ea4d9c 36,138-150,153,164-165,196-250,325,331-332,335-349,352-355
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "5a11ce001b3005b8d0a4f4b8a370ba1b2739fe21",
+  "prompts": {},
+  "sessions": {
+    "s_483b8121fb85c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a717-9ba1-72a1-8961-925b06ccb4d7",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ff6415b56348f6": 1
+  }
+}

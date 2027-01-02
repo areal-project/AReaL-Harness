@@ -1,0 +1,54 @@
+clients/nsh/tests/ProdSettingsUserPluginsApp.tsx
+  s_39004747966179::t_ab8e7ce6132ded 1-3
+clients/nsh/tests/visual/SettingsWorkbenchVisual.test.tsx
+  s_39004747966179::t_d2de387f2fa6fe 51-52,68-70
+clients/nsh/tests/SettingsWorkbenchUI.test.tsx
+  s_39004747966179::t_ab8e7ce6132ded 86,128,141-144
+  s_39004747966179::t_5cac88552c0bc9 541,544-546,561-594
+  s_b7a47be5a6a344::t_ba14a9d37669c8 512-540,542-543,547-560
+clients/nsh/tests/McpSnippet.test.ts
+  s_39004747966179::t_e15e91f6317cf4 1-25,27-40
+  s_39004747966179::t_d2de387f2fa6fe 26
+clients/nsh/tests/visual/settingsWorkbenchFixtures.ts
+  s_39004747966179::t_ab8e7ce6132ded 11,42,242,370,520
+clients/nsh/features/settings/copy.ts
+  s_b7a47be5a6a344::t_c3f55b7f95ddf2 325,773,1214
+clients/nsh/features/settings/crud/mcp.ts
+  s_39004747966179::t_d0fd2aa7bde0fc 138-161
+clients/nsh/features/settings/pages/McpAndSkillsSections.tsx
+  s_39004747966179::t_757f07dd85e748 76,240-248,255-257,260,265,268,275,281,374,874,1466,1618,1620,1622-1623
+clients/nsh/features/settings/pages/PluginsMcpWorkbench.tsx
+  s_39004747966179::t_1215c1a11dd25d 108-125,343,350,1736,1812-1813,1817-1819,1842
+clients/nsh/shared/i18n.ts
+  s_b7a47be5a6a344::t_a0699361d87243 1029-1036,1062,1090,1100,1279-1285
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "48840092ddeb29de20727bd48d264eb4f9de2a2c",
+  "prompts": {},
+  "sessions": {
+    "s_39004747966179": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b864-7bf5-70a3-8183-2bb96db00130",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_b7a47be5a6a344": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "0c436af1-10f3-44be-932f-960e13f01f14",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5cac88552c0bc9": 2,
+    "t_ab8e7ce6132ded": 1,
+    "t_d2de387f2fa6fe": 2,
+    "t_e15e91f6317cf4": 2
+  }
+}

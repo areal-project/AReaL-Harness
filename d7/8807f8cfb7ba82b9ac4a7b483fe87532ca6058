@@ -1,0 +1,23 @@
+core/host/src/workbench_owner/tests.rs
+  s_de21b96c3a3c99::t_45e91e904eda64 171,181,189-190,196-204,207
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d78807f8cfb7ba82b9ac4a7b483fe87532ca6058",
+  "prompts": {},
+  "sessions": {
+    "s_de21b96c3a3c99": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca9a-bee8-7fb0-87a8-eed872b600c5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7edd126dae2e13": 2,
+    "t_fe3ffae23bdd4f": 2
+  }
+}

@@ -1,0 +1,21 @@
+docs/api/host.md
+  s_c2ccfdc842e367::t_e3f89822237638 122-126
+docs/guides/configuration.md
+  s_c2ccfdc842e367::t_b5748f525bfe6b 288,401-402
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "54fc5f079893cb4ed183c28d4ccbe1b2fac98e46",
+  "prompts": {},
+  "sessions": {
+    "s_c2ccfdc842e367": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d642-6265-70b2-ac86-b3e3b117a5a6",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

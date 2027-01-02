@@ -1,0 +1,39 @@
+clients/gui/scripts/host-client.test.mjs
+  s_2046f9a7645908::t_37bbf457b6dc87 546-549,561,619-636
+  s_2046f9a7645908::t_0b7c6b5dd3c4f6 483-545,550-560,562-590,592-618,637-666
+  s_2046f9a7645908::t_0e179439605b40 591
+clients/gui/renderer/src/host-services.test.ts
+  s_2046f9a7645908::t_0f6eb4bcce8643 6925-6927,7017
+clients/gui/packages/client/src/index.ts
+  s_2046f9a7645908::t_e15683004601a0 246,248-255,282-283,1171,1174-1175,1195-1196,1199,1201-1204
+  s_2046f9a7645908::t_0f6eb4bcce8643 1017,1076,1081,1149,1151-1154,1158-1170,1172-1173,1177-1178,1181-1189,1193-1194,1197-1198,1205,1208
+  s_2046f9a7645908::t_6788a0151b615b 240-245,247,1013-1016,1018-1039,1042,1068-1069,1072-1075,1200,1216-1218
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_2046f9a7645908::t_8ad4b59692dd40 3,3160-3171,3194-3207,3209-3213,3215-3217,3221
+  s_2046f9a7645908::t_4d119598d0b5b5 3208,3214
+clients/gui/scripts/connection-recovery-smoke.mjs
+  s_2046f9a7645908::t_02472f47cbf112 173,233-236,377-396,629-631,1189,1196,1203,1205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f146021d189f61f0bfbf318845906cb5d11468e8",
+  "prompts": {},
+  "sessions": {
+    "s_2046f9a7645908": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b4e1-2cc7-7ce2-b5d9-0d5d45f5b495",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0b7c6b5dd3c4f6": 1,
+    "t_0f6eb4bcce8643": 1,
+    "t_37bbf457b6dc87": 2,
+    "t_8ad4b59692dd40": 1,
+    "t_e15683004601a0": 2
+  }
+}

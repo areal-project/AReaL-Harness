@@ -1,0 +1,73 @@
+clients/nsh/tests/ChatAdvancedUI.test.tsx
+  s_02b3e95c75015c::t_85c033d048f057 119-120
+  s_02b3e95c75015c::t_09116f374a1c39 121
+  s_02b3e95c75015c::t_759125591bf9c9 2
+  s_02b3e95c75015c::t_ae0d1a73ac2cab 101-118,122-144
+clients/nsh/features/chat/ChatFeature.tsx
+  s_02b3e95c75015c::t_1f38df3eb05017 78,2582-2584
+  s_01a551da717f51::t_31caf716747364 2585
+clients/nsh/features/chat/advancedFixtures.ts
+  s_02b3e95c75015c::t_5983c153a7e7f2 119
+clients/nsh/transports/localHostTransport.ts
+  s_02b3e95c75015c::t_8b99f68ac21f3b 2054,2062
+clients/nsh/shared/i18n.ts
+  s_02b3e95c75015c::t_d48f3ef6e346e4 965-966
+clients/nsh/features/chat/advancedRpc.ts
+  s_02b3e95c75015c::t_384352309d0593 39,58-60,102-114,321-332
+clients/nsh/tests/ChatAdvancedStageA.test.ts
+  s_02b3e95c75015c::t_e639731875b116 527,530-531,543,551,569
+  s_02b3e95c75015c::t_fb0d98a38f66e2 553-563,565-566
+  s_02b3e95c75015c::t_764885212b58cb 514-526,528-529,532-542,544-550,552,564,567-568,570-571
+clients/nsh/features/chat/ForkActionAndInheritedHeader.tsx
+  s_02b3e95c75015c::t_2c5608dc5248b8 1,124-150,154
+  s_01a551da717f51::t_ee0d27dd4d773c 151-153,155-159
+clients/nsh/tests/visual/chatAdvancedScenes.tsx
+  s_02b3e95c75015c::t_87ef34aa7bf9fe 361-364,416-426,534-536,538-544
+  s_02b3e95c75015c::t_80ca391c009c29 17,549-551
+  s_01a551da717f51::t_c153f2bad8c11a 552
+clients/nsh/features/chat/advancedController.ts
+  s_02b3e95c75015c::t_6d898becd41e62 126,262,288-290,300,318-320,322-340,349-351,410,496-499
+  s_01a551da717f51::t_904dc3f8af933c 500
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1bbfbd4f530d2905d42b30af01e3169c4729ec82",
+  "prompts": {},
+  "sessions": {
+    "s_01a551da717f51": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "2c02c043-1807-4e9d-9a6c-05521f0d812c",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_02b3e95c75015c": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "7105ce62-369f-4a9d-a0cc-0b5d2e7a47ff",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_09116f374a1c39": 1,
+    "t_1f38df3eb05017": 1,
+    "t_2c5608dc5248b8": 1,
+    "t_384352309d0593": 1,
+    "t_5983c153a7e7f2": 1,
+    "t_6d898becd41e62": 1,
+    "t_759125591bf9c9": 1,
+    "t_764885212b58cb": 1,
+    "t_80ca391c009c29": 1,
+    "t_85c033d048f057": 1,
+    "t_87ef34aa7bf9fe": 1,
+    "t_8b99f68ac21f3b": 1,
+    "t_ae0d1a73ac2cab": 1,
+    "t_d48f3ef6e346e4": 1,
+    "t_e639731875b116": 1,
+    "t_fb0d98a38f66e2": 1
+  }
+}

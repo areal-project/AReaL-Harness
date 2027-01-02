@@ -1,0 +1,25 @@
+clients/nsh/features/chat/rows.ts
+  s_05aca3fe228a1a::t_ac43dbae86d1be 205,276,417
+clients/nsh/tests/ChatReading.test.tsx
+  s_05aca3fe228a1a::t_552041ffcdfc3d 95,100-103,107
+clients/nsh/tests/ChatReadingProbe.tsx
+  s_05aca3fe228a1a::t_26a9fabd809721 25-26,30-38
+clients/nsh/tests/DogfoodUiPolish.test.tsx
+  s_05aca3fe228a1a::t_e226a4da97dd07 26,29-30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "61e18a6cd7c4b8c6186eda36c2308c0a38c4f943",
+  "prompts": {},
+  "sessions": {
+    "s_05aca3fe228a1a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d4a6-aaca-7932-802a-3605551b2343",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

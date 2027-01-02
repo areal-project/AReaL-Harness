@@ -1,0 +1,38 @@
+clients/nsh/features/terminal/session.ts
+  s_26b7050dd3a7e7::t_28c8b1b35743a2 71-72,76,78-80,82-83,87,89,92-98,113,119-122,125-126,303-306,322
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_26b7050dd3a7e7::t_7881aa197e18ab 203,258,279-280,282-285,287-291,361-371,406,408-409,416,422,424,516
+clients/nsh/tests/LiveDogfood4BugsProbe.tsx
+  s_26b7050dd3a7e7::t_ba27536c3c12d9 125,127,180,220-225,228,233-243
+clients/nsh/tests/LiveDogfood4Bugs.test.tsx
+  s_26b7050dd3a7e7::t_b620b3c581f3ac 60,62-65
+  s_26b7050dd3a7e7::t_905467f803c4a5 59,61,73-80
+  s_26b7050dd3a7e7::t_837a51b5c998f7 66-72
+clients/nsh/tests/Terminal.test.tsx
+  s_26b7050dd3a7e7::t_c27f9d2d673289 121-224
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "84e26dc77cd718158fd64b02f46a61bcf01b3232",
+  "prompts": {},
+  "sessions": {
+    "s_26b7050dd3a7e7": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "85ad4d33-bc15-40e5-8776-cd120d65e66b",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_28c8b1b35743a2": 1,
+    "t_7881aa197e18ab": 1,
+    "t_837a51b5c998f7": 1,
+    "t_905467f803c4a5": 1,
+    "t_b620b3c581f3ac": 1,
+    "t_ba27536c3c12d9": 1,
+    "t_c27f9d2d673289": 1
+  }
+}

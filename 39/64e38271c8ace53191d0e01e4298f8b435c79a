@@ -1,0 +1,47 @@
+clients/gui/renderer/src/GoalCard.test.tsx
+  s_c3f3e3682bb72b::t_81e117b3dc22f6 1-5,7-11,13,18-26,40-42,52,54-57,63-70,91-99,109-117,124-126,136-137,141,143,163
+  s_c3f3e3682bb72b::t_56930aa2613dd6 12,33,38-39,162
+  s_c3f3e3682bb72b::t_04493836bfb999 14-17,27-32,34-37,43-51,58-62,71-90,100-108,118-123,127-135,145-161
+  s_c3f3e3682bb72b::t_95f9513a0fbc26 6,53,138-140,142,144
+clients/nsh/transports/localHostTransport.ts
+  s_c3f3e3682bb72b::t_5a5b430c8626f7 383-384,387
+clients/nsh/tests/localHostTransport.test.mjs
+  s_c3f3e3682bb72b::t_8838465a1c0a3c 1-6,8-13,16,18,21-24,31-39,58-61,64-68,70,78-81,97,101-103,106-113,116-119,126-127,129,132-139,157-159,161-164,171-174
+  s_c3f3e3682bb72b::t_4f9b565ac11cdb 17,19-20,56-57,62-63,69,98-100,104-105,114-115,130-131,160,175
+  s_c3f3e3682bb72b::t_04493836bfb999 14-15,25-30,40-55,71-77,82-96,120-125,140-156,165-170
+  s_c3f3e3682bb72b::t_6b6797b701da42 7,128
+clients/gui/renderer/src/Goal.tsx
+  s_c3f3e3682bb72b::t_d11c44f28e14bc 6,268-269,275,296,306-308,316,330-331,367-368,383,396,463,498,529,610
+  s_c3f3e3682bb72b::t_04493836bfb999 405-411
+  s_c3f3e3682bb72b::t_6510e48622c439 607
+clients/nsh/scripts/smoke.sh
+  s_c3f3e3682bb72b::t_47e34ec87f4c8a 107-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "3964e38271c8ace53191d0e01e4298f8b435c79a",
+  "prompts": {},
+  "sessions": {
+    "s_c3f3e3682bb72b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a65e-aa30-79b1-9dac-4c80c9e08300",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_04493836bfb999": 1,
+    "t_495c1c155d3240": 1,
+    "t_4f9b565ac11cdb": 1,
+    "t_56930aa2613dd6": 1,
+    "t_5a5b430c8626f7": 1,
+    "t_6510e48622c439": 1,
+    "t_81e117b3dc22f6": 1,
+    "t_8838465a1c0a3c": 1,
+    "t_ca11d9ba3c45cb": 1,
+    "t_d11c44f28e14bc": 1
+  }
+}

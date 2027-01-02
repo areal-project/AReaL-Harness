@@ -1,0 +1,19 @@
+core/host/src/browser_service/runtime_store/tests.rs
+  s_87f210ac62fce2::t_785fb18b2f9883 469-542
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "60ecae5b5e3a261d9bf226e928feccf918f40329",
+  "prompts": {},
+  "sessions": {
+    "s_87f210ac62fce2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c237-a1d9-76e2-8313-36f2f51a0a43",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

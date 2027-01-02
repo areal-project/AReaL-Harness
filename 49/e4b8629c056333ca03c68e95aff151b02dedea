@@ -1,0 +1,38 @@
+clients/nsh/tests/Stage3GoldenChatProbe.tsx
+  s_351ce601077be9::t_6d81ba3ec6876c 60
+  s_351ce601077be9::t_f5caa0667cae87 2-5,9-20,27-31,33-35,37-40,74,109-120,152-163,165-166,168-170
+  s_351ce601077be9::t_594028b1c0882e 1,32,36,164,167
+  s_351ce601077be9::t_90abf17e4a3af7 89,91
+  s_351ce601077be9::t_8121ed9a357805 95-106
+  s_351ce601077be9::t_e47e6a6f15e27f 8,45,58,67-73,75-88,90,92-94,107-108,123-144,146-148
+  s_351ce601077be9::t_feb1448ce143d4 6-7,21-26,41-44,46-57,59,61-66,121-122,145,149-151
+clients/nsh/tests/Stage3GoldenChat.test.tsx
+  s_351ce601077be9::t_85718ced283f46 46-54
+  s_351ce601077be9::t_0a0762373153aa 1-10,13-23,25-26,32-33,39-45,55-190,195-197,199-210,212-214,217-226,228,235-239
+  s_351ce601077be9::t_4ec5a5dc266422 38
+  s_351ce601077be9::t_cea0e78e7f229a 34-37
+  s_351ce601077be9::t_9581a2e917b179 11-12,24,27-31,191-194,198,211,215-216,227,229-234
+clients/nsh/scripts/ui-diff-capture.mjs
+  s_351ce601077be9::t_f03e08d6b193c4 351-354
+  s_351ce601077be9::t_8c111250042a74 349-350
+clients/nsh/tests/Shell.test.tsx
+  s_351ce601077be9::t_a302ae3b2150cc 432-433
+clients/nsh/scripts/logic-tests.txt
+  s_351ce601077be9::t_652085c3cffa5a 34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "49e4b8629c056333ca03c68e95aff151b02dedea",
+  "prompts": {},
+  "sessions": {
+    "s_351ce601077be9": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3b6995cc-21db-4e25-a809-12750bd727a1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

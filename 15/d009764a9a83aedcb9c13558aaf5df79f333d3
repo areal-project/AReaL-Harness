@@ -1,0 +1,69 @@
+clients/nsh/features/chat/workflows.ts
+  s_29acd860e65e94::t_9020a035fc1449 60,397
+clients/nsh/tests/ComposerLifecycle.test.tsx
+  s_29acd860e65e94::t_496cf3a8c55c97 240-257
+clients/nsh/shared/i18n.ts
+  s_29acd860e65e94::t_d5d3e6a0999842 835,837-838
+clients/nsh/tests/Stage2VisualContracts.test.tsx
+  s_29acd860e65e94::t_32b36bb1b8d67b 273-278,281-282,284
+clients/nsh/tests/ComposerUI.test.tsx
+  s_29acd860e65e94::t_1e3f60a46a19c7 569-576,718-747
+  s_4c40ffaca36e3f::t_ff8316a57738c8 748
+clients/nsh/tests/ComposerLifecycleProbe.tsx
+  s_29acd860e65e94::t_6144acee0281c0 43,56-59,89
+clients/nsh/features/chat/composer/catalog.ts
+  s_29acd860e65e94::t_754a8b559194f2 12,25,375-392,394-417,424-439
+  s_29acd860e65e94::t_18f069e370afd7 393
+clients/nsh/tests/Composer.test.ts
+  s_29acd860e65e94::t_3f6390928118ab 1417-1439,1441-1467
+  s_29acd860e65e94::t_45280ac313f96e 1440
+clients/nsh/features/chat/ComposerControls.tsx
+  s_29acd860e65e94::t_338de690df3676 1262,1264,1279-1280,1284,1289,1379,1386,1388-1396,1409-1418,1457-1458,1690-1705,1716
+clients/nsh/features/chat/types.ts
+  s_29acd860e65e94::t_d92f6e4c587023 328,354
+clients/nsh/features/chat/ChatFeature.tsx
+  s_29acd860e65e94::t_3a5c160104c410 591
+  s_29acd860e65e94::t_ff291991454c73 396-401,587-590,592-594,598,609,613-632,634-635,640-643,647-680,683-694,3180,3182-3218,3560,3584-3585
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "15d009764a9a83aedcb9c13558aaf5df79f333d3",
+  "prompts": {},
+  "sessions": {
+    "s_29acd860e65e94": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "80d0b422-f513-4f16-93bb-449b9b8a5eaf",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_4c40ffaca36e3f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c76d-d1a2-75a1-b1b4-cdfe0bb241ca",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_18f069e370afd7": 1,
+    "t_1e3f60a46a19c7": 1,
+    "t_32b36bb1b8d67b": 1,
+    "t_338de690df3676": 1,
+    "t_3a5c160104c410": 1,
+    "t_3f6390928118ab": 1,
+    "t_45280ac313f96e": 1,
+    "t_496cf3a8c55c97": 1,
+    "t_6144acee0281c0": 1,
+    "t_754a8b559194f2": 1,
+    "t_9020a035fc1449": 1,
+    "t_aa15fefe34bea6": 1,
+    "t_d5d3e6a0999842": 1,
+    "t_d92f6e4c587023": 1,
+    "t_df3b2944e51592": 1,
+    "t_ff291991454c73": 1
+  }
+}

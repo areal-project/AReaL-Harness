@@ -1,0 +1,54 @@
+clients/nsh/tests/visual/SwarmApp.tsx
+  s_79343db1056fa5::t_66be25ae5c7a00 75-103,125,128-129,131-133,136
+  s_79343db1056fa5::t_8fc4ddb6cddfe1 106,159-174
+  s_79343db1056fa5::t_f537c39c51cce5 1,104-105,113,141,144,158,175-178,180
+clients/client-ts/src/swarm/index.ts
+  s_79343db1056fa5::t_b2556fff6dc03a 87,151-161,169,191,209,211
+  s_79343db1056fa5::t_9af3a760fab65a 184-190,206
+  s_79343db1056fa5::t_c3edcd09aae0f3 226-229
+clients/nsh/tests/Swarm.test.tsx
+  s_79343db1056fa5::t_8fc4ddb6cddfe1 95-96
+  s_79343db1056fa5::t_66be25ae5c7a00 137-138
+  s_79343db1056fa5::t_be176e271dddfa 139-165
+  s_79343db1056fa5::t_ed70607eeae778 59-94,97-136,166-180
+clients/client-ts/src/swarm/index.test.ts
+  s_79343db1056fa5::t_18c606104ddfd6 191-214,217
+  s_79343db1056fa5::t_a0fa4a3abad31d 75,99,218-227
+  s_79343db1056fa5::t_2a116d63901a7a 187-190,215-216,228
+clients/nsh/tests/swarm-live.mjs
+  s_79343db1056fa5::t_c3edcd09aae0f3 161-171
+clients/nsh/app-shell/AppShell.tsx
+  s_79343db1056fa5::t_639f03ef1afb80 777,1074-1098,1104-1105,1564
+clients/nsh/features/chat/ChatFeature.tsx
+  s_79343db1056fa5::t_2796d1468c6074 1708
+clients/nsh/features/swarm/Sidecar.tsx
+  s_79343db1056fa5::t_d52569f88c3d06 83,121,223,235,251,255,261,264,266-276,298-299,302-303,306,309,315-316,321,330,333-347,356,455-457,466-468,589
+clients/nsh/features/swarm/desktop.ts
+  s_79343db1056fa5::t_e1215cc3266e23 52-61,79,89,94-108,124,137,139-145,174
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5e11b6a3890b62d84de8c3a386c8adb6a2ecbea0",
+  "prompts": {},
+  "sessions": {
+    "s_79343db1056fa5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c058-69e0-7dc3-bfb1-6193c48b34f5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_18c606104ddfd6": 2,
+    "t_66be25ae5c7a00": 2,
+    "t_8fc4ddb6cddfe1": 2,
+    "t_9af3a760fab65a": 2,
+    "t_a0fa4a3abad31d": 2,
+    "t_b2556fff6dc03a": 2,
+    "t_be176e271dddfa": 2,
+    "t_c3edcd09aae0f3": 2
+  }
+}

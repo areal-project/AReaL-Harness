@@ -1,0 +1,69 @@
+clients/nsh/tests/visual/SettingsWorkbenchVisual.test.tsx
+  s_74ff9c76aa788b::t_28430687b60e5a 2,93-102
+  s_74ff9c76aa788b::t_41bed911fed5a4 103-104
+clients/gui/renderer/src/settings/ResourceSettings.tsx
+  s_74ff9c76aa788b::t_0803e38d8ae6ba 52-53,98,126-131
+clients/nsh/tests/SettingsCrud.test.ts
+  s_74ff9c76aa788b::t_28430687b60e5a 274,284,302-305,1167-1202
+  s_74ff9c76aa788b::t_4e1535af3ae3ba 13,1203-1220
+clients/nsh/tests/SettingsWorkbenchUI.test.tsx
+  s_74ff9c76aa788b::t_28430687b60e5a 2,780-822
+clients/client-ts/generated/host-protocol.ts
+  s_74ff9c76aa788b::t_0548d5f43e21e3 2,8
+clients/gui/packages/client/generated/host-protocol.d.ts
+  s_74ff9c76aa788b::t_a6014355186be2 2
+clients/gui/packages/workbench/client/desktop-contract/plugin-store.ts
+  s_74ff9c76aa788b::t_a27ee6945d3eb8 33,38,106,108,165-166
+clients/gui/renderer/src/host-workbench.test.ts
+  s_74ff9c76aa788b::t_f84b381162ebcd 960-964,1007-1008
+clients/nsh/features/settings/crud/models.ts
+  s_74ff9c76aa788b::t_c3cedb74489e00 1,21,50-63,359,364-367,371
+clients/nsh/features/settings/crud/plugins.ts
+  s_74ff9c76aa788b::t_7902f2fec91213 1,296-309,379-380
+clients/nsh/features/settings/crud/session.ts
+  s_74ff9c76aa788b::t_d527fbb1d86420 107-116,610
+clients/nsh/features/settings/pages/GeneralAndAppearancePages.tsx
+  s_74ff9c76aa788b::t_dce5cfbb6bee3f 1100-1119,1270,1272-1273,1275-1276,1278,1409,1411-1412,1414,1437,1439-1440,1442
+clients/nsh/features/settings/pages/McpAndSkillsSections.tsx
+  s_74ff9c76aa788b::t_33dddc17196731 604-609,618-620,636-637
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_74ff9c76aa788b::t_d4a5e48d24cbb3 81,578,617,628,673-674,680,684-688,691-695,710,1042,1100,1184,1299,1355,1359-1360,1579,1685,1688-1689
+clients/nsh/shared/i18n.ts
+  s_74ff9c76aa788b::t_ef27e203a3d828 1190-1199
+clients/nsh/tests/visual/ProdSettingsR1ModelsApp.tsx
+  s_74ff9c76aa788b::t_9a9728c0279156 25,82,89-91,204
+clients/nsh/tests/visual/settingsWorkbenchFixtures.ts
+  s_74ff9c76aa788b::t_1063b3e1736cfc 599,601
+core/host/src/plugins.rs
+  s_74ff9c76aa788b::t_f0976afd4b9793 69-70,510-511,539-548,550-553,565-571
+core/host/src/subscription/host.rs
+  s_74ff9c76aa788b::t_6716b7a37baf51 456-464,466
+core/protocol/generated/host_protocol.rs
+  s_74ff9c76aa788b::t_1d5d368d436cc3 2
+docs/api/host.en.md
+  s_74ff9c76aa788b::t_90832216ea28b8 64
+docs/api/host.md
+  s_74ff9c76aa788b::t_9c1914c92164e5 64
+schemas/areal-host-protocol-v1.json
+  s_74ff9c76aa788b::t_9161f4236f6d71 46908
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6cd3de63c4dac28c2b2884ac607d86b39a201f2a",
+  "prompts": {},
+  "sessions": {
+    "s_74ff9c76aa788b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bb32-8528-7eb1-adde-5196d6157945",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0803e38d8ae6ba": 1,
+    "t_28430687b60e5a": 1
+  }
+}

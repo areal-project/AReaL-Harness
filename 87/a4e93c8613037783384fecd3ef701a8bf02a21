@@ -1,0 +1,19 @@
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_e61505ee3cc333::t_7bca3ad58fbb03 138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "87a4e93c8613037783384fecd3ef701a8bf02a21",
+  "prompts": {},
+  "sessions": {
+    "s_e61505ee3cc333": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26caf-5f4e-72c0-91e2-6b25cb9e07d4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,34 @@
+clients/nsh/tests/ScheduledTasksRewriteProbe.tsx
+  s_47aeef009a6fa1::t_717de95ccfe16f 92,101-104,158,190-194,202-204,263,282,354-357,432
+clients/nsh/tests/ScheduledTasksRewrite.test.tsx
+  s_47aeef009a6fa1::t_717de95ccfe16f 10-13,301-340
+clients/nsh/features/tasks/ScheduleListPane.tsx
+  s_47aeef009a6fa1::t_26be004788e403 86,239,336
+clients/nsh/features/tasks/ScheduledTasksWorkspace.tsx
+  s_47aeef009a6fa1::t_0a43dc1b271e1e 293,295,316,353-369,415
+clients/nsh/features/tasks/schedulesCopy.ts
+  s_47aeef009a6fa1::t_2ec1a9e17269a5 75,217,377
+clients/nsh/features/tasks/schedulesStore.ts
+  s_47aeef009a6fa1::t_38a130f04a25f0 15-21,105-107,169-172,364,396,402-404,415-416,427,432-442,499-500
+clients/nsh/features/tasks/tasksController.ts
+  s_47aeef009a6fa1::t_dbcb0624053167 437-456,753,770-772
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7f8875b421533ee0ad0da007114e0d3626426ab4",
+  "prompts": {},
+  "sessions": {
+    "s_47aeef009a6fa1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c76d-c51e-7272-9bd0-1c388d8ad1f7",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_717de95ccfe16f": 1
+  }
+}

@@ -1,0 +1,71 @@
+clients/nsh/tests/DeferredComposerProbe.tsx
+  s_c0091c78dce068::t_83cb5274d106b8 1-5,11-12,23,25-26,31,47-48,158
+  s_c0091c78dce068::t_872b84ffb8ec62 6-10,13-22,24,27-30,32-46,49-157,159-293
+clients/nsh/features/sidebar/index.ts
+  s_c0091c78dce068::t_650dd67b799bd9 19-21
+clients/nsh/features/chat/composer/coldConfiguration.ts
+  s_c0091c78dce068::t_44639bbd5d55dd 47
+  s_c0091c78dce068::t_53fd0d9d423798 1-3,5-6,16-17,63,83,96
+  s_c0091c78dce068::t_872b84ffb8ec62 4,7-15,18-46,48-62,64-82,84-95
+clients/nsh/features/chat/composer/deferredSubmission.ts
+  s_c0091c78dce068::t_42c278f32ca34b 6-7,16-17,23,25-26,71-72,79,88-89,111,122-123,137-138,164-165,171
+  s_c0091c78dce068::t_872b84ffb8ec62 1-5,8-15,18-22,24,27-70,73-78,80-87,90-110,112-121,124-136,139-163,166-170
+clients/nsh/features/chat/ComposerControls.tsx
+  s_c0091c78dce068::t_0f95afcd22b1cf 167,190,212,214,225,233-234,242,296-300,357,526-527,631
+clients/nsh/tests/DeferredRace.test.ts
+  s_c0091c78dce068::t_88fbf0bf9bbe39 114,139,142-144
+  s_c0091c78dce068::t_c30df327a5291f 1-3,8,30,59,77,85,89,97,111,113
+  s_c0091c78dce068::t_872b84ffb8ec62 4-7,9-29,31-58,60-76,78-84,86-88,90-96,98-110,112,115-138,140-141
+clients/nsh/app-shell/AppShell.tsx
+  s_c0091c78dce068::t_c5a217f03ab486 350-351,357-358,421,428-429,432-433
+  s_c0091c78dce068::t_9d8b510d8056e3 422-427,430-431,437-440,3337-3342
+clients/nsh/features/chat/drafts.ts
+  s_c0091c78dce068::t_9d8b510d8056e3 67-68,75-92,98-103
+  s_c0091c78dce068::t_b9c05918da0167 63,65,93
+  s_c0091c78dce068::t_c5a217f03ab486 56-60,62,64,66,69-74,94-97,104,106,156
+clients/nsh/shared/i18n.ts
+  s_c0091c78dce068::t_1f7e2cba8ca759 7-13
+clients/nsh/features/chat/composer/deferredDraft.ts
+  s_c0091c78dce068::t_2636f0bbc1d836 1,11,15,25-27,31,49,62,81,94-95,136,143,145-146,185,196,215,223-224
+  s_c0091c78dce068::t_872b84ffb8ec62 2-10,12-14,16-24,28-30,32-48,50-61,63-80,82-93,96-135,137-142,144,147-184,186-195,197-214,216-222
+clients/nsh/tests/DeferredComposer.test.tsx
+  s_c0091c78dce068::t_cc867c74634d3e 1
+  s_c0091c78dce068::t_872b84ffb8ec62 2-37,39-170,172-181
+  s_c0091c78dce068::t_88fbf0bf9bbe39 171,182
+  s_c0091c78dce068::t_c1adbc32fe1f6d 38
+clients/nsh/DESIGN.md
+  s_c0091c78dce068::t_7255b56b05e6d6 91
+clients/nsh/features/chat/ChatFeature.tsx
+  s_c0091c78dce068::t_bb869176d66e54 736,752,874-876,1603-1605,1613-1614,1671,1819
+  s_c0091c78dce068::t_8243baccaec801 1674-1675,1769
+  s_c0091c78dce068::t_a5885f19ef8c32 1-2,144,369-370,375-377,386-387,396-402,405-406,412-413,422,426
+  s_c0091c78dce068::t_9d8b510d8056e3 366-368,371-374,378-385,388-395,403-404,407-411,1606-1612,1770-1772,1775-1801,1987
+  s_c0091c78dce068::t_61ccdaa4a55db3 733-735,737-747,877,900,921,1265-1269,1318-1324,1618,1633,1766-1768,1773-1774,1802-1804,1955,1962,1973,1992-1993,1999,2017,2032,2354
+  s_c0091c78dce068::t_d07f153c17e7c3 1679,2822-2823,2835,2839-2840,2851,2854,2861,3188-3189,3197,3247-3248,3253,3264,3266
+  s_c0091c78dce068::t_9593d98f5724bf 1949-1954,1956-1961,1963-1972,1974-1986,1988-1991,1994-1998,2000-2016,2018-2030,2687-2688,2818,3267,3269,3310
+clients/nsh/features/chat/types.ts
+  s_c0091c78dce068::t_9d8b510d8056e3 401-420
+  s_c0091c78dce068::t_c5a217f03ab486 632-636,638-639,649-652
+clients/nsh/features/chat/composer/controller.ts
+  s_c0091c78dce068::t_21d7fd48a74918 132-134
+clients/nsh/features/chat/workflows.ts
+  s_c0091c78dce068::t_0f7f1c663eb6df 194-197
+clients/nsh/tests/visual/ComposerVisual.test.tsx
+  s_c0091c78dce068::t_a09beabb96cacb 86-98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "05b7bf62cc2a62b76ca40c08f6e73eebd0c68cdd",
+  "prompts": {},
+  "sessions": {
+    "s_c0091c78dce068": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2be88-16c8-7d00-b969-f8d9f2c328e1",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

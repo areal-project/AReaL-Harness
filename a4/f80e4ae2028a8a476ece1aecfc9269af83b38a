@@ -1,0 +1,84 @@
+core/engine/src/context.rs
+  s_69ac9502f7ca7d::t_3d2cb3fb0ae965 1953
+core/engine/src/plugin_hooks/review_tests.rs
+  s_69ac9502f7ca7d::t_531c3a2365e538 47-56
+core/engine/src/desktop/submissions/tests/side_cost.rs
+  s_69ac9502f7ca7d::t_e29918b25651f1 223-230,232-241,243-259,261-263,265-271,273-329
+  s_69ac9502f7ca7d::t_a36f97453ab8b3 170,180-181,198,217
+  s_69ac9502f7ca7d::t_cf675f46a11b5a 1-12,14-38,40-84,86-116,118-169,171-179,182-197,199-206,208,210-216,218-222
+  s_69ac9502f7ca7d::t_75b60236d4b601 13,39,85,117,207,209,231,242,260,264,272
+core/engine/src/model/affinity.rs
+  s_69ac9502f7ca7d::t_d46323bc343d33 110-123
+core/engine/src/store.rs
+  s_69ac9502f7ca7d::t_d46323bc343d33 950-951,1143-1144
+  s_69ac9502f7ca7d::t_ad384582cdcd8b 183-188,263-268,949,1142
+core/engine/src/desktop/skills.rs
+  s_69ac9502f7ca7d::t_be1f904f413f3a 228
+core/engine/src/desktop/side.rs
+  s_69ac9502f7ca7d::t_b7a48d347fe07c 643-650,655,662,668-670,672,683,696,700,715-716,719,727-728,734-735,757
+  s_69ac9502f7ca7d::t_d46323bc343d33 651-654,656-661,663-667,675-676,678-681,711-714
+core/engine/src/desktop/submissions/tests.rs
+  s_69ac9502f7ca7d::t_ad384582cdcd8b 5
+core/engine/src/generation.rs
+  s_69ac9502f7ca7d::t_3d2cb3fb0ae965 1085,1089
+  s_69ac9502f7ca7d::t_d46323bc343d33 1109-1110,1142-1143
+core/engine/src/store/archive.rs
+  s_69ac9502f7ca7d::t_ad384582cdcd8b 231,249
+  s_69ac9502f7ca7d::t_d46323bc343d33 232-233,250-251
+core/engine/src/desktop/plugins.rs
+  s_69ac9502f7ca7d::t_be1f904f413f3a 28,37,39-74,76-79,81,83-87,91-92,113-117,119-124,130-132,134-136,139-151,161,369-371,444,472-473,477,495-496
+  s_69ac9502f7ca7d::t_531c3a2365e538 7,38,103,107-112,125-129,367-368,385,432,437,487,491-493
+  s_69ac9502f7ca7d::t_3b35e991212b5d 12-13,440-443
+  s_69ac9502f7ca7d::t_128ddf37277ec1 75,80,82,93,118,133,137-138,168
+core/engine/src/history.rs
+  s_69ac9502f7ca7d::t_b7a48d347fe07c 497-498,567,569,571,580-587,589-593,595,597-606,730-735,1079-1082,1084-1086,1088-1093
+  s_69ac9502f7ca7d::t_b30eb80b34101f 1182-1219
+  s_69ac9502f7ca7d::t_7e9df2e957cfb6 594,1083,1087,1241-1243
+core/host/src/session_commands.rs
+  s_69ac9502f7ca7d::t_3b35e991212b5d 1909-1912,2018-2022,2270-2279
+  s_69ac9502f7ca7d::t_30a3df524744a6 361-367,374,1504-1507,1509-1510,1512-1518,1932-1937,2280-2286
+  s_69ac9502f7ca7d::t_3d2cb3fb0ae965 1494-1495,1498-1499,1502-1503
+  s_69ac9502f7ca7d::t_17f6ea92a61d21 1508,1511,2287
+core/engine/src/model.rs
+  s_69ac9502f7ca7d::t_3d2cb3fb0ae965 270,284-294,298-307,320-321
+  s_69ac9502f7ca7d::t_d46323bc343d33 295-297,308-319
+  s_69ac9502f7ca7d::t_e04ad34d7e0c4e 322
+core/engine/src/desktop/plugin_mcp.rs
+  s_69ac9502f7ca7d::t_be1f904f413f3a 538-540,643-645
+  s_69ac9502f7ca7d::t_d46323bc343d33 541-544
+core/engine/src/desktop/media.rs
+  s_69ac9502f7ca7d::t_b30eb80b34101f 11,13-15,147,149,151,157-160,165-166,180-181,183,190-195,197-198,205,208,211,214,220-231,233,236,238-246,248,250-251,253-261,494-502
+  s_69ac9502f7ca7d::t_363175ed9de786 9-10,12,148,150,161-162,167-170,182,196,199-200,207,213,232,234-235,237,252
+core/engine/src/plugin_hooks/mod.rs
+  s_69ac9502f7ca7d::t_531c3a2365e538 105-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a4f80e4ae2028a8a476ece1aecfc9269af83b38a",
+  "prompts": {},
+  "sessions": {
+    "s_69ac9502f7ca7d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b4d9-8442-7583-871a-5d1260221989",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_30a3df524744a6": 1,
+    "t_3b35e991212b5d": 1,
+    "t_3d2cb3fb0ae965": 1,
+    "t_531c3a2365e538": 1,
+    "t_a36f97453ab8b3": 1,
+    "t_ad384582cdcd8b": 1,
+    "t_b30eb80b34101f": 1,
+    "t_b7a48d347fe07c": 1,
+    "t_be1f904f413f3a": 1,
+    "t_cf675f46a11b5a": 1,
+    "t_d46323bc343d33": 1,
+    "t_e29918b25651f1": 1
+  }
+}

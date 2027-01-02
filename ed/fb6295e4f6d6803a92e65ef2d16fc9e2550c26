@@ -1,0 +1,23 @@
+clients/gui/scripts/journey-manifest.json
+  s_0b2ee327374958::t_533a185d7addb4 423
+core/host/src/gateway/deferred_tests.rs
+  s_0b2ee327374958::t_4740647cb0a353 1-107
+core/host/src/gateway/interaction_tests.rs
+  s_0b2ee327374958::t_012fe683623943 12-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "edfb6295e4f6d6803a92e65ef2d16fc9e2550c26",
+  "prompts": {},
+  "sessions": {
+    "s_0b2ee327374958": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd2d-ece8-74d0-b4cf-d1f397f3c410",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

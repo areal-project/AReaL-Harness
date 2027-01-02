@@ -1,0 +1,20 @@
+clients/gui/scripts/history-copy-smoke.mjs
+  h_6273be3493c652 368,371-379,389-396,801,822
+clients/gui/scripts/migration-smoke.mjs
+  h_6273be3493c652 1813,1819-1831,1838-1843,1863,2063,2072-2097
+clients/gui/scripts/reading-layout.test.mjs
+  h_6273be3493c652 296-304
+clients/gui/scripts/shared-host-consumers-smoke.mjs
+  h_6273be3493c652 14,116-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8a490fa59a1b35e0b66b613f399727659e2dc91c",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

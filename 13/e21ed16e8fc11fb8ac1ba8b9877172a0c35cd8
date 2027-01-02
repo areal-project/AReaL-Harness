@@ -1,0 +1,62 @@
+scripts/check-references.py
+  s_1f133861cd9be1::t_a4446bf9e6e0c6 346
+  s_1f133861cd9be1::t_fbe19e7418c9e5 19,110-135,137,140-147,150,152-185,324-337,340
+docs/development/codex-plugins-p1-p3-acceptance.en.md
+  s_1f133861cd9be1::t_1fa37a54b64bba 90
+scripts/ci-scope.py
+  s_1f133861cd9be1::t_fc36c4a37d05e1 484,491
+docs/development/codex-plugins-p1-p3-acceptance.md
+  s_1f133861cd9be1::t_c6d15d0e4ab220 90
+scripts/check-gate-delta.py
+  s_1f133861cd9be1::t_052bb982c001e4 18,99-109,126,132,134,146-164
+  s_70929aaac1fb17::t_b5baf46e2d4c9e 165
+scripts/tests/test_gate_delta.py
+  s_1f133861cd9be1::t_a4446bf9e6e0c6 185-188
+  s_1f133861cd9be1::t_4c69c2a398accd 12,145-184,189-206
+clients/gui/scripts/test-manifest.test.mjs
+  s_1f133861cd9be1::t_8a4738d52f03f9 838-849
+clients/gui/scripts/test-manifest.mjs
+  s_1f133861cd9be1::t_fa913570df1c32 2-3,10,13-50,228-229
+  s_1f133861cd9be1::t_a4446bf9e6e0c6 11
+  s_1f133861cd9be1::t_923ba942c6b9d9 12
+scripts/tests/test_check_references.py
+  s_1f133861cd9be1::t_a4446bf9e6e0c6 118-119
+  s_1f133861cd9be1::t_e8f5479e0cea63 7,108-109,117,120,122-123,129-131,138-139,210-255
+  s_1f133861cd9be1::t_db8599b20d7fd4 256
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "13e21ed16e8fc11fb8ac1ba8b9877172a0c35cd8",
+  "prompts": {},
+  "sessions": {
+    "s_1f133861cd9be1": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "b380ff0f-8ebe-4d89-93cd-1aef8b463954",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_70929aaac1fb17": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c28825a3-d3f4-463f-abc0-9bd338d492bc",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_052bb982c001e4": 3,
+    "t_1fa37a54b64bba": 3,
+    "t_4c69c2a398accd": 3,
+    "t_8a4738d52f03f9": 3,
+    "t_a4446bf9e6e0c6": 3,
+    "t_c6d15d0e4ab220": 3,
+    "t_e8f5479e0cea63": 3,
+    "t_fa913570df1c32": 3,
+    "t_fbe19e7418c9e5": 3,
+    "t_fc36c4a37d05e1": 3
+  }
+}

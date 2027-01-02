@@ -1,0 +1,44 @@
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_0bdab0ef465ff8::t_ccb05221db70e3 30,142
+clients/gui/scripts/request-fanout-guard.test.cjs
+  s_0bdab0ef465ff8::t_ccb05221db70e3 30-31
+clients/gui/renderer/src/settings/PluginSkillsPage.tsx
+  s_0bdab0ef465ff8::t_ccb05221db70e3 180
+clients/gui/renderer/src/state/conversationCatalog.ts
+  s_0bdab0ef465ff8::t_ccb05221db70e3 13-14
+clients/gui/renderer/src/settings/plugin-center/useSkillInventory.ts
+  s_0bdab0ef465ff8::t_ccb05221db70e3 19,27-28,32,90,98
+clients/gui/renderer/src/task-center/types.ts
+  s_0bdab0ef465ff8::t_ccb05221db70e3 1,15
+clients/gui/renderer/src/views/TaskWorkspace.tsx
+  s_0bdab0ef465ff8::t_ccb05221db70e3 51
+clients/gui/renderer/src/TaskCenter.test.tsx
+  s_0bdab0ef465ff8::t_9f9a99ada2407b 143-163
+clients/gui/renderer/src/settings/PluginSkillsPage.browser.test.tsx
+  s_0bdab0ef465ff8::t_d05f83283f239b 37-38,43,45,132-147
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_0bdab0ef465ff8::t_9c8c0abef68b00 23,36,49-53
+clients/gui/renderer/src/workspace.layout.css
+  s_0bdab0ef465ff8::t_395631c748f5ee 61,65-79
+clients/gui/scripts/reading-virtual-p2.test.mjs
+  s_0bdab0ef465ff8::t_12db13213c79ec 276-304
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "01b049f394ad79b756ec962b05ffa6df8dca2ae0",
+  "prompts": {},
+  "sessions": {
+    "s_0bdab0ef465ff8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a616-0b96-78e1-8f53-8508c468e549",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ccb05221db70e3": 2
+  }
+}

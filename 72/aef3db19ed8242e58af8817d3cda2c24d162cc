@@ -1,0 +1,21 @@
+clients/client-ts/src/provider-helpers/index.test.ts
+  s_c2ccfdc842e367::t_24b57242608c85 1-77
+clients/client-ts/src/provider-helpers/index.ts
+  s_c2ccfdc842e367::t_2aae016143c2f1 2-20,23-30,32,38,41-42,44-45,47-52,54-58,60-77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "72aef3db19ed8242e58af8817d3cda2c24d162cc",
+  "prompts": {},
+  "sessions": {
+    "s_c2ccfdc842e367": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d642-6265-70b2-ac86-b3e3b117a5a6",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+core/app-server/src/port.rs
+  s_01969369d11cff::t_4fd6bf4f4807b8 39,132-136
+core/host/src/schedule_runtime.rs
+  s_01969369d11cff::t_4d92f39ecb4e4e 230-310,359-363,737-739
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5bb9951c18e4103d1ca70857b13e9129b7d4a084",
+  "prompts": {},
+  "sessions": {
+    "s_01969369d11cff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbec-b7cf-7142-9638-5f0708835ef0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

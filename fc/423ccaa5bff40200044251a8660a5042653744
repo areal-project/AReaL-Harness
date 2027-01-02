@@ -1,0 +1,95 @@
+clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.tsx
+  s_680bf6b84bd72f::t_a8e65b8adc6bee 2,11-15,22-25,28-36,38-51,55-69
+  s_680bf6b84bd72f::t_1a97f37fc67b57 8
+  s_680bf6b84bd72f::t_1da481fe4fc3ef 70
+clients/gui/renderer/src/TaskCenter.layout.css
+  s_680bf6b84bd72f::t_905a7930fa6029 13-14,19
+  s_680bf6b84bd72f::t_658dfc4976b23e 38
+clients/gui/renderer/src/i18n/messages/operations.ts
+  s_680bf6b84bd72f::t_c8bd6280058b2b 552,709-757
+clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.css
+  s_680bf6b84bd72f::t_1d119f0bc45ac6 12,14-23,26-59,62-65,69,71-78,87-88,94-111,115-132
+clients/gui/renderer/src/task-center/taskPresentation.ts
+  s_680bf6b84bd72f::t_1a97f37fc67b57 164-165
+  s_680bf6b84bd72f::t_a2026fe255a69f 24-129,131-134,136,138-163,166-178
+clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/task-center.css
+  s_680bf6b84bd72f::t_c1b60bd8b2ce73 1-14,16-18,20-35,40,47-48,52-71,75,79-101,103-143,146-170,173-248,252-341,343-420,422-444,531-540,546-547,552-566
+  s_680bf6b84bd72f::t_8c7f392af9f90d 72-74,76-78,102
+  s_680bf6b84bd72f::t_0f9406b8a7ba6f 36-39,41-46,249-251,342,421
+  s_680bf6b84bd72f::t_1a97f37fc67b57 144-145
+clients/gui/renderer/src/TaskCenter.test.tsx
+  s_680bf6b84bd72f::t_6335ff6f0915cc 400-402,404-443
+  s_680bf6b84bd72f::t_1a97f37fc67b57 403
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_680bf6b84bd72f::t_447f03a723bdf4 1-12,26-38,40,45,47,53-68,80,84,86-87,89-90,94-95,97,110,122-125,128,131-155,186,198-204,209-210,224-225,228,238,241-251,254-255,258,263-264,267-271,277-278,280,282,288-469,473-483
+  s_680bf6b84bd72f::t_4a2ae8863672c5 211-223
+clients/gui/renderer/src/ScheduledTaskEditDialog.tsx
+  s_680bf6b84bd72f::t_ff43bbbc817718 136,141-152,154-184,188,190-205,207-209,211-242,244-312,314-318,320
+  s_680bf6b84bd72f::t_1a97f37fc67b57 185-187,243
+clients/gui/renderer/src/task-center/ScheduleWarningsNotice.tsx
+  s_680bf6b84bd72f::t_117b3fd3ffc42e 1-67
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_680bf6b84bd72f::t_5c57b3a9238a11 2-11,16-22,27-28,32-40,51,54-56,68,71-73,84-91,108-109,117-119,133-147,151,156-183,185,189-242,244,307-411,426-442
+clients/gui/vite.ui-browser.config.mts
+  s_680bf6b84bd72f::t_56e26fbfef6a10 17
+clients/gui/renderer/src/task-center/taskPresentation.test.ts
+  s_680bf6b84bd72f::t_e259c6ed9bf00e 1-13,16-20,51-143
+  s_680bf6b84bd72f::t_fc274c460d6fba 144
+clients/gui/renderer/src/task-center/RunHistory.tsx
+  s_680bf6b84bd72f::t_7b19cb6f83b279 2,8-9,11,24,27-28,34-35,40-55,57,64,70-79,82-86,92-93,95-115,117-123
+  s_680bf6b84bd72f::t_12f458077c85b4 94
+  s_680bf6b84bd72f::t_1a97f37fc67b57 87-91
+clients/gui/renderer/src/task-center/TaskCenterRedesign.browser.test.tsx
+  s_680bf6b84bd72f::t_1318e780c1d4ec 23-27
+  s_680bf6b84bd72f::t_13beb284972d97 101
+  s_680bf6b84bd72f::t_f2a10038c45cf3 227-229
+  s_680bf6b84bd72f::t_6b73d8e05fee20 255-259,261-264,267-273
+  s_680bf6b84bd72f::t_b84e25bec9a2e0 3-5,7-14,16-22,28-100,102-226,230-243,245-254,260,265-266,274-325
+  s_680bf6b84bd72f::t_2dd8be1c5c8fea 1-2,6
+  s_680bf6b84bd72f::t_1a97f37fc67b57 15,244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fc423ccaa5bff40200044251a8660a5042653744",
+  "prompts": {},
+  "sessions": {
+    "s_680bf6b84bd72f": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "d4dec561-3be8-40a6-a74d-9a66e7de3eda",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0f9406b8a7ba6f": 1,
+    "t_117b3fd3ffc42e": 1,
+    "t_12f458077c85b4": 1,
+    "t_1318e780c1d4ec": 1,
+    "t_13beb284972d97": 1,
+    "t_1a97f37fc67b57": 1,
+    "t_1d119f0bc45ac6": 1,
+    "t_2dd8be1c5c8fea": 1,
+    "t_447f03a723bdf4": 1,
+    "t_4a2ae8863672c5": 1,
+    "t_56e26fbfef6a10": 1,
+    "t_5c57b3a9238a11": 1,
+    "t_6335ff6f0915cc": 1,
+    "t_658dfc4976b23e": 1,
+    "t_6b73d8e05fee20": 1,
+    "t_7b19cb6f83b279": 1,
+    "t_8c7f392af9f90d": 1,
+    "t_905a7930fa6029": 1,
+    "t_a2026fe255a69f": 1,
+    "t_a8e65b8adc6bee": 1,
+    "t_b84e25bec9a2e0": 1,
+    "t_c1b60bd8b2ce73": 1,
+    "t_c8bd6280058b2b": 1,
+    "t_e259c6ed9bf00e": 1,
+    "t_e7e65912e9fd86": 1,
+    "t_f2a10038c45cf3": 1,
+    "t_ff43bbbc817718": 1
+  }
+}

@@ -1,0 +1,25 @@
+clients/nsh/features/worktree/WorktreeBar.tsx
+  s_50c2e2cd04fe31::t_1aaf2459cbb27e 36-38
+clients/nsh/scripts/nsh.sh
+  s_50c2e2cd04fe31::t_d02e653bd213d4 6-8
+clients/nsh/tests/Worktree.test.tsx
+  s_50c2e2cd04fe31::t_2912f00dc3c0e7 1-28
+clients/nsh/tests/WorktreeProbe.tsx
+  s_50c2e2cd04fe31::t_b3ad039f430912 1-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "24f3d8fe872bb6069d45a8ea89fd2e2074e2c865",
+  "prompts": {},
+  "sessions": {
+    "s_50c2e2cd04fe31": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc5c-3b79-7062-ad26-7f3ba5b9bd52",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

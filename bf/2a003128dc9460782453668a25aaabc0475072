@@ -1,0 +1,31 @@
+clients/nsh/transports/localHostTransport.ts
+  s_1926e1113613ef::t_5ead2c12758fbb 2140,2143
+clients/nsh/tests/ParityLoop2.test.tsx
+  s_1926e1113613ef::t_5ead2c12758fbb 352,396-410
+  s_1926e1113613ef::t_ab809cbb32a8ff 411
+clients/nsh/tests/localHostTransport.test.mjs
+  s_1926e1113613ef::t_ebaa3086e1c86f 62,89-90,126-138
+  s_1926e1113613ef::t_b3c90f940d9c22 139
+clients/nsh/tests/ParityLoop2Probe.tsx
+  s_1926e1113613ef::t_5ead2c12758fbb 2,156-161,164,238-240
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "bf2a003128dc9460782453668a25aaabc0475072",
+  "prompts": {},
+  "sessions": {
+    "s_1926e1113613ef": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd43-9bc5-7c00-9ef7-6d6fc3d81ed5",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5ead2c12758fbb": 1,
+    "t_ebaa3086e1c86f": 1
+  }
+}

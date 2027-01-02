@@ -1,0 +1,25 @@
+clients/client-ts/src/composer-session/index.test.ts
+  s_715ea5b39c78fe::t_8aaea94d46d179 7,189-206
+clients/client-ts/src/composer-session/outbox.ts
+  s_715ea5b39c78fe::t_77d30f9e8c0abf 19-46,48,51-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "514f2efe8549d96e40faf8c918106581e113d199",
+  "prompts": {},
+  "sessions": {
+    "s_715ea5b39c78fe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c492-85ea-7343-be5c-1c0fa64f56ec",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_77d30f9e8c0abf": 1,
+    "t_8aaea94d46d179": 1
+  }
+}

@@ -1,0 +1,50 @@
+clients/nsh/ext/areal-nsh-native/browser-webkit/src/Slot.m
+  s_1148ea00a057f8::t_56d9acee96be04 363-364,368
+  s_1148ea00a057f8::t_25b29a96e3e2b0 283,300-304
+  s_1148ea00a057f8::t_bc6eff319e7b87 36-38,60,63,68
+clients/nsh/tests/BrowserNative.test.ts
+  s_1148ea00a057f8::t_c2951a7f9395e5 78-90
+clients/nsh/ext/areal-nsh-native/browser-webkit/tests/loopback.py
+  s_1148ea00a057f8::t_fcc8a7b398df29 4,9,26-28,30-31,49
+  s_1148ea00a057f8::t_9b2ef1174480bd 21-25,29,51,53
+clients/nsh/tests/visual/ProdChatApp.tsx
+  s_1148ea00a057f8::t_fcc8a7b398df29 8-17
+  s_1148ea00a057f8::t_a267557aae4574 1-2,5-7,18-29
+clients/nsh/ext/areal-nsh-native/browser-webkit/tests/SlotTests.m
+  s_1148ea00a057f8::t_c2951a7f9395e5 14-65,100-101,140-141
+  s_1148ea00a057f8::t_9b2ef1174480bd 84-85,89-99
+  s_1148ea00a057f8::t_fcc8a7b398df29 112,130-138
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_1148ea00a057f8::t_fcc8a7b398df29 711-712,718
+  s_1148ea00a057f8::t_0d28996003530e 695,700,710,713-714,721-722,726-727,736,740,749-750,754-757
+  s_1148ea00a057f8::t_71a01e42b1ec61 717,719
+clients/nsh/features/browser/BrowserWorkbench.tsx
+  s_1148ea00a057f8::t_fcc8a7b398df29 124-125,128,243
+clients/nsh/tests/Browser.test.tsx
+  s_1148ea00a057f8::t_74b57f7f1e0a85 1804-1833
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a3a192475768836f0f89070e2d67a8b1484fa501",
+  "prompts": {},
+  "sessions": {
+    "s_1148ea00a057f8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c7ac-3196-7793-8395-c8a65bac302b",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0d28996003530e": 1,
+    "t_25b29a96e3e2b0": 1,
+    "t_56d9acee96be04": 1,
+    "t_9b2ef1174480bd": 1,
+    "t_bc6eff319e7b87": 1,
+    "t_c2951a7f9395e5": 1,
+    "t_fcc8a7b398df29": 1
+  }
+}

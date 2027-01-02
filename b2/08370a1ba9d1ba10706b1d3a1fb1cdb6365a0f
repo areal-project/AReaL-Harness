@@ -1,0 +1,33 @@
+clients/client-ts/src/composer-session/index.test.ts
+  s_715ea5b39c78fe::t_d4e8c0912b5322 7,33-38
+  s_18d0f7fcd3a567::t_436673c7cb444a 39-40
+clients/client-ts/src/composer-session/outbox.ts
+  s_715ea5b39c78fe::t_d4e8c0912b5322 19-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "b208370a1ba9d1ba10706b1d3a1fb1cdb6365a0f",
+  "prompts": {},
+  "sessions": {
+    "s_18d0f7fcd3a567": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "6f512e55-8cb3-4676-ae35-b133ec4ca7bb",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_715ea5b39c78fe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c492-85ea-7343-be5c-1c0fa64f56ec",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_d4e8c0912b5322": 1
+  }
+}

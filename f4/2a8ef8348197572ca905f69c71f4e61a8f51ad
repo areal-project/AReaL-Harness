@@ -1,0 +1,101 @@
+clients/nsh/tests/ModelsWorkbenchOptionA.test.tsx
+  s_2a4c55e08d2a28::t_6e7eda4ee0161a 229-231,233-235,242-243,290
+  s_2a4c55e08d2a28::t_69dd37d0aeda23 288-289
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_2a4c55e08d2a28::t_e78b96aad48c71 317-318
+  s_2a4c55e08d2a28::t_99017f913364ce 898
+  s_2a4c55e08d2a28::t_68439cc18e73f6 897,899-901,927
+clients/nsh/tests/visual/WorkbenchVisual.test.tsx
+  s_2a4c55e08d2a28::t_5de7a63e7c8d17 53-56
+  s_2a4c55e08d2a28::t_30b469c9dbd0aa 44,65-68,79-96
+clients/nsh/features/settings/pages/ModelsAndWorktreePages.tsx
+  s_2a4c55e08d2a28::t_adacefeb59bfd8 161-165,172,190,267-268,289-290,407,409-410,420,455,473,480-481
+  s_2a4c55e08d2a28::t_4dcd8286bd87c3 408,474-476
+  s_2a4c55e08d2a28::t_692b1ed21dcce3 2,109,756,776,779,784,787
+clients/nsh/scripts/nsh.sh
+  s_2a4c55e08d2a28::t_75b9cada53236c 371-372
+clients/nsh/features/settings/pages/PluginsMcpWorkbench.tsx
+  s_2a4c55e08d2a28::t_ea56df1b4fab0c 2,183-185,206,221-226,229,265-272,596,618-619,626,630,640,642-644,658
+clients/nsh/tests/ParityLoop2Probe.tsx
+  s_2a4c55e08d2a28::t_e78b96aad48c71 111
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_2a4c55e08d2a28::t_adacefeb59bfd8 1083-1084
+clients/nsh/features/side/SidePane.tsx
+  s_2a4c55e08d2a28::t_adacefeb59bfd8 3,138,914
+clients/nsh/features/settings/pages/ProviderConnectionEditor.tsx
+  s_2a4c55e08d2a28::t_adacefeb59bfd8 1,494-495,534,551
+clients/nsh/components/settings-kit/SettingsKitGallery.tsx
+  s_2a4c55e08d2a28::t_99017f913364ce 38,46,154
+clients/nsh/features/settings/pages/GeneralAndAppearancePages.tsx
+  s_2a4c55e08d2a28::t_adacefeb59bfd8 3,1269-1270,1276,1714-1715,1719,1722
+clients/nsh/DESIGN.md
+  s_2a4c55e08d2a28::t_7d60ff523c8612 3,52
+clients/nsh/README.md
+  s_2a4c55e08d2a28::t_2537fabc740971 3,12,69,82,84
+clients/nsh/app-shell/AppShell.tsx
+  s_2a4c55e08d2a28::t_0f426cb3ce7336 2774-2779
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_2a4c55e08d2a28::t_ab25f19db9d790 5,41,493-498
+clients/nsh/features/trajectory/TrajectoryToolbar.tsx
+  s_2a4c55e08d2a28::t_2194dfd566c54f 105
+clients/nsh/tests/DesktopPolish.test.tsx
+  s_2a4c55e08d2a28::t_79d329ab94cd88 562-563,737-741
+clients/nsh/tests/LayerStack.test.tsx
+  s_2a4c55e08d2a28::t_d505685d33af93 45,47,49
+clients/nsh/tests/ProviderLifecycleProbe.tsx
+  s_2a4c55e08d2a28::t_959cb67a5a6d18 22-24,30-32
+clients/nsh/tests/ReviewPane.test.tsx
+  s_2a4c55e08d2a28::t_65990f19e023f5 34,36
+clients/nsh/tests/ScheduledTasksRewriteProbe.tsx
+  s_2a4c55e08d2a28::t_211d6d14751557 190-193,262-263
+clients/nsh/tests/SettingsSlice5AUI.test.tsx
+  s_2a4c55e08d2a28::t_210eb336ea1c5c 99-105,314-327,340-343
+clients/nsh/tests/SettingsWorkbenchUI.test.tsx
+  s_2a4c55e08d2a28::t_41e02cc0eed521 107-121
+clients/nsh/tests/SideChat.test.tsx
+  s_2a4c55e08d2a28::t_26da10da3349a4 1105-1106,1111-1112
+clients/nsh/tests/Swarm.test.tsx
+  s_2a4c55e08d2a28::t_a5393f219870ea 61
+clients/nsh/tests/Terminal.test.tsx
+  s_2a4c55e08d2a28::t_ae994e636bb094 92-93,98,111-112,115
+clients/nsh/tests/visual/ModelsOptionAVisual.test.tsx
+  s_2a4c55e08d2a28::t_9bed2f9aa3b64e 49-58
+clients/nsh/tests/visual/TasksParityVisual.test.tsx
+  s_2a4c55e08d2a28::t_9ca473ad9e59f6 2,5,8-10,13,16,18-23,26-32,34-43,46-50,53-63,67-79,81-97
+clients/nsh/ui-kit/design.ts
+  s_2a4c55e08d2a28::t_b867dcb1d7a4db 31-32,37-40
+docs/development/testing.en.md
+  s_2a4c55e08d2a28::t_24807f514c55d8 116
+docs/development/testing.md
+  s_2a4c55e08d2a28::t_856297fdeaebfd 114
+scripts/tests/test_check_nsh_version.py
+  s_2a4c55e08d2a28::t_270d31b13211aa 476-486,656,673,714
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f42a8ef8348197572ca905f69c71f4e61a8f51ad",
+  "prompts": {},
+  "sessions": {
+    "s_2a4c55e08d2a28": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c9f4-620a-7a42-99ed-08319e0ca412",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4dcd8286bd87c3": 1,
+    "t_5de7a63e7c8d17": 1,
+    "t_68439cc18e73f6": 1,
+    "t_6e7eda4ee0161a": 1,
+    "t_75b9cada53236c": 1,
+    "t_99017f913364ce": 2,
+    "t_adacefeb59bfd8": 1,
+    "t_dcafaaa7fbf5df": 1,
+    "t_e78b96aad48c71": 1,
+    "t_ea56df1b4fab0c": 1
+  }
+}

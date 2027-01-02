@@ -1,0 +1,33 @@
+clients/nsh/features/diff/workspace.ts
+  s_356b04483f132d::t_6077ac8eee8851 1-47,53-61,71-107,115,118-121,134-138,156,174-178,198-200,211-212
+  s_356b04483f132d::t_62191ee0158d5b 48-52,62-70,108-114,116-117,122-133,139-155,157-173,179-197,201-210
+clients/nsh/tests/ReviewGit.test.ts
+  s_356b04483f132d::t_62191ee0158d5b 4-12,15-16,19-23,30-34,45-51,53-55,62-66,83-88,92-95,100-101,104-108,110-115,121-126,134-136
+  s_356b04483f132d::t_f408678ff1978a 1-3,13-14,17-18,24-29,35-44,52,56-61,67-82,89-91,96-99,102-103,109,116-120,127-133,137-141
+clients/nsh/features/diff/GitActions.tsx
+  s_356b04483f132d::t_8ce35030f091f4 1-174
+clients/nsh/shared/i18n.ts
+  s_356b04483f132d::t_8ce35030f091f4 133-160
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e29e2885d4b944574e4c2eb9bc8d1b7cf204d051",
+  "prompts": {},
+  "sessions": {
+    "s_356b04483f132d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bde0-576b-7673-b78e-a26ebda3bef4",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6077ac8eee8851": 1,
+    "t_62191ee0158d5b": 1,
+    "t_8ce35030f091f4": 1,
+    "t_f408678ff1978a": 1
+  }
+}

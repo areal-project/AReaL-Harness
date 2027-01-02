@@ -1,0 +1,44 @@
+clients/nsh/tests/ProviderLifecycleProbe.tsx
+  s_2e01afcfca71be::t_348133e2cd82a6 4,12-26,29,34,38,43,53-54
+clients/nsh/tests/SettingsWorkbenchUI.test.tsx
+  s_2e01afcfca71be::t_b2eb74438d18c0 867-868,874
+  s_2e01afcfca71be::t_fd9b9687f116b7 501,510-514,837-866,869-873,875-959
+  s_2e01afcfca71be::t_27ef238f8722c6 960-972
+clients/nsh/tests/SkillsRefreshProbe.tsx
+  s_2e01afcfca71be::t_fd9b9687f116b7 1-47
+clients/nsh/tests/ModelsWorkbenchOptionA.test.tsx
+  s_2e01afcfca71be::t_fd9b9687f116b7 107-112
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_2e01afcfca71be::t_a047364d206cb2 88-89
+  s_2e01afcfca71be::t_b2eb74438d18c0 1058-1059,1297-1332,1335,1339,1350,1852,1930-1937,1939,1970,2040,2043,2087,2090
+  s_2e01afcfca71be::t_8bf0dfcc53061a 3,10-11,90,2186-2198,2269-2270,2435,2453-2464
+clients/nsh/tests/visual/settingsWorkbenchFixtures.ts
+  s_2e01afcfca71be::t_348133e2cd82a6 486-487,492-496,1083,1087,1108-1115
+clients/nsh/features/settings/pages/McpAndSkillsSections.tsx
+  s_2e01afcfca71be::t_802491653d8b60 715,739,988-989,1037-1038,1056-1057,1092,1094,1121,1132,1308,1393,1395-1400
+clients/nsh/features/settings/pages/PluginsMcpWorkbench.tsx
+  s_2e01afcfca71be::t_53116ee262b7dd 1409-1414,1624-1627,1643-1645,1825,1845-1851
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1d738c2e197f5f8103b3d4d73bce3c5c6be45dda",
+  "prompts": {},
+  "sessions": {
+    "s_2e01afcfca71be": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bc80-427c-7752-8a86-78ed194c5c37",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_27ef238f8722c6": 1,
+    "t_348133e2cd82a6": 1,
+    "t_a047364d206cb2": 2,
+    "t_b2eb74438d18c0": 2,
+    "t_fd9b9687f116b7": 1
+  }
+}

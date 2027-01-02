@@ -1,0 +1,24 @@
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_47b4773980f23b::t_3fd7eadf90d073 315-336,354
+  s_47b4773980f23b::t_e6d2ff3f277bfe 337-353,355-370
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7bd958cd4c931b64096486dd38daaf284fcc2ac0",
+  "prompts": {},
+  "sessions": {
+    "s_47b4773980f23b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2be14-8943-7d22-a8e9-e90b53cd10b1",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_16145edee1ec06": 1,
+    "t_3fd7eadf90d073": 1
+  }
+}

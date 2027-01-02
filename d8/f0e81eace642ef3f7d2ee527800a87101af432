@@ -1,0 +1,20 @@
+core/engine/src/model/decoder.rs
+  s_64165f9c69d47d::t_fbc6d027d6961c 801-802,804-806
+  s_64165f9c69d47d::t_e18bcb8774b394 799,803
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "d8f0e81eace642ef3f7d2ee527800a87101af432",
+  "prompts": {},
+  "sessions": {
+    "s_64165f9c69d47d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23b76-08ee-7401-a215-06b704db6982",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

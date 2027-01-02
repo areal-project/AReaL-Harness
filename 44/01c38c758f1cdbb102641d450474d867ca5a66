@@ -1,0 +1,67 @@
+core/engine/src/worktrees/archive_tests.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 1-104
+core/host/src/worktree_catalog.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 6-11,93,95-100,113,489,536,630,660,684-711,728,746-747,749,771-777,781,783-786,791,794,796-797,846,864-870,891,909,964-973,980-985,1034,1050-1080,1085-1090,1223-1229,1239-1244,1257,1267,1272-1274,1726-1739,2055-2056,2064-2065,2080,2119,2184,2399,2411,2451,2467-2470,2548-2549,2691-2697,2699-2700,2935,2938,2940-2941,3074-3075,3081
+core/host/src/swarm/tests.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 397-450
+core/engine/src/worktrees.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 15-16,297-378,431-443,650-651,666-668,675,679-682,751-753,759-760,766-769,812,818-821,833,960-962
+core/host/src/conversation_read.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 718-720,726-731,801-805,1862-1903
+  s_258b2594cc2a30::t_cfab81c9f25b74 1904-1905
+core/host/src/worktree_catalog/db.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 1-279
+core/host/src/worktree_catalog/lifecycle.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 1-221
+core/host/src/swarm/native.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 161-184,206,208
+core/host/src/gateway/queue_tests.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 2341-2342,2347
+core/host/src/shell_subscription.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 151-160,170,275,362,374-385,618,833-904,1145
+clients/gui/scripts/journey-manifest.json
+  s_258b2594cc2a30::t_fdc13d7d956213 392-393
+core/host/src/host_db.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 143-145,225
+core/host/src/workbench_route_receipt_tests.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 565-569,571
+core/host/src/server.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 1100,3398,3587
+core/host/src/workbench_owner.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 717,793
+core/host/src/host_db/worktrees.sql
+  s_258b2594cc2a30::t_fdc13d7d956213 1-81
+core/host/src/session_commands.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 184,187-190
+core/host/src/workspace_ops.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 18,61,65-67,225-250,326,328-332,335,344-351,369,371,379-385,398,400,1417,1429,1522,1543,1922,1951,2242-2243,2247,3504-3546,4332-4334,4350,4356,4361-4363,4400-4402,4418-4420
+core/host/src/swarm.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 238-241
+core/host/src/shell.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 20,96-97,388,501-508,516-524,556-557,562,590,625-641,653,664,666,728-729,731,741-749,751-783,785-786,797,875,1027,1509,1522
+core/host/src/cloud_sessions.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 587
+core/host/src/loopback_tests.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 2354-2358,2364-2368
+core/engine/src/worktrees/include.rs
+  s_258b2594cc2a30::t_fdc13d7d956213 1-218
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "4401c38c758f1cdbb102641d450474d867ca5a66",
+  "prompts": {},
+  "sessions": {
+    "s_258b2594cc2a30": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc57-1bed-7340-b08e-3dc2233adec0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_fdc13d7d956213": 1
+  }
+}

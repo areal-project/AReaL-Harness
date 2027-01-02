@@ -1,0 +1,58 @@
+scripts/tests/test_sync_nsh_tokens.mjs
+  s_ab694aa842419f::t_e7af27613715b7 1-82
+clients/nsh/scripts/smoke.sh
+  s_ab694aa842419f::t_b651e1b78918d9 73-76,78
+scripts/tests/test_verification.py
+  s_ab694aa842419f::t_2ec8908ca41994 1069,1091-1108
+  s_34c3044b84de0e::t_9def00a189d12f 1109
+scripts/check-nsh-macos.sh
+  s_ab694aa842419f::t_fa99f65cd23c2e 16
+  s_ab694aa842419f::t_33aead38022649 4-5,15,22-30
+scripts/tests/test_assemble_nsh_release.mjs
+  s_ab694aa842419f::t_e2e9b68f7297f0 10-17,174-388
+scripts/assemble-nsh-release.mjs
+  s_ab694aa842419f::t_6c3eb81f9616cc 3-4,6-8,104-129,152-167,180-192,204-210,232,239-241,263-264,273-274,283,287-309,314-315,319-322,324-330,332
+  s_ab694aa842419f::t_28f1b5a2c8881a 331,333-334,336-338
+scripts/sync-nsh-tokens.mjs
+  s_ab694aa842419f::t_1825efb51f8800 1-94
+clients/gui/scripts/sync-nsh-tokens.mjs
+  s_ab694aa842419f::t_4f35a9e9ed266c 1-2,4
+.github/workflows/nsh.yml
+  s_ab694aa842419f::t_b62c28ed75aa82 104-105,107,110-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e7e84d8c5f37d2f226da22e6fcefbaae8dc82e69",
+  "prompts": {},
+  "sessions": {
+    "s_34c3044b84de0e": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "a76419cb-748b-4b20-86b4-d5877c926382",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_ab694aa842419f": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "b7a1cd54-16fb-43f3-93d1-cc52309a6f72",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1825efb51f8800": 1,
+    "t_2ec8908ca41994": 1,
+    "t_33aead38022649": 1,
+    "t_4f35a9e9ed266c": 1,
+    "t_6c3eb81f9616cc": 1,
+    "t_b62c28ed75aa82": 1,
+    "t_b651e1b78918d9": 1,
+    "t_e2e9b68f7297f0": 1,
+    "t_e7af27613715b7": 1,
+    "t_fa99f65cd23c2e": 1
+  }
+}

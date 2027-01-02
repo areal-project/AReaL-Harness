@@ -1,0 +1,32 @@
+clients/client-ts/src/schedules/form.ts
+  s_47aeef009a6fa1::t_6b6450ed650878 74,120,128,146-148,159-161
+clients/client-ts/src/schedules/index.test.ts
+  s_47aeef009a6fa1::t_2bc63e9097f6d0 237-238,498-514
+clients/nsh/features/tasks/ScheduledTaskModal.tsx
+  s_47aeef009a6fa1::t_3a992499cc492b 73,91,514-523
+clients/nsh/features/tasks/schedulesCopy.ts
+  s_47aeef009a6fa1::t_316e125fba9081 71,212,371
+clients/nsh/tests/ScheduledTasksRewrite.test.tsx
+  s_47aeef009a6fa1::t_eef437a9b83588 8,285-296
+clients/nsh/tests/ScheduledTasksRewriteProbe.tsx
+  s_47aeef009a6fa1::t_3b3675904403b9 98,166,247-248
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1f58a01f59989a6097f4de04d9ab220248205b09",
+  "prompts": {},
+  "sessions": {
+    "s_47aeef009a6fa1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c76d-c51e-7272-9bd0-1c388d8ad1f7",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_cc89cb073469f2": 1
+  }
+}

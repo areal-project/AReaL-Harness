@@ -1,0 +1,70 @@
+clients/nsh/features/settings/copy.ts
+  s_d6ed4a9c6a2ceb::t_9cbc96bc1d602c 34-40
+clients/nsh/features/settings/pages/BrowserSessionPluginsPages.tsx
+  s_d6ed4a9c6a2ceb::t_1dc57eb37da12d 355,370,381,424,486,495,504,819,828,836-837,896,905
+clients/nsh/features/settings/NativeSettingsWindow.tsx
+  s_d6ed4a9c6a2ceb::t_3b472f0aa7d2fa 55,104,507-509,513,523,543,718
+clients/nsh/features/settings/pages/ProviderCard.tsx
+  s_d6ed4a9c6a2ceb::t_2a520ed7f13ada 407
+clients/nsh/features/settings/pages/ModelsAndWorktreePages.tsx
+  s_d6ed4a9c6a2ceb::t_dbe6db7fb4ab8d 401,411,528,574,593,601-602,638,645-646,741,788,812
+clients/nsh/tests/SettingsKitDiscipline.test.ts
+  s_d6ed4a9c6a2ceb::t_232f7471599f45 11-37,1074-1207,1284,1300-1304,1364
+clients/nsh/features/settings/pages/MobileAndLabsPages.tsx
+  s_d6ed4a9c6a2ceb::t_f9d77e8476f378 154,204,214-215,280-281,306,344
+clients/nsh/features/settings/pages/slice5aSupport.tsx
+  s_d6ed4a9c6a2ceb::t_112c2f0d54c3a4 306,316
+clients/nsh/features/settings/pages/ModelRow.tsx
+  s_d6ed4a9c6a2ceb::t_e59865b52d09e6 120,450,463,477
+clients/nsh/tests/SettingsSlice5AUI.test.tsx
+  s_d6ed4a9c6a2ceb::t_1b8e10d7ef6faa 28,38-60,65,143-144
+clients/nsh/features/settings/pages/DiagnosticsAndSnapshotsPages.tsx
+  s_d6ed4a9c6a2ceb::t_51565191a308fc 142-143,168-169,218,242,251,272,555,586,627,664,717
+clients/nsh/features/settings/pages/GeneralAndAppearancePages.tsx
+  s_d6ed4a9c6a2ceb::t_fb7cc9414795bb 96,146,507,526,583,613,641,835,843,889,1027,1121,1610,1695,1722,1829,1840,1870-1871
+clients/nsh/features/settings/index.ts
+  s_d6ed4a9c6a2ceb::t_4f224b3ec0781f 3
+clients/nsh/features/settings/pages/ProviderConnectionEditor.tsx
+  s_d6ed4a9c6a2ceb::t_2faa52afbe78bd 881
+clients/nsh/features/settings/pages/UsageAndHooksPages.tsx
+  s_d6ed4a9c6a2ceb::t_08edf1ba7bf222 87,97,133,136,317,338,371,380,389,414,423,432,441,470,477-478,579
+clients/nsh/tests/visual/SettingsSlice5AVisual.test.tsx
+  s_d6ed4a9c6a2ceb::t_64589b43e21119 58-60
+clients/nsh/features/settings/pages/CloudAndTrajectoryPages.tsx
+  s_d6ed4a9c6a2ceb::t_4e0bd80298359b 86-87,99,352,387,410,425
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "37ed8ba64b84d61b75df0f6ef3c36239d46bbe93",
+  "prompts": {},
+  "sessions": {
+    "s_d6ed4a9c6a2ceb": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "1869b32d-66b1-4547-a63a-97ec7f69f394",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_08edf1ba7bf222": 1,
+    "t_112c2f0d54c3a4": 1,
+    "t_1b8e10d7ef6faa": 1,
+    "t_1dc57eb37da12d": 1,
+    "t_232f7471599f45": 1,
+    "t_2a520ed7f13ada": 1,
+    "t_2faa52afbe78bd": 1,
+    "t_3b472f0aa7d2fa": 1,
+    "t_4e0bd80298359b": 1,
+    "t_4f224b3ec0781f": 1,
+    "t_51565191a308fc": 1,
+    "t_64589b43e21119": 1,
+    "t_9cbc96bc1d602c": 1,
+    "t_dbe6db7fb4ab8d": 1,
+    "t_e59865b52d09e6": 1,
+    "t_f9d77e8476f378": 1,
+    "t_fb7cc9414795bb": 1
+  }
+}

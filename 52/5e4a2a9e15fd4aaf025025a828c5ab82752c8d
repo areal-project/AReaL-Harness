@@ -1,0 +1,27 @@
+realtime/src/wire.rs
+  s_da520d041b19e7::t_000c5b8e7a4053 112-137,153-169,301-315
+  s_da520d041b19e7::t_05e1ebd300b4dc 316-329
+docs/guides/realtime.md
+  s_da520d041b19e7::t_000c5b8e7a4053 20-21
+docs/guides/realtime.en.md
+  s_da520d041b19e7::t_5e5b4718727604 20-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "525e4a2a9e15fd4aaf025025a828c5ab82752c8d",
+  "prompts": {},
+  "sessions": {
+    "s_da520d041b19e7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ae1b-b325-7d90-9710-e91e14439880",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_000c5b8e7a4053": 3
+  }
+}

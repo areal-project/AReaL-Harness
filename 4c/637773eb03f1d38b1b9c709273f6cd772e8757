@@ -1,0 +1,60 @@
+core/app-server/tests/contracts.rs
+  s_383624aeebd840::t_6d054a91693182 1512-1572,1577-1674
+  s_383624aeebd840::t_69591f40b3da29 1573-1576
+core/app-server/src/dynamic_tools.rs
+  s_383624aeebd840::t_836551038399d4 22,28,32
+core/app-server/src/task_mode/manual_tests.rs
+  s_383624aeebd840::t_836551038399d4 46-49,133,289
+core/app-server/src/connection_transport.rs
+  s_383624aeebd840::t_836551038399d4 1-216
+  s_383624aeebd840::t_dfbe3e05e67871 217-330
+core/app-server/src/catalog_tests.rs
+  s_383624aeebd840::t_836551038399d4 7
+core/app-server/src/task_mode.rs
+  s_383624aeebd840::t_836551038399d4 471
+core/app-server/src/lib.rs
+  s_383624aeebd840::t_836551038399d4 4,40,287,295-299,321,364,382,999-1000,1034,1047,1067,1849,1888,1917,1941,1972-1975,2005,2047
+  s_383624aeebd840::t_840e2ceb9459a7 1940,1942-1971,1976-2002
+  s_383624aeebd840::t_45a3f8b03add4e 1939
+core/engine/src/desktop/state.rs
+  s_383624aeebd840::t_d2aedc21e61a1f 1165-1168,1217
+core/engine/src/model/decoder.rs
+  s_383624aeebd840::t_0b99e3905e090b 8,20-28,44-45,136,959-1032
+core/engine/src/model/decoder/chat.rs
+  s_383624aeebd840::t_05500867ae445a 1-289
+core/engine/src/tools.rs
+  s_383624aeebd840::t_9a07cfced3fd72 474-476,540-546
+core/engine/src/tools/builtin.rs
+  s_383624aeebd840::t_2be0f5101b226c 1-157
+core/engine/src/tools/registry.rs
+  s_383624aeebd840::t_6705ee32cf188d 20-22,49,555-560,570-578,610-684,780,796,815,856,939-942
+core/engine/src/tools/tests.rs
+  s_383624aeebd840::t_583cd00b8748ad 157,266,853,2031
+docs/development/agent-improvement.en.md
+  s_383624aeebd840::t_04e05d37e6f5ff 100-105
+docs/development/agent-improvement.md
+  s_383624aeebd840::t_b91e6af7a74d9e 100-105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "4c637773eb03f1d38b1b9c709273f6cd772e8757",
+  "prompts": {},
+  "sessions": {
+    "s_383624aeebd840": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d06-094e-72c0-8fb0-40ea1362ba85",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_69591f40b3da29": 2,
+    "t_6d054a91693182": 2,
+    "t_836551038399d4": 2,
+    "t_840e2ceb9459a7": 2,
+    "t_dfbe3e05e67871": 2
+  }
+}

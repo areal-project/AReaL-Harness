@@ -1,0 +1,23 @@
+clients/nsh/features/chat/ChatFeature.tsx
+  s_6e99a32688b8c9::t_690e258bdffbd0 213-229,245-246,698,912,1114,2666
+clients/nsh/features/chat/Transcript.tsx
+  s_6e99a32688b8c9::t_18f29f6b4c2369 548-550,926,981-984,1193,1610-1611,1613-1614,1628,1667
+clients/nsh/verification/L1Mounts.test.tsx
+  s_6e99a32688b8c9::t_cb2f45b3504178 5-9,12,28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a04798971a631c40ae6bee5e7ad146f724948b13",
+  "prompts": {},
+  "sessions": {
+    "s_6e99a32688b8c9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c103-e3ae-7422-9e57-5c1278893dc4",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

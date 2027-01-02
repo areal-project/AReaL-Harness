@@ -1,0 +1,66 @@
+scripts/check-changed.py
+  s_0856dfee19a6c5::t_792e552ceb29e3 186,191
+  s_0856dfee19a6c5::t_023fa6feb833ac 184
+  s_0856dfee19a6c5::t_97aa92278c11c7 185,187-190,192-206,225
+scripts/verification.py
+  s_0856dfee19a6c5::t_07f01919d61fe1 148,157-159,179-190,194-195,198-202,204-205,208-216,219-220,225-228,233,237-240,242,246,249-250,252,254-257,261-267
+  s_0856dfee19a6c5::t_1e3ea5af656d81 196-197,203
+  s_0856dfee19a6c5::t_fbac662d2de1cf 191-193,206-207,217-218,253
+  s_0856dfee19a6c5::t_293f1016cb1382 258-260,296-298
+scripts/tests/test_verification.py
+  s_0856dfee19a6c5::t_ec0a234c297156 159-166,175-176,200-201,205,214-215,221,232-234,239,247,254-255
+  s_0856dfee19a6c5::t_01440c9806129d 178-192
+  s_0856dfee19a6c5::t_89b71a19a53204 154-158,167-174,177,193-194,198-199,213,222-224,230-231,235,240-246,248-253,259-260
+  s_0856dfee19a6c5::t_39cf331e997e51 195-197,202-204,206-212,227-229,236-238,256-258
+  s_0856dfee19a6c5::t_5ffa1895fd6589 216-220,225-226
+scripts/pre-review.py
+  s_0856dfee19a6c5::t_293f1016cb1382 48,52
+  s_0856dfee19a6c5::t_aa5293603dcf29 376-379
+  s_0856dfee19a6c5::t_22daffb424a64e 42,47,53-67
+  s_0856dfee19a6c5::t_894a1ce4315520 43-46,49-51
+scripts/tests/test_check_changed.py
+  s_0856dfee19a6c5::t_313d3b5dbec801 1480-1501
+clients/nsh/scripts/smoke.sh
+  s_0856dfee19a6c5::t_6c13d56d7078d8 10,15,17,31-36
+  s_0856dfee19a6c5::t_64e157c9ebb5d0 37,91-106,132-136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "bcd110b470535b4ceb5a5d5a5c40f351df4fbe41",
+  "prompts": {},
+  "sessions": {
+    "s_0856dfee19a6c5": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "20fb0564-2b7b-4aff-850f-9f48f9279234",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01440c9806129d": 1,
+    "t_023fa6feb833ac": 1,
+    "t_07f01919d61fe1": 1,
+    "t_1e3ea5af656d81": 1,
+    "t_22daffb424a64e": 1,
+    "t_293f1016cb1382": 1,
+    "t_2fc33c1cc2d720": 1,
+    "t_313d3b5dbec801": 1,
+    "t_36ff036551b7b6": 1,
+    "t_39cf331e997e51": 1,
+    "t_5d23650c96a60c": 1,
+    "t_5ffa1895fd6589": 1,
+    "t_64e157c9ebb5d0": 1,
+    "t_6c13d56d7078d8": 1,
+    "t_73e0aaab29a672": 1,
+    "t_792e552ceb29e3": 1,
+    "t_894a1ce4315520": 1,
+    "t_89b71a19a53204": 1,
+    "t_97aa92278c11c7": 1,
+    "t_aa5293603dcf29": 1,
+    "t_ec0a234c297156": 1,
+    "t_fbac662d2de1cf": 1
+  }
+}

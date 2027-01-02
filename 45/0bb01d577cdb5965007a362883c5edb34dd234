@@ -1,0 +1,37 @@
+core/engine/src/store/lazy/tests.rs
+  s_a8d1df1e95c7eb::t_31ff02ec09f825 1072-1144
+core/engine/src/sessions.rs
+  s_a8d1df1e95c7eb::t_c6a0914c1fbde7 606-608,666-667,670-674,752-753,756-760
+core/engine/src/desktop/mod.rs
+  s_a8d1df1e95c7eb::t_4d80b33ec81381 158-168
+core/engine/src/lib.rs
+  s_a8d1df1e95c7eb::t_f53c9e31088822 1114
+core/engine/src/store.rs
+  s_a8d1df1e95c7eb::t_cb94d7705df758 1751-1898
+  s_a8d1df1e95c7eb::t_91e74a75998e15 783-788,800-802
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "450bb01d577cdb5965007a362883c5edb34dd234",
+  "prompts": {},
+  "sessions": {
+    "s_a8d1df1e95c7eb": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "a47103a3-cc4b-4960-b99c-a7af4982f226",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_31ff02ec09f825": 1,
+    "t_4d80b33ec81381": 1,
+    "t_822d0812f45871": 1,
+    "t_91e74a75998e15": 1,
+    "t_c6a0914c1fbde7": 1,
+    "t_cb94d7705df758": 1,
+    "t_f53c9e31088822": 1
+  }
+}

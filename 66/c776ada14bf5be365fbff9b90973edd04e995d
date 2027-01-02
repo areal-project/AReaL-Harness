@@ -1,0 +1,96 @@
+clients/nsh/features/chat/types.ts
+  s_dd9badb1cc8599::t_37ac0b3f210be3 42
+clients/nsh/app-shell/ManageUnavailableCard.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 1,3-4,6,21,33,41
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_dd9badb1cc8599::t_60b28a384809af 327-328
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 4
+clients/nsh/features/settings/settingsController.ts
+  s_dd9badb1cc8599::t_37ac0b3f210be3 11-15,69
+clients/nsh/tests/StreamFilePreviewProbe.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 8
+clients/nsh/tests/visual/settingsWorkbenchFixtures.ts
+  s_dd9badb1cc8599::t_37ac0b3f210be3 726
+clients/nsh/types/generated/areal-nsh-native.d.ts
+  s_dd9badb1cc8599::t_60b28a384809af 185-186
+clients/nsh/features/files/fileRouting.ts
+  s_dd9badb1cc8599::t_37ac0b3f210be3 3
+clients/nsh/tests/SideChat.test.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 287-288,299,3797,3906,4013
+clients/nsh/features/settings/pages/GeneralAndAppearancePages.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 28
+clients/nsh/tests/domainTransportAndDevLoop.test.mjs
+  s_dd9badb1cc8599::t_37ac0b3f210be3 12,23,85
+clients/nsh/tests/visual/ProdSettingsR1PluginsApp.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 13
+clients/nsh/scripts/nsh_test_cache.py
+  s_dd9badb1cc8599::t_60b28a384809af 446-449
+clients/nsh/tests/Shell.test.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 18,143,145,152,154,254
+clients/nsh/tests/NativeSettingsTasksProbe.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 13,171
+clients/nsh/features/chat/Transcript.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 62
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_dd9badb1cc8599::t_60b28a384809af 246-252,321
+clients/nsh/scripts/nsh_patch.py
+  s_dd9badb1cc8599::t_60b28a384809af 37,60
+scripts/tests/test_nsh_test_cache.py
+  s_dd9badb1cc8599::t_60b28a384809af 88,987
+clients/nsh/tests/visual/ProdSettingsR1ModelsApp.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 10
+clients/nsh/tests/DesktopPolish.test.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 21
+scripts/nsh-fast-pack.mjs
+  s_dd9badb1cc8599::t_60b28a384809af 37
+clients/nsh/features/files/FilesPane.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 51
+clients/nsh/app-shell/AppShell.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 150-152,581,583,858-859,1031-1032,1199,1263,1289,1294,1301-1314,1334,1351-1357,1408,1442,1514,1522,1524,1528,1531,1533,1536,1542,1544,1548,1550,1552,1563,1570-1573,1773,1841,1873,1882,1902,2669,2754,2788,3430,3462-3463,3488,3490
+  s_dd9badb1cc8599::t_7641645f719ce0 3492
+clients/nsh/features/settings/NativeSettingsWindow.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 46
+clients/nsh/transports/localHostTransport.ts
+  s_dd9badb1cc8599::t_37ac0b3f210be3 176,889,950,971-974,1022,1037
+clients/nsh/verification/gate0-bridge.mjs
+  s_dd9badb1cc8599::t_60b28a384809af 55-56
+clients/nsh/features/settings/pages/PluginsMcpWorkbench.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 3
+clients/nsh/ext/areal-nsh-native/examples/gate0.rs
+  s_dd9badb1cc8599::t_60b28a384809af 32
+clients/nsh/tests/Browser.test.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 24
+clients/nsh/shared/urls.ts
+  s_dd9badb1cc8599::t_37ac0b3f210be3 1-63
+clients/nsh/tests/localHostTransport.test.mjs
+  s_dd9badb1cc8599::t_37ac0b3f210be3 7,16,356,364,1075
+clients/nsh/oxlint-plugin-nsh/rules.test.mjs
+  s_dd9badb1cc8599::t_37ac0b3f210be3 287
+clients/nsh/tests/visual/settingsSlice5AFixtures.tsx
+  s_dd9badb1cc8599::t_37ac0b3f210be3 13
+clients/nsh/package-lock.json
+  s_dd9badb1cc8599::t_46095c6aaff50a 8,360-407,457-466
+clients/nsh/package.json
+  s_dd9badb1cc8599::t_400d636c86cca1 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "66c776ada14bf5be365fbff9b90973edd04e995d",
+  "prompts": {},
+  "sessions": {
+    "s_dd9badb1cc8599": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c776-f81e-7900-954c-a3dd02ffc31d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_37ac0b3f210be3": 1,
+    "t_60b28a384809af": 1
+  }
+}

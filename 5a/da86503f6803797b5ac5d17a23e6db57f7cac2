@@ -1,0 +1,22 @@
+clients/gui/design-system/rule-registry.json
+  s_1f133861cd9be1::t_627f174dcfea3e 217,1827
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5ada86503f6803797b5ac5d17a23e6db57f7cac2",
+  "prompts": {},
+  "sessions": {
+    "s_1f133861cd9be1": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "b380ff0f-8ebe-4d89-93cd-1aef8b463954",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_627f174dcfea3e": 5
+  }
+}

@@ -1,0 +1,94 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_25b1bb9c909331::t_61da7bae3ad982 923
+clients/nsh/tests/SettingsSlice5A.test.ts
+  s_25b1bb9c909331::t_00599a3a563bfd 540-559
+clients/nsh/features/settings/controls/editors.ts
+  s_25b1bb9c909331::t_61da7bae3ad982 89,97-100,102-115
+clients/nsh/features/settings/crud/plugins.ts
+  s_25b1bb9c909331::t_b579aba12d1d3d 233,236-239,275,279,285
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_25b1bb9c909331::t_61da7bae3ad982 494-498
+clients/nsh/features/settings/pages/CloudAndTrajectoryPages.tsx
+  s_25b1bb9c909331::t_24b1e6b48a8d16 369
+clients/nsh/features/settings/pages/PluginsMcpWorkbench.tsx
+  s_25b1bb9c909331::t_b579aba12d1d3d 1345,1352,1376-1377,1381,1393,1411-1416,1424-1426,1431-1433,1508-1509,1572-1574,1760,1770-1771
+  s_25b1bb9c909331::t_cc7451c1b1429f 1397-1400,1402-1404
+  s_25b1bb9c909331::t_68e30c42a6ba50 1434,1437
+  s_25b1bb9c909331::t_24b1e6b48a8d16 70,1344
+clients/nsh/tests/LazySettings.test.tsx
+  s_25b1bb9c909331::t_cc7451c1b1429f 86
+  s_25b1bb9c909331::t_7f9125cc896d9a 97
+  s_25b1bb9c909331::t_acac2e5be593ce 89-96,98-104
+  s_25b1bb9c909331::t_41700c4d91182f 1-21,23-32,34-42,46-69,71-85,87-88
+  s_25b1bb9c909331::t_24b1e6b48a8d16 22
+  s_25b1bb9c909331::t_e73ba32aaa490d 33,43-45,70
+clients/nsh/shared/i18n.ts
+  s_25b1bb9c909331::t_61da7bae3ad982 251,263
+  s_25b1bb9c909331::t_68e30c42a6ba50 261
+  s_25b1bb9c909331::t_cc7451c1b1429f 262
+  s_25b1bb9c909331::t_24b1e6b48a8d16 252-260,1672-1680
+clients/nsh/features/settings/pages/MobileAndLabsPages.tsx
+  s_25b1bb9c909331::t_cc7451c1b1429f 82
+  s_25b1bb9c909331::t_61da7bae3ad982 158
+  s_25b1bb9c909331::t_68e30c42a6ba50 78-81,83-84,154
+clients/nsh/features/settings/pages/DiagnosticsAndSnapshotsPages.tsx
+  s_25b1bb9c909331::t_24b1e6b48a8d16 30,52
+  s_25b1bb9c909331::t_61da7bae3ad982 66,119,211,221,230
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_25b1bb9c909331::t_61da7bae3ad982 774-776
+clients/nsh/transports/localHostTransport.ts
+  s_25b1bb9c909331::t_61da7bae3ad982 1045,1754-1765,1771-1772
+  s_25b1bb9c909331::t_68e30c42a6ba50 1359
+  s_25b1bb9c909331::t_24b1e6b48a8d16 18,810,1360,1366,1369-1382
+clients/nsh/features/settings/pages/BrowserSessionPluginsPages.tsx
+  s_25b1bb9c909331::t_2606324f93b5b1 144-145,520-523,610,630
+  s_25b1bb9c909331::t_cc7451c1b1429f 256
+  s_25b1bb9c909331::t_61da7bae3ad982 228-238,240-253,258-263,267-269,294,299,501-502,510-511,519,700-704
+  s_25b1bb9c909331::t_68e30c42a6ba50 239,254-255,257
+  s_25b1bb9c909331::t_24b1e6b48a8d16 31,76,81,94,666
+clients/nsh/features/settings/settingsController.ts
+  s_25b1bb9c909331::t_61da7bae3ad982 251
+  s_25b1bb9c909331::t_24b1e6b48a8d16 259-262
+clients/nsh/tests/LazySettingsProbe.tsx
+  s_25b1bb9c909331::t_24b1e6b48a8d16 17
+  s_25b1bb9c909331::t_e73ba32aaa490d 40-41
+  s_25b1bb9c909331::t_41700c4d91182f 1-16,18-39,42-71
+clients/nsh/features/settings/controls/wire.ts
+  s_25b1bb9c909331::t_61da7bae3ad982 34,68
+clients/nsh/tests/localHostTransport.test.mjs
+  s_25b1bb9c909331::t_8772793e8f7c3c 62,90
+  s_25b1bb9c909331::t_f84500bb88f70e 384-414
+  s_25b1bb9c909331::t_2aa993b96bdbd3 415-426
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c6bed2f3a5ba726118f5133bc53d2c52d125fe2a",
+  "prompts": {},
+  "sessions": {
+    "s_25b1bb9c909331": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b379-23ef-73c0-8837-dfd4a322f243",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00599a3a563bfd": 1,
+    "t_24b1e6b48a8d16": 1,
+    "t_2606324f93b5b1": 1,
+    "t_2aa993b96bdbd3": 1,
+    "t_41700c4d91182f": 1,
+    "t_61da7bae3ad982": 1,
+    "t_68e30c42a6ba50": 1,
+    "t_7f9125cc896d9a": 1,
+    "t_8772793e8f7c3c": 1,
+    "t_acac2e5be593ce": 1,
+    "t_b579aba12d1d3d": 1,
+    "t_cc7451c1b1429f": 1,
+    "t_e73ba32aaa490d": 1,
+    "t_f84500bb88f70e": 1
+  }
+}

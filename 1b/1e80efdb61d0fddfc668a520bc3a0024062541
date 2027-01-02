@@ -1,0 +1,19 @@
+clients/gui/packages/browser-automation/acceptance/mode-b-sidecar.test.cjs
+  s_cd99954d416433::t_2a1605feccb4c7 501-505,527-528
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1b1e80efdb61d0fddfc668a520bc3a0024062541",
+  "prompts": {},
+  "sessions": {
+    "s_cd99954d416433": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26cdc-07d0-74d2-ba56-bf8f4151c455",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

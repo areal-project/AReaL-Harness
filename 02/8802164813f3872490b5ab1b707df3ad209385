@@ -1,0 +1,19 @@
+core/engine/src/permissions/reviewer.rs
+  s_02c697e04dca04::t_077474ab9bf6de 235,246,897-910
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "028802164813f3872490b5ab1b707df3ad209385",
+  "prompts": {},
+  "sessions": {
+    "s_02c697e04dca04": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a245a6-8e2a-78e3-a3ad-13c4917f789f",
+        "model": "auto/gpt-6.2-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

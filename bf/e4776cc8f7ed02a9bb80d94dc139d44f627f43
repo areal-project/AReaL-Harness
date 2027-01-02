@@ -1,0 +1,21 @@
+clients/nsh/features/diff/Review.tsx
+  s_356b04483f132d::t_15cb9307ec545c 177
+clients/nsh/tests/ShellReview.tsx
+  s_356b04483f132d::t_6fe0a3f1d42e81 85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "bfe4776cc8f7ed02a9bb80d94dc139d44f627f43",
+  "prompts": {},
+  "sessions": {
+    "s_356b04483f132d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bde0-576b-7673-b78e-a26ebda3bef4",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

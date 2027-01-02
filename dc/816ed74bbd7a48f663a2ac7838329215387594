@@ -1,0 +1,32 @@
+Makefile
+  s_fc64fd8befe13f::t_8cc23abc623e1c 239,381-382,385-386
+  s_fc64fd8befe13f::t_b581e1a4ba077e 387
+scripts/tests/test_host_canary_sweep.mjs
+  s_fc64fd8befe13f::t_8cc23abc623e1c 48,50
+  s_fc64fd8befe13f::t_c06b45c01a4a5b 7,16-22,33-34
+scripts/host-canary-sweep.mjs
+  s_fc64fd8befe13f::t_8cc23abc623e1c 21,23-30,34-36,173-174,176-178,181-189,191-193,199,201,204,210-211,222-223,228-230,234,255,296-297,306-307,346-351,372,376,385,388-391,393-396,398-399,402-406
+  s_fc64fd8befe13f::t_43ee7fc330bf63 3,22,175,179-180,392,400-401
+scripts/pre-review.py
+  s_fc64fd8befe13f::t_8cc23abc623e1c 192
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "dc816ed74bbd7a48f663a2ac7838329215387594",
+  "prompts": {},
+  "sessions": {
+    "s_fc64fd8befe13f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b97c-34aa-7cc1-9e1b-d3db014d45b4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8cc23abc623e1c": 1,
+    "t_c06b45c01a4a5b": 1
+  }
+}

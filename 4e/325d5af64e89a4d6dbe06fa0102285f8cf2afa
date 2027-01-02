@@ -1,0 +1,44 @@
+clients/gui/scripts/macos-signing-paths.mjs
+  s_dd9badb1cc8599::t_f71f089fdc5ff7 1
+scripts/macos-signing-paths.mjs
+  s_dd9badb1cc8599::t_f71f089fdc5ff7 1-156
+scripts/nsh-pack-resources.mjs
+  s_dd9badb1cc8599::t_f71f089fdc5ff7 14,130
+scripts/tests/test_package_nsh_local.mjs
+  s_dd9badb1cc8599::t_f71f089fdc5ff7 55,70-92,118,125-126,129,170,216-218,226-240,242,253,262-264
+  s_dd9badb1cc8599::t_d0ff02b59d2c4f 241
+scripts/package-nsh-local.mjs
+  s_dd9badb1cc8599::t_f71f089fdc5ff7 5,14,76,130-134,269
+scripts/nsh-local-cache.mjs
+  s_dd9badb1cc8599::t_f71f089fdc5ff7 79,83
+  s_dd9badb1cc8599::t_11f6e408ad5156 94-96
+scripts/browser-jit.plist
+  s_dd9badb1cc8599::t_f71f089fdc5ff7 1-5
+scripts/tests/test_verification.py
+  s_dd9badb1cc8599::t_f71f089fdc5ff7 220,222,228,241-242,279
+  s_dd9badb1cc8599::t_097b7d92eb30d8 209
+clients/gui/scripts/browser-runtime.mts
+  s_dd9badb1cc8599::t_f71f089fdc5ff7 3-5,7-8
+  s_dd9badb1cc8599::t_313fbbbcc5406a 9-13
+scripts/browser-runtime.mts
+  s_dd9badb1cc8599::t_f71f089fdc5ff7 1-601
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "4e325d5af64e89a4d6dbe06fa0102285f8cf2afa",
+  "prompts": {},
+  "sessions": {
+    "s_dd9badb1cc8599": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c776-f81e-7900-954c-a3dd02ffc31d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_f71f089fdc5ff7": 1
+  }
+}

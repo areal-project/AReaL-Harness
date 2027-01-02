@@ -1,0 +1,26 @@
+scripts/tests/test_mutation_gate.py
+  s_d97ed97b75fdc2::t_98721f84a3014c 284-440
+scripts/mutation-gate.mjs
+  s_d97ed97b75fdc2::t_8f7a5b21b305f4 14,17,120-121,329-466,468-469,476,480-481,495,498,507,522-643,688,703-704,706,708-709,711-715,718,727,754,762-785,788,804,851,876,903,912-915,937,948,958,966-984,987,993,1001-1007,1044-1054,1057-1061,1067,1105-1106,1113,1127,1140,1152,1164,1185,1190-1195,1198,1201-1202,1204,1206-1219,1427-1466,1468,1486-1547,1549,1557-1562
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f88f1adfc58a736e05dddd100fbeb2537154d086",
+  "prompts": {},
+  "sessions": {
+    "s_d97ed97b75fdc2": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "86c69619-e9b3-4fb0-8110-ab34be665f8e",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8f7a5b21b305f4": 1,
+    "t_98721f84a3014c": 1,
+    "t_a9f2be19395367": 1
+  }
+}

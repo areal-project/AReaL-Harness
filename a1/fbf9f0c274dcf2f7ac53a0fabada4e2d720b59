@@ -1,0 +1,29 @@
+core/host/src/domains_integration_tests.rs
+  s_68a0df9be62811::t_75348164e4ceab 69,79,87
+  s_68a0df9be62811::t_07c0fb3faa649d 45,95-96
+  s_68a0df9be62811::t_b2ab59ba47553c 46-68,70-78,80-86,88-94
+  s_68a0df9be62811::t_939620a7bebdfd 44
+core/host/src/loopback.rs
+  s_68a0df9be62811::t_b2ab59ba47553c 1211-1220
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a1fbf9f0c274dcf2f7ac53a0fabada4e2d720b59",
+  "prompts": {},
+  "sessions": {
+    "s_68a0df9be62811": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c6df-cc72-7712-90b0-9ba6f34ce104",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07c0fb3faa649d": 4,
+    "t_75348164e4ceab": 4,
+    "t_b2ab59ba47553c": 4
+  }
+}

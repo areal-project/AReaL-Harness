@@ -1,0 +1,24 @@
+clients/gui/renderer/src/errors/errorCopy.ts
+  s_0b2ee327374958::t_f68274a35af1b2 80
+clients/gui/renderer/src/i18n/messages/errors.ts
+  s_0b2ee327374958::t_f68274a35af1b2 559-562
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "2fdedb7295b26a95c5769d3b4e62bce141b66428",
+  "prompts": {},
+  "sessions": {
+    "s_0b2ee327374958": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd2d-ece8-74d0-b4cf-d1f397f3c410",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_f68274a35af1b2": 1
+  }
+}

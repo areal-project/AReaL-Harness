@@ -1,0 +1,42 @@
+clients/gui/scripts/remote-native-host-fixture.mjs
+  s_399b689c63c865::t_05d1daf7010b24 176,243
+clients/gui/packages/client/generated/host-protocol.d.ts
+  s_399b689c63c865::t_0b8e57536fd60e 2,207
+docs/api/host.md
+  s_399b689c63c865::t_0b8e57536fd60e 63
+docs/development/guardrails.en.md
+  s_399b689c63c865::t_0b8e57536fd60e 19
+scripts/tests/test_host_protocol_schema.py
+  s_399b689c63c865::t_05d1daf7010b24 330-342
+schemas/areal-host-protocol-v1.json
+  s_399b689c63c865::t_0b8e57536fd60e 47792-47839
+docs/api/host.en.md
+  s_399b689c63c865::t_0b8e57536fd60e 63
+docs/development/guardrails.md
+  s_399b689c63c865::t_0b8e57536fd60e 19
+clients/gui/scripts/host-protocol-conformance.test.mjs
+  s_399b689c63c865::t_05d1daf7010b24 322-393
+core/protocol/generated/host_protocol.rs
+  s_399b689c63c865::t_0b8e57536fd60e 2,9472-9478,9555-9588
+  s_399b689c63c865::t_3abb9e4dfda0c8 9589
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5fe1fbec9ce245647f0a38d9e868f108b2995abc",
+  "prompts": {},
+  "sessions": {
+    "s_399b689c63c865": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b270-b1f7-7561-826a-dd057ae925e8",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_05d1daf7010b24": 1,
+    "t_0b8e57536fd60e": 1
+  }
+}

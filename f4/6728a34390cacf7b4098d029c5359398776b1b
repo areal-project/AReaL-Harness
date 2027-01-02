@@ -1,0 +1,22 @@
+core/host/src/lifecycle/mod.rs
+  s_fad06c6a3cb47a::t_4f342aa35d5ab9 666-669
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f46728a34390cacf7b4098d029c5359398776b1b",
+  "prompts": {},
+  "sessions": {
+    "s_fad06c6a3cb47a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c73b-92ec-7d31-b8ee-af7a0967aff4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4f342aa35d5ab9": 1
+  }
+}

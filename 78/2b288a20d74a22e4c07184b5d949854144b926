@@ -1,0 +1,22 @@
+clients/nsh/transports/localHostTransport.ts
+  s_356b04483f132d::t_bd59c68c42b7e1 1171,1222-1224,1230,1243-1253
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "782b288a20d74a22e4c07184b5d949854144b926",
+  "prompts": {},
+  "sessions": {
+    "s_356b04483f132d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bde0-576b-7673-b78e-a26ebda3bef4",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_bd59c68c42b7e1": 1
+  }
+}

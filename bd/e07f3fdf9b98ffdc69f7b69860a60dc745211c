@@ -1,0 +1,30 @@
+clients/nsh/features/chat/ChatFeature.tsx
+  s_0770bdf2e74df2::t_de53da5ddcf519 429,431,486,3287,3315,3363,3376,3392,3395,3400
+clients/nsh/tests/Dogfood5UiBugs.test.tsx
+  s_0770bdf2e74df2::t_1f786148854c8b 166-213
+clients/nsh/tests/Dogfood5UiBugsProbe.tsx
+  s_0770bdf2e74df2::t_bfd8c5ab49af68 390-443,446-539,550-551
+  s_0770bdf2e74df2::t_0128e41378f23b 444-445
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "bde07f3fdf9b98ffdc69f7b69860a60dc745211c",
+  "prompts": {},
+  "sessions": {
+    "s_0770bdf2e74df2": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "5c6c3339-cbaa-415d-9447-000195005eda",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0128e41378f23b": 4,
+    "t_1f786148854c8b": 1,
+    "t_bfd8c5ab49af68": 1,
+    "t_de53da5ddcf519": 4
+  }
+}

@@ -1,0 +1,25 @@
+docs/benchmarks/reports/tool-concurrency-followup.json
+  s_64165f9c69d47d::t_0591ddab2804f8 1-199
+docs/benchmarks/reports/tool-concurrency-followup.md
+  s_64165f9c69d47d::t_57fb3fd5390fcd 1-10,13-21,23-45
+  s_64165f9c69d47d::t_b11964dcbd9f08 11-12,22
+docs/benchmarks/reports/tool-concurrency-followup.en.md
+  s_64165f9c69d47d::t_2ef50500b2fb8f 1-10,12-45
+  s_64165f9c69d47d::t_b11964dcbd9f08 11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "c1c2c1bb3b43c299c73a480d2eb48e294d2d24b4",
+  "prompts": {},
+  "sessions": {
+    "s_64165f9c69d47d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23b76-08ee-7401-a215-06b704db6982",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

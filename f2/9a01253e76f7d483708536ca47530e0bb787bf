@@ -1,0 +1,217 @@
+Makefile
+  s_c0ce59266b887e::t_2baeffb6155f32 280-282
+clients/gui/renderer/src/draftComposerState.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 29-32,37-38,46-52
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 1358-1359
+clients/cli/src/local.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 281
+clients/gui/renderer/src/draftComposerTypes.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 23
+clients/gui/renderer/test-fixtures/composer-transitions.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 70-72,76,112-114,127,149-155,157-162,189,217-237,241,319-335,398-408,416-486,566,572-576
+core/host/src/workbench_route.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 1088-1089,1094-1102,1154-1156
+clients/cli/src/acp/protocol.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 139-142,144-146,161-165,170,1419,1425-1429,1441,1455
+clients/gui/renderer/src/views/RecoveryNotices.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 5-6,29-49,52,54,155,161
+docs/guides/cli-tui.md
+  s_c0ce59266b887e::t_2baeffb6155f32 239
+  s_c0ce59266b887e::t_6cca6b6a754ca9 245-246
+clients/cli/src/models.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 3-4,7,35,86-87,99,114-115,128,134-135,200-201,203-208,210-216,227,234,238-246,257-260,262-264,267,270-277,279-283,331,376,403,434-435,450-454
+clients/gui/scripts/support/composer-transitions.mjs
+  s_c0ce59266b887e::t_2baeffb6155f32 337-347,455-678,681-682
+clients/gui/renderer/src/views/SidebarScrollTree.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 4,82-88,102-134,136,186-192
+clients/gui/renderer/src/TaskCenter.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 290,300-310,329
+core/host/src/server.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 310-311,320-321,382,389-390,2187-2192,3404-3414,3462-3522,3579-3594,3626,3634-3638,3640,3662-3663,3665-3670,3679,3693,3710-3713,3717,3735-3743,3885-3889,4385,4444
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 1106-1110
+clients/gui/renderer/src/lib/draftModelSelection.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 72-89
+clients/gui/scripts/desktop-owner.test.cjs
+  s_c0ce59266b887e::t_2baeffb6155f32 270,305-317,339,345
+core/host/src/launch.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 72,75-80,98-108,1259,1262,1274-1281
+clients/gui/renderer/src/host-auxiliary-reads.test.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 694-744
+clients/gui/app/src/core/service-client.cjs
+  s_c0ce59266b887e::t_2baeffb6155f32 148-149,541-543,564,619-620,631,1264-1269
+  s_c0ce59266b887e::t_0cd77d736ba5a1 1270
+clients/gui/renderer/src/i18n/messages/operations.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 2-5
+clients/gui/app/src/core/main.cjs
+  s_c0ce59266b887e::t_2baeffb6155f32 501
+clients/gui/renderer/src/task-center/catalogProjection.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 62,75-76,84
+clients/gui/renderer/src/contextUsage.test.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 311-331,629-657
+clients/cli/tests/config.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 504-665
+clients/gui/renderer/src/views/SidebarProjectGroup.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 451,483
+clients/gui/scripts/sidebar-p2-ui-smoke.mjs
+  s_c0ce59266b887e::t_2baeffb6155f32 55
+clients/gui/renderer/src/views/ConversationNavigation.test.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 1178-1196
+core/engine/src/model.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 2166-2194,2213-2214
+core/server/src/lib.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 145-146,148-155,162,219,222-226,281,305-310,360-362
+clients/gui/renderer/src/ComposerWorkspaceContext.test.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 384-408
+clients/gui/renderer/src/i18n/messages/errors.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 717-720
+clients/cli/src/run.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 362-378,452-457,547-549
+clients/gui/renderer/src/messages/useReadingLayout.test.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 504-514
+core/host/src/vault_liveness_tests.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 390-443
+clients/gui/renderer/src/messages/useReadingLayout.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 220,536-541,545-549,1160-1162,1169,1175
+core/host/src/migration.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 20-21,250,257-260,267,2013-2019,2023-2030,2037,2246-2256,2669-2690
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/workbench-shell.css
+  s_c0ce59266b887e::t_2baeffb6155f32 133-138,140,156
+clients/gui/renderer/src/contextUsage.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 48-77,244-260
+core/host/src/task_catalog.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 41,47,56,58-60,62-67,74-79,81-83,92,101-103,108-109,122,126-137,154,180-183,200,390-398,407-414,417,486-487,505,1239,1412-1489
+scripts/credential-diagnostics-smoke.mjs
+  s_c0ce59266b887e::t_2baeffb6155f32 1-187
+clients/gui/app/src/core/quit-coordinator.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 354-361
+core/config/src/resolve.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 691-697
+clients/cli/src/main.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 255,304-306
+clients/gui/renderer/src/i18n/messages/plugins.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 2244
+clients/gui/renderer/src/lib/draftModelSelection.test.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 156-171
+clients/gui/renderer/src/views/ConversationWorkspace.test.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 655-660
+clients/gui/renderer/src/ComposerModelMenu.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 370,506
+core/host/src/scoped_surface.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 540-543
+core/engine/src/store/archive/own.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 166-175,187,1490-1551
+  s_c0ce59266b887e::t_6499b334db269e 1552
+clients/gui/packages/client/src/node/host-client.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 283-285,677-686,851-859
+clients/gui/renderer/src/views/StartupScreen.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 46,151
+clients/gui/app/src/ipc/host-ticket.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 14,22-24
+core/engine/src/store/archive.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 1620-1626,1632,1638-1640,1642-1643,1645,1647-1654,1668
+clients/gui/renderer/test-fixtures/cold-navigation.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 6-7,148-161,164,175-178,180-190
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 1,43-44,52-58,60,64-66,72,75,150-152,163-165,174-180
+core/host/src/server_tests.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 655-695
+clients/gui/renderer/src/settings/usePluginCenter.test.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 1,260-265
+  s_c0ce59266b887e::t_d4dedffe4cbee9 266
+clients/gui/renderer/src/draft-composer/useDraftEditor.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 1-2,44,72-93,116-124,141,150,214-218
+clients/gui/renderer/src/state/recoveryPresentation.test.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 6,167,172,174-178
+clients/gui/renderer/src/sidebarDrag.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 65-66,310-319
+clients/cli/src/run_tests.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 598-634
+clients/gui/renderer/src/host-auxiliary-reads.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 39,50,55,57-79,95
+core/host/src/gateway/session.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 1544-1556
+clients/gui/scripts/host-quit.test.cjs
+  s_c0ce59266b887e::t_2baeffb6155f32 158-165,917-938
+  s_c0ce59266b887e::t_b2164e60f97c03 939
+clients/gui/renderer/src/state/useSessionNavigation.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 74,198-203,219-223,226-227,327-329,333-334,342,357-358,360,368,404,532,539-541,613,668-673,690-696,708,720,806-818,825,852,863,866,871-875,878,926,933,939
+core/host/src/lib.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 32
+clients/gui/renderer/src/host-task-directory.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 6,44-46,48-65,68-70,75,78-79,95-114,124-126
+clients/gui/packages/workbench/node/native-i18n.cjs
+  s_c0ce59266b887e::t_2baeffb6155f32 60-63,65-66,75-78
+clients/gui/renderer/src/recoveryPresentation.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 140-141,181-186,188,295-305
+clients/cli/tests/acp_conformance.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 272-280,299-302,304,308,312,333
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_c0ce59266b887e::t_2baeffb6155f32 118,723-776
+  s_c0ce59266b887e::t_1325350e5ea92b 777-780
+clients/gui/renderer/src/ContextMeter.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 64-69,74-75,77,106-112,179-185,189-190,281
+clients/gui/renderer/src/ComposerModelMenu.test.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 485-486
+clients/gui/renderer/src/state/useSessionNavigation.test.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 879-881,1251-1272
+  s_c0ce59266b887e::t_e93d7fe1b2de12 877-878
+core/host/src/migration/bindings.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 1-130
+clients/cli/src/acp/server.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 453
+clients/gui/renderer/src/draft-composer/DraftComposerSurface.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 1,40,212-241
+clients/gui/renderer/src/App.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 696
+clients/gui/renderer/src/recoveryPresentation.test.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 1-19
+clients/cli/src/acp/mod.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 44-47
+clients/cli/src/rpc.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 417-442
+  s_c0ce59266b887e::t_6c09c1cbd46e61 416
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_c0ce59266b887e::t_2baeffb6155f32 1998-1999,2022-2027,2179-2226
+clients/gui/renderer/src/host-task-directory.test.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 67-136
+core/config/src/lib.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 17-18
+core/host/src/schedule_connection_recovery_tests.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 337-425
+core/host/src/vault.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 100-112,864,876-888
+clients/cli/src/acp/setup.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 15,23,25,31,34-35,37-46,49-50,52-54,56-64,66-67,69-73,83,115-119
+core/engine/src/desktop/catalog.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 711-712
+core/host/src/workbench_route_tests.rs
+  s_c0ce59266b887e::t_2baeffb6155f32 125-182
+docs/guides/cli-tui.en.md
+  s_c0ce59266b887e::t_2baeffb6155f32 239
+  s_c0ce59266b887e::t_9fc66cba32b064 245-246
+clients/gui/renderer/src/host-workbench.ts
+  s_c0ce59266b887e::t_2baeffb6155f32 185-186,720-721
+clients/gui/renderer/src/TaskCenter.test.tsx
+  s_c0ce59266b887e::t_2baeffb6155f32 94-202
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "f29a01253e76f7d483708536ca47530e0bb787bf",
+  "prompts": {},
+  "sessions": {
+    "s_c0ce59266b887e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d3d-5c9f-7ef2-b84d-36cce9dd42ae",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2baeffb6155f32": 3
+  }
+}

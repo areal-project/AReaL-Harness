@@ -1,0 +1,58 @@
+clients/client-ts/src/task-center-filter/filter.ts
+  s_7a17f8422b1fcc::t_242b777d3b5289 16,23
+clients/client-ts/src/task-center-filter/predicates.ts
+  s_7a17f8422b1fcc::t_7159a602384c93 4
+  s_7a17f8422b1fcc::t_b297118b05f1a8 80,100-101
+clients/nsh/features/tasks/schedule.ts
+  s_7a17f8422b1fcc::t_decc36afdcb693 1,522-531,533-539
+clients/nsh/features/tasks/NativeTasksWorkspace.tsx
+  s_7a17f8422b1fcc::t_0d4cef3b546d3b 134-147
+clients/nsh/features/tasks/tasksController.ts
+  s_7a17f8422b1fcc::t_e4663468c7ebef 1
+clients/gui/renderer/src/scheduleText.ts
+  s_7a17f8422b1fcc::t_0d4cef3b546d3b 140-146
+clients/client-ts/src/task-center-filter/index.test.ts
+  s_7a17f8422b1fcc::t_8cfb1f54084845 2-5,14,33,77
+  s_7a17f8422b1fcc::t_855a807cf2a26f 87-91
+clients/gui/renderer/src/task-center/taskPresentation.ts
+  s_7a17f8422b1fcc::t_59a0f3f37f8575 1,13,23-31,226-247
+  s_6dba0a8b82096c::t_00a9eb2c50de09 248
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7a70968d5e0fd780617c1a203d6a22e0ccebe9db",
+  "prompts": {},
+  "sessions": {
+    "s_6dba0a8b82096c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b6e7-9663-7c42-8932-830a021c13fd",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_7a17f8422b1fcc": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "7c07b207-b81a-444b-8c81-a9fc6e2344e4",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0d4cef3b546d3b": 1,
+    "t_242b777d3b5289": 1,
+    "t_37d8f2c7786816": 1,
+    "t_59a0f3f37f8575": 1,
+    "t_7159a602384c93": 1,
+    "t_855a807cf2a26f": 1,
+    "t_8cfb1f54084845": 1,
+    "t_b297118b05f1a8": 1,
+    "t_bc96b179da6d13": 1,
+    "t_ced14a99a02e34": 1,
+    "t_decc36afdcb693": 1,
+    "t_e4663468c7ebef": 1
+  }
+}

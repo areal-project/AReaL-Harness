@@ -1,0 +1,43 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_4694f8f6c3775e::t_e9cf651f263ec0 235,3320,3322,3327,3331-3333,3557
+clients/nsh/tests/SidebarSpacingAndOverviewIcon.test.tsx
+  s_4694f8f6c3775e::t_6f16131eda854c 1-84,86-90,92,94-104
+  s_4694f8f6c3775e::t_667a0154b3ad19 85,91,93
+clients/nsh/features/overview/OverviewPanel.tsx
+  s_4694f8f6c3775e::t_0c7c5dcf97a81f 55-57,62-67,76,79-87
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_4694f8f6c3775e::t_af2d72c35abc94 260,419,421,586,667,769,799-800,802
+clients/nsh/tests/OverviewHub.test.tsx
+  s_4694f8f6c3775e::t_49e7e819f190d4 19,27-28,30,34,38-42,197,199-206,411,416-417
+clients/nsh/tests/SidebarSpacingAndOverviewIconProbe.tsx
+  s_4694f8f6c3775e::t_31b3b1ea7e3e8b 1-75,100,123-134
+  s_4694f8f6c3775e::t_3b2d2fa731e284 76-99,102-122
+  s_4694f8f6c3775e::t_fa24d275241b69 101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "83ad2de12923d6a1e801791e4761eed309cb751d",
+  "prompts": {},
+  "sessions": {
+    "s_4694f8f6c3775e": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "db793874-922a-45b7-8282-533102d14c60",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0c7c5dcf97a81f": 1,
+    "t_31b3b1ea7e3e8b": 1,
+    "t_3b2d2fa731e284": 1,
+    "t_49e7e819f190d4": 1,
+    "t_667a0154b3ad19": 1,
+    "t_6f16131eda854c": 1,
+    "t_af2d72c35abc94": 1,
+    "t_e9cf651f263ec0": 1,
+    "t_fa24d275241b69": 1
+  }
+}

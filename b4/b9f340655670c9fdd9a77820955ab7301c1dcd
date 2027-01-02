@@ -1,0 +1,20 @@
+clients/gui/renderer/src/components/ai-elements/message-loading.test.tsx
+  h_6273be3493c652 16
+clients/gui/renderer/src/components/ai-elements/message.tsx
+  h_6273be3493c652 95,97-105
+clients/gui/renderer/src/user-feedback.css
+  h_6273be3493c652 22-25
+clients/gui/scripts/reading-layout.test.mjs
+  h_6273be3493c652 440,442,684
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "b4b9f340655670c9fdd9a77820955ab7301c1dcd",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

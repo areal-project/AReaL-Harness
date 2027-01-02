@@ -1,0 +1,35 @@
+docs/api/claude-cli.en.md
+  h_247f0d3940ae9c 27
+clients/gui/renderer/src/TurnFileSummary.tsx
+  h_247f0d3940ae9c 24-43,47-64,76,91-93
+docs/api/claude-cli.md
+  h_247f0d3940ae9c 27
+core/engine/src/generation.rs
+  h_247f0d3940ae9c 1024,1697-1721,1723-1753,1757,1778-1784,1826-1827,2174-2177
+clients/cli/src/main.rs
+  h_247f0d3940ae9c 189-191
+core/engine/src/model.rs
+  h_247f0d3940ae9c 154,161-222,225-238,325-329,333-339,375-376,378,417-421,444-466,471-473,484-495,673-674,2886-2937
+core/engine/src/tools/edit_files.rs
+  h_247f0d3940ae9c 9-34,37-38,130-149,158,160,170,245-289
+clients/cli/src/local.rs
+  h_247f0d3940ae9c 269
+core/engine/tests/context_preflight.rs
+  h_247f0d3940ae9c 1726-1887
+core/engine/tests/operation_composition.rs
+  h_247f0d3940ae9c 1267-1300,1302-1328,1330-1386,1392-1396
+  h_247f0d3940ae9c 144,147-159,1301,1329,1387-1391
+clients/gui/renderer/src/uncheckedCollections.test.tsx
+  h_247f0d3940ae9c 17,68-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3321d77d4417cc6ec3b2978dfac5952047744bde",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

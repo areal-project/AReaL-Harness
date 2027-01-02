@@ -1,0 +1,22 @@
+clients/gui/scripts/update-smoke.mjs
+  s_476f9a4d9667a5::t_08da1ae15992fd 16,20,1176-1185
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fe711916f574b3aa29f0ef8e72172155167427a7",
+  "prompts": {},
+  "sessions": {
+    "s_476f9a4d9667a5": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "381cf6cc-afbc-49a9-99f5-f719b9a3e7c1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_08da1ae15992fd": 3
+  }
+}

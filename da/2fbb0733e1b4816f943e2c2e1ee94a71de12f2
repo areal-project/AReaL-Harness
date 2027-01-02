@@ -1,0 +1,21 @@
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_0ab7fa8ee8d162::t_7609b211046df0 354-361
+clients/nsh/ext/areal-nsh-native/src/updater.rs
+  s_0ab7fa8ee8d162::t_bd84af53fd78f2 74-81,135-151
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "da2fbb0733e1b4816f943e2c2e1ee94a71de12f2",
+  "prompts": {},
+  "sessions": {
+    "s_0ab7fa8ee8d162": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd80-5775-7de0-a048-07492bcaaa77",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

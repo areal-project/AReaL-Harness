@@ -1,0 +1,39 @@
+clients/nsh/tests/StandaloneShellProbe.tsx
+  s_b54c86f90dff0d::t_b4dfaa9cab4257 43
+clients/nsh/tests/StreamFilePreviewProbe.tsx
+  s_b54c86f90dff0d::t_b4dfaa9cab4257 335
+clients/nsh/tests/FilesExplorerProbe.tsx
+  s_b54c86f90dff0d::t_b4dfaa9cab4257 75-76,100-103,123-125,134-135,174-175
+clients/nsh/tests/FilesExplorer.test.tsx
+  s_b54c86f90dff0d::t_96594b79431e81 238-330
+clients/nsh/tests/localHostTransport.test.mjs
+  s_b54c86f90dff0d::t_d2ca64c754ba18 1040-1041
+  s_b54c86f90dff0d::t_a31320b54d3e80 23-24,97,997-1039,1042-1059
+clients/nsh/transports/localHostTransport.ts
+  s_b54c86f90dff0d::t_56aa9c00bad066 207-222,1222
+clients/nsh/tests/visual/FilesExplorerVisual.test.tsx
+  s_b54c86f90dff0d::t_b4dfaa9cab4257 70-77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "4e330d2088f8279efce445173ee07ee928a31e27",
+  "prompts": {},
+  "sessions": {
+    "s_b54c86f90dff0d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c348-ced4-78b1-9fb2-b6f038244fe9",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_56aa9c00bad066": 1,
+    "t_96594b79431e81": 1,
+    "t_a31320b54d3e80": 1,
+    "t_b4dfaa9cab4257": 1,
+    "t_d2ca64c754ba18": 1
+  }
+}

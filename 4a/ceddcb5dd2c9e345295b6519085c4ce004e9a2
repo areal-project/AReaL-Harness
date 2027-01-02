@@ -1,0 +1,26 @@
+scripts/tests/test_ci_contracts.py
+  s_8163fda98a4033::t_e0dc6b61024297 489-501,516-517,532-535,537-541
+  s_8163fda98a4033::t_c7b664e263b20a 502-503,542-545
+scripts/check-changed.py
+  s_8163fda98a4033::t_e0dc6b61024297 166-195,209
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "4aceddcb5dd2c9e345295b6519085c4ce004e9a2",
+  "prompts": {},
+  "sessions": {
+    "s_8163fda98a4033": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a604-a5c8-7e10-b1bf-fbc96a3d5d60",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_c7b664e263b20a": 1,
+    "t_e0dc6b61024297": 1
+  }
+}

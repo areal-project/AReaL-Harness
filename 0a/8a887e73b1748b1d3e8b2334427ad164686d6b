@@ -1,0 +1,145 @@
+clients/gui/renderer/src/composer/ComposerToolbar.tsx
+  s_72704448e7e93d::t_5f7f080705ff98 124
+  s_72704448e7e93d::t_22f9649c11a986 133,159-184,186-188
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_72704448e7e93d::t_1e76779ac50e06 511-512,540
+  s_72704448e7e93d::t_337fb75a55529d 365,376-378,380-397,401-408,410-422
+  s_72704448e7e93d::t_8c7d16020d0c88 9,36-37,45,51-52,56-57,64,75
+  s_72704448e7e93d::t_ba52800915d87f 8
+  s_72704448e7e93d::t_b1ffe28d04f38a 573,575-577,597,605
+  s_72704448e7e93d::t_3072c8502cf96a 574,578-595,598-604
+  s_72704448e7e93d::t_1ed06823c0ce71 423-424,434-435,461-465,467-479,481-483,485-490,492-494,498-507,519-521,523-524,526-528,530-532,534-536,538-539,541,543-546,560-563,572
+  s_72704448e7e93d::t_22f9649c11a986 27-34,38-44,48-50,53,65-74,369-372,398-400,425-433,436-460,466,480,484,495-497,508-510,513-518,522,525,529,533,537,542,547-559,564-571
+  s_72704448e7e93d::t_85c7a5ca2ebc4e 596
+  s_72704448e7e93d::t_c078cb2d3e838b 1,366-368,373-375,379,409
+  s_72704448e7e93d::t_235fbcb3c45901 491
+clients/gui/renderer/src/i18n/messages/conversation.ts
+  s_72704448e7e93d::t_6d00045e29fb4a 153-159
+clients/gui/renderer/src/app-shell/WorkbenchProviders.tsx
+  s_72704448e7e93d::t_c078cb2d3e838b 13,24,36-38
+clients/gui/renderer/src/settings/ScopedSettingsWorkspace.tsx
+  s_72704448e7e93d::t_3072c8502cf96a 1,553-554,556
+  s_72704448e7e93d::t_c9bbb296e5d665 27,555
+clients/gui/renderer/src/host-services.ts
+  s_72704448e7e93d::t_f3b5981beba07a 1894,1911
+  s_72704448e7e93d::t_22f9649c11a986 1895-1910,1912,1914-1969,1971-1972
+clients/gui/renderer/src/composer/useComposerRecovery.ts
+  s_72704448e7e93d::t_6f320bf492fce5 1,65-69
+clients/gui/renderer/src/ContextMeter.tsx
+  s_72704448e7e93d::t_c9066d99758e7a 130
+clients/gui/packages/harness-ui/src/conversation/composer-surface/queue.css
+  s_72704448e7e93d::t_6d00045e29fb4a 2-7,15,19
+  s_72704448e7e93d::t_9f9762c713015e 1,9-10,13-14,16-18,20-21,24-25,45,49-53,56
+clients/gui/renderer/src/Composer.tsx
+  s_72704448e7e93d::t_c078cb2d3e838b 181,444-452
+  s_72704448e7e93d::t_22f9649c11a986 151-159,168-173,192-193,195-200,204-205,215-221,225-230,243-245,268-273,420,437-443,453-459
+  s_72704448e7e93d::t_457d6d61c9fd80 6-9,104,110,160-167,174-180,182-191,201-203,222-224,231-241,246,248,254,267,283,348,374-375,384,411-412,414,416,418,460,493
+  s_72704448e7e93d::t_6d00045e29fb4a 194,206-214,256
+clients/gui/renderer/src/settings/applicationPreferences.ts
+  s_72704448e7e93d::t_c9bbb296e5d665 1
+  s_72704448e7e93d::t_3072c8502cf96a 57-60
+  s_72704448e7e93d::t_c078cb2d3e838b 45-48,50-51,56
+clients/gui/renderer/src/ConversationComposer.tsx
+  s_72704448e7e93d::t_c9066d99758e7a 160
+clients/gui/renderer/src/composer/outbox.test.ts
+  s_72704448e7e93d::t_9ab90f32c19767 1-44
+clients/gui/renderer/src/ComposerModelMenu.tsx
+  s_72704448e7e93d::t_ba52800915d87f 506
+clients/gui/renderer/src/composer/ComposerDraftContent.tsx
+  s_72704448e7e93d::t_22f9649c11a986 26-32
+  s_72704448e7e93d::t_6d00045e29fb4a 34-37
+clients/gui/renderer/src/ComposerSubmission.ts
+  s_72704448e7e93d::t_22f9649c11a986 71-73,77-78,189-192
+  s_72704448e7e93d::t_6f320bf492fce5 19,48-57,70,86,95
+clients/gui/renderer/src/Queue.tsx
+  s_72704448e7e93d::t_5f7f080705ff98 103
+clients/gui/renderer/src/prompt-editor/useComposerToolbarFit.ts
+  s_72704448e7e93d::t_5f7f080705ff98 52
+clients/gui/renderer/src/ComposerPlugins.tsx
+  s_72704448e7e93d::t_6f320bf492fce5 160,164,169,189
+  s_72704448e7e93d::t_2f822ed262d58c 1,118-119,134
+  s_72704448e7e93d::t_76c0fdd46c9eb8 133
+clients/gui/renderer/src/pendingMessage.ts
+  s_72704448e7e93d::t_6d00045e29fb4a 12
+  s_72704448e7e93d::t_6f320bf492fce5 11,50,52
+clients/gui/renderer/src/host-services.test.ts
+  s_72704448e7e93d::t_f3b5981beba07a 3851
+  s_72704448e7e93d::t_987f26a53fa9c1 6460-6464,6469,6505-6506,6508,6517-6518,6522-6526
+  s_72704448e7e93d::t_22f9649c11a986 6465-6468,6470-6504,6507,6509-6516,6519-6521
+clients/gui/renderer/src/composer/ComposerDock.tsx
+  s_72704448e7e93d::t_3072c8502cf96a 162-166
+  s_72704448e7e93d::t_22f9649c11a986 161,167
+  s_72704448e7e93d::t_423976f2c8cc07 168-169
+clients/gui/renderer/src/draft-composer/DraftComposerSurface.tsx
+  s_72704448e7e93d::t_1784ecec86341e 16,37,469-484
+clients/gui/renderer/src/composer/outbox.ts
+  s_72704448e7e93d::t_22f9649c11a986 21-23,34-38,51-55,57-62,66-70
+  s_72704448e7e93d::t_c753f147ff06f9 1-20,24-33,39-50,56,63-65,71
+clients/gui/renderer/src/settings/DisplaySettings.tsx
+  s_72704448e7e93d::t_3072c8502cf96a 98-102,110-127,394-397
+  s_72704448e7e93d::t_c078cb2d3e838b 165-166,169-171,173-178,393
+  s_72704448e7e93d::t_c9bbb296e5d665 103-109,128-130,167-168
+  s_72704448e7e93d::t_22f9649c11a986 33-36,172
+  s_72704448e7e93d::t_fc5accc3583ff2 32
+clients/gui/renderer/src/composer/useComposerSession.ts
+  s_72704448e7e93d::t_c9bbb296e5d665 284
+  s_72704448e7e93d::t_1784ecec86341e 64,300
+  s_72704448e7e93d::t_6f320bf492fce5 1,55-56,67,69,158,295-296,328
+  s_72704448e7e93d::t_235fbcb3c45901 59
+clients/gui/renderer/src/ComposerQueue.tsx
+  s_72704448e7e93d::t_22f9649c11a986 102-103,192-197,243-244,398-407,409-413,415-416,418-422,430,432-436
+  s_72704448e7e93d::t_ba52800915d87f 43
+  s_72704448e7e93d::t_c078cb2d3e838b 393
+  s_72704448e7e93d::t_6d00045e29fb4a 1-3,241-242,394-397,408,414,417,423-429,431
+  s_72704448e7e93d::t_5f7f080705ff98 130-131,333,335-336
+  s_72704448e7e93d::t_e97373ee040b6e 191
+  s_72704448e7e93d::t_7748f11efed604 4-5,49-50,58-59,240,245,392,437
+clients/gui/scripts/support/composer-transitions.mjs
+  s_72704448e7e93d::t_22f9649c11a986 258-262
+clients/gui/renderer/src/composer/ComposerEditor.tsx
+  s_72704448e7e93d::t_6f320bf492fce5 126,159,178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "0a8a887e73b1748b1d3e8b2334427ad164686d6b",
+  "prompts": {},
+  "sessions": {
+    "s_72704448e7e93d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a630-ada6-74d0-ab67-447479a601d8",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1784ecec86341e": 2,
+    "t_1e76779ac50e06": 1,
+    "t_1ed06823c0ce71": 1,
+    "t_22f9649c11a986": 2,
+    "t_235fbcb3c45901": 1,
+    "t_2f822ed262d58c": 2,
+    "t_3072c8502cf96a": 2,
+    "t_337fb75a55529d": 1,
+    "t_457d6d61c9fd80": 1,
+    "t_5f7f080705ff98": 1,
+    "t_6d00045e29fb4a": 2,
+    "t_6f320bf492fce5": 1,
+    "t_76c0fdd46c9eb8": 2,
+    "t_85c7a5ca2ebc4e": 2,
+    "t_8c7d16020d0c88": 1,
+    "t_987f26a53fa9c1": 1,
+    "t_9ab90f32c19767": 2,
+    "t_b1ffe28d04f38a": 2,
+    "t_ba52800915d87f": 2,
+    "t_c078cb2d3e838b": 1,
+    "t_c753f147ff06f9": 1,
+    "t_c9066d99758e7a": 1,
+    "t_c9bbb296e5d665": 2,
+    "t_e6af80eb6a9bf9": 2,
+    "t_e97373ee040b6e": 2,
+    "t_f3b5981beba07a": 1
+  }
+}

@@ -1,0 +1,37 @@
+core/host/src/activation_recovery.rs
+  s_71034a83464a7e::t_8eab444719c417 578
+core/host/src/activation_recovery_tests.rs
+  s_71034a83464a7e::t_77cfab7edb9864 2007,2010,2038,2041-2048,2050-2058,2062,2064-2068,2070-2100,2102-2110,2115-2128,2130-2132,2134-2146,2148-2181,2200,2206-2207,2245-2256,2270-2273,2299-2333,2335-2351,2386,2402,2407-2408,2413-2415,2488
+core/host/src/gateway/swarm_tests.rs
+  s_71034a83464a7e::t_e7bdb2c0ca0a3a 91
+core/host/src/lifecycle_v2/mod.rs
+  s_71034a83464a7e::t_07a7ab1a0d122a 195,249
+core/host/src/recovery_index.rs
+  s_71034a83464a7e::t_e3e85bd5120a57 42,44-49,108,126,133-139,155,227-228,290,339-343,369,436,522-523
+core/host/src/schedule_connection_recovery_tests.rs
+  s_71034a83464a7e::t_9140adb9a254e4 243
+core/host/src/server.rs
+  s_71034a83464a7e::t_70dde6ba2fc193 382-405,951,955,4597,4780,5590,5595-5615
+core/host/src/stop_relaunch_tests.rs
+  s_71034a83464a7e::t_3ef15daece0c30 273,301-311
+core/host/tests/host_boundary/server/tests.rs
+  s_71034a83464a7e::t_1fb5d438782f2c 726-737
+core/local-service/src/retirement.rs
+  s_71034a83464a7e::t_81f64184973386 79,88,98,124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c98bfb43b374e7c78a655efe5e0b279bc5a400ec",
+  "prompts": {},
+  "sessions": {
+    "s_71034a83464a7e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d63c-0ec0-73e0-8d22-fa172632092d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

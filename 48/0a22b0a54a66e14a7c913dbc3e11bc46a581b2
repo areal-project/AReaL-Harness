@@ -1,0 +1,815 @@
+clients/gui/scripts/design-system-maturity.mjs
+  s_12962af839d372::t_be5fb45208447a 1,16-32,37,135-139
+  s_12962af839d372::t_451a6b6cb7d91c 4,49,66,118,133-134
+  s_12962af839d372::t_eef50104d26ff6 140
+design/components/reuse-exercise.md
+  s_12962af839d372::t_451a6b6cb7d91c 3
+scripts/tests/test_ci_scope.py
+  s_12962af839d372::t_b68d70ea7856c1 88-102
+  s_12962af839d372::t_6775cc770e6c7e 103-106,111-112
+clients/gui/oxlint-plugin-areal/rules/no-renderer-desktop-bridge.ts
+  s_12962af839d372::t_dee316484c5f00 4
+  s_12962af839d372::t_18962d720556db 5
+clients/gui/packages/harness-ui/src/settings/settings-page/settings-page.md
+  s_12962af839d372::t_bc291adb3f9661 37,50,52,54,66
+clients/gui/design-system/conversation-flow.md
+  s_12962af839d372::t_451a6b6cb7d91c 34,38,42
+clients/gui/scripts/design-system-baseline.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 14-15
+clients/nsh/README.md
+  s_12962af839d372::t_21cb74372a1608 17
+clients/gui/renderer/src/settings/DisplaySettings.tsx
+  s_12962af839d372::t_dee316484c5f00 26,703,768,771,898
+clients/gui/design-system/base.md
+  s_12962af839d372::t_451a6b6cb7d91c 15-19,25-26,35-89,118
+clients/gui/renderer/src/settings/TrajectorySettings.tsx
+  s_12962af839d372::t_dee316484c5f00 5,483
+  s_12962af839d372::t_3adf3e11e474bb 484-486,518
+docs/design/architecture.en.md
+  s_12962af839d372::t_21cb74372a1608 187
+clients/gui/packages/ui-tokens/scripts/token-reference.mjs
+  s_12962af839d372::t_93c08eb7e8873c 105
+clients/gui/packages/ui-web/src/components/action-button/action-button.md
+  s_12962af839d372::t_be5fb45208447a 42
+  s_12962af839d372::t_855c60f8897772 46,50
+  s_12962af839d372::t_bc291adb3f9661 26,43-45,47-49
+clients/gui/renderer/src/views/UpgradeGuide.tsx
+  s_12962af839d372::t_dee316484c5f00 14,234,245
+clients/gui/packages/harness-ui/src/components/diff-viewer/diff-viewer.md
+  s_12962af839d372::t_bc291adb3f9661 6,26,30,34,38
+scripts/tests/test_pre_review.py
+  s_12962af839d372::t_b68d70ea7856c1 136
+design/README.md
+  s_12962af839d372::t_451a6b6cb7d91c 33
+clients/gui/design-system/ui-guardrails-baseline.json
+  s_12962af839d372::t_451a6b6cb7d91c 10
+clients/gui/design-system/surfaces/shared-workspace.json
+  s_12962af839d372::t_dee316484c5f00 41
+  s_12962af839d372::t_9fe95bd420a5cf 34,107-110,136
+clients/gui/packages/ui-web/scripts/verify-standalone-css.mjs
+  s_12962af839d372::t_43767fb9cd098e 22
+clients/gui/packages/ui-web/src/components/textarea/variants.css
+  s_12962af839d372::t_65e58e6f21d128 4,7
+clients/gui/design-system/popup-anchors.json
+  s_12962af839d372::t_451a6b6cb7d91c 5
+clients/gui/scripts/design-system-changes.mjs
+  s_12962af839d372::t_92a5ac8394c445 24,84-89
+  s_12962af839d372::t_6eceece42dc9d5 90-94
+clients/gui/renderer/src/settings/PluginHookSettings.tsx
+  s_12962af839d372::t_dee316484c5f00 6,260,267,328
+  s_12962af839d372::t_4a2723ab6f35f5 329,335
+clients/gui/scripts/a11y-lint.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 16
+  s_12962af839d372::t_47e3274e7a4399 17-19
+clients/gui/renderer/vite.config.ts
+  s_12962af839d372::t_3a5d2205ed5701 178-183,185-186
+  s_12962af839d372::t_e4795479ba6620 8-10,46-47,111-115,117-118,120-127,131-141,144-146,148-156,158,160-161,164,171-174,177
+  s_12962af839d372::t_63a94c7d4c62df 116,119,128-130,142-143,147,157,159,175-176,184
+clients/gui/packages/ui-web/src/components/badge/badge.md
+  s_12962af839d372::t_bc291adb3f9661 26
+clients/gui/renderer/src/BackendStatusNotice.tsx
+  s_12962af839d372::t_dee316484c5f00 6,205,208
+clients/gui/packages/harness-ui/src/worktree/worktree-settings/worktree-settings.md
+  s_12962af839d372::t_bc291adb3f9661 53,59
+clients/gui/scripts/design-system-smoke.mjs
+  s_12962af839d372::t_dee316484c5f00 1464
+clients/gui/renderer/src/ExecutionsPane.tsx
+  s_12962af839d372::t_dee316484c5f00 7,537-538,544,548
+  s_12962af839d372::t_d4a29d90aff728 549,553,556
+clients/gui/packages/harness-ui/src/conversation/composer-toolbar/composer-toolbar.md
+  s_12962af839d372::t_bc291adb3f9661 22,26,30
+clients/gui/design-system/exercises/settings-reflow.md
+  s_12962af839d372::t_451a6b6cb7d91c 3
+clients/gui/oxlint-plugin-areal/rules/no-native-title.ts
+  s_12962af839d372::t_451a6b6cb7d91c 24
+clients/gui/renderer/src/settings/WorktreesSettings.tsx
+  s_12962af839d372::t_6a9c28f7a8839a 641-643
+  s_12962af839d372::t_dee316484c5f00 28
+  s_12962af839d372::t_d4ba03f6ab03b5 644-655
+clients/gui/renderer/src/ProcessesPane.tsx
+  s_12962af839d372::t_dee316484c5f00 28,599,612
+clients/gui/packages/ui-web/src/components/radio-group/radio-group.tsx
+  s_12962af839d372::t_65e58e6f21d128 22-23,28
+clients/gui/scripts/design-rules.test.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 65,73,77,84
+clients/gui/packages/ui-web/src/components/slider/slider.tsx
+  s_12962af839d372::t_c428f876a3977a 19-23
+  s_12962af839d372::t_65e58e6f21d128 31-32
+clients/gui/packages/ui-web/src/components/segmented-control/segmented-control.md
+  s_12962af839d372::t_bc291adb3f9661 46
+clients/gui/scripts/ui-documents.mjs
+  s_12962af839d372::t_dee316484c5f00 369-370
+  s_12962af839d372::t_bc291adb3f9661 1-368,371-402
+  s_12962af839d372::t_5a8448c882822f 413
+design/decisions/004-local-ui-package.md
+  s_12962af839d372::t_451a6b6cb7d91c 20
+  s_12962af839d372::t_65e58e6f21d128 5,7
+design/foundations/README.md
+  s_12962af839d372::t_451a6b6cb7d91c 6
+clients/gui/renderer/src/ComposerReadingIntent.test.tsx
+  s_12962af839d372::t_1ebe94d2b7c28b 42-49
+  s_12962af839d372::t_8bb91c32a192fb 50-53
+clients/gui/renderer/src/settings/ServiceStatusSettings.tsx
+  s_12962af839d372::t_dee316484c5f00 4,263,300
+clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/scheduled-workspace.md
+  s_12962af839d372::t_bc291adb3f9661 27,31
+clients/gui/scripts/conversation-content.test.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 7-8
+clients/gui/design-system/exercises/decision-transfer.md
+  s_12962af839d372::t_451a6b6cb7d91c 3
+clients/gui/renderer/src/WorkgroupsPane.tsx
+  s_12962af839d372::t_dee316484c5f00 17,640,653,869-871,878
+  s_12962af839d372::t_e710ae3fa16e7f 872-873,875,879-881,885,995,998
+clients/gui/README.en.md
+  s_12962af839d372::t_21cb74372a1608 106,120
+clients/gui/scripts/design-rules.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 129
+  s_12962af839d372::t_147876439d969d 130,156,162,306-308,314-320
+clients/gui/design-system/verified-components.json
+  s_12962af839d372::t_451a6b6cb7d91c 7,14,21,28,35,42,49,56-59,69-70,76-77,83-87,92-94,100,102,113,120,127,134,145-146,152-153,159,169,179,186,193,200,207,214,221,228,240,247,254,261,268,275,282,288-289,291,298-301,307,314,321,328,330,337,344,356,363,375,382-385,391-394,400-403,409-410,424,431-434,440,447-450,456-459,465-468,474-477,483,485,492-495,501-504,510-513,519-520,526-529,535-538,544-547,553-556,562-565,571-572,578-579,585,587,594,596,603-606,612,614,621-622,628-629,635-636,642,644,651,653,660-663,669-672,678,680,687-690,696-697,710-711
+  s_12962af839d372::t_67b2fd5bc88438 703
+clients/gui/packages/harness-ui/src/conversation/task-context/task-context.tsx
+  s_12962af839d372::t_dee316484c5f00 10,147,149,156,163,185-186
+clients/gui/renderer/src/ReviewCommentViews.tsx
+  s_12962af839d372::t_dee316484c5f00 24,245,249,300,304
+clients/gui/specs/D4-accessibility-gate.md
+  s_12962af839d372::t_21cb74372a1608 5
+docs/design/gui-verification-architecture.md
+  s_12962af839d372::t_21cb74372a1608 23
+clients/gui/packages/ui-tokens/package.json
+  s_12962af839d372::t_e4795479ba6620 21-22,25-26,29-30
+clients/gui/packages/ui-web/src/components/control-hint-tooltip/variants.css
+  s_12962af839d372::t_65e58e6f21d128 4,7,10,13,16,19,22,25,28
+clients/gui/packages/harness-ui/src/conversation/thread-find-bar/thread-find-bar.md
+  s_12962af839d372::t_bc291adb3f9661 22
+clients/gui/packages/harness-ui/src/workbench/automation-template-dialog/automation-template-dialog.md
+  s_12962af839d372::t_bc291adb3f9661 22
+clients/gui/scripts/ui-guardrails-lint.test.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 37
+scripts/verification.py
+  s_12962af839d372::t_b68d70ea7856c1 73
+clients/gui/packages/ui-tokens/src/syntax.ts
+  s_12962af839d372::t_e4795479ba6620 1
+clients/gui/packages/ui-web/src/components/dropdown-menu/variants.css
+  s_12962af839d372::t_93c08eb7e8873c 27
+  s_12962af839d372::t_65e58e6f21d128 17,26,29,35,38,41,44,47,59
+  s_12962af839d372::t_8d0afb2f7b1d10 5-6
+clients/gui/packages/ui-web/src/components/context-menu/context-menu.tsx
+  s_12962af839d372::t_65e58e6f21d128 129
+clients/gui/packages/ui-web/agent-guide.md
+  s_12962af839d372::t_bc291adb3f9661 1-15
+clients/gui/README.md
+  s_12962af839d372::t_21cb74372a1608 104,118
+clients/gui/packages/ui-web/src/components/tabs/variants.css
+  s_12962af839d372::t_65e58e6f21d128 19,22,25,28
+clients/gui/packages/ui-web/src/testing/primitives.browser.test.tsx
+  s_12962af839d372::t_1a8c952dacc5b9 751
+  s_12962af839d372::t_8d0afb2f7b1d10 755-782,786,790-791
+  s_12962af839d372::t_855c60f8897772 750,752-754,783-785,787-789,792-794
+clients/gui/packages/ui-web/src/components/dropdown-menu/dropdown-menu.tsx
+  s_12962af839d372::t_c428f876a3977a 183-185
+  s_12962af839d372::t_65e58e6f21d128 138,191,222,224,226-227,289
+clients/gui/scripts/design-system-changes.test.mjs
+  s_12962af839d372::t_be5fb45208447a 108-109,116-119,125-128
+  s_12962af839d372::t_451a6b6cb7d91c 201
+  s_12962af839d372::t_92a5ac8394c445 104-107
+  s_12962af839d372::t_ef8ec2a50a398a 204-207,225
+clients/gui/packages/harness-ui/src/workbench/side-pane-launcher/side-pane-launcher.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38,42
+clients/gui/scripts/gui-health.mjs
+  s_12962af839d372::t_be5fb45208447a 10,52-58,80,92-94,101-102,206,284-285,431-433
+  s_12962af839d372::t_93c08eb7e8873c 59-79,81-91,95-100,640-643,662-663,670,763-770
+  s_12962af839d372::t_451a6b6cb7d91c 293,542,745,755
+  s_12962af839d372::t_ac9904ad8d6475 771
+clients/gui/renderer/src/settings/UsageDashboard.tsx
+  s_12962af839d372::t_dee316484c5f00 5
+  s_12962af839d372::t_6a9c28f7a8839a 400-411
+  s_12962af839d372::t_906500fb686ab5 412-414
+design/components/controls.md
+  s_12962af839d372::t_451a6b6cb7d91c 18-22
+clients/gui/packages/ui-web/src/components/tooltip/tooltip.md
+  s_12962af839d372::t_bc291adb3f9661 28
+clients/gui/packages/ui-web/src/components/callout/callout.md
+  s_12962af839d372::t_bc291adb3f9661 26
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  s_12962af839d372::t_451a6b6cb7d91c 82,182,347,352,368,409,840,870,872
+  s_12962af839d372::t_68b25fd6f64393 180
+  s_12962af839d372::t_b68d70ea7856c1 431-433,435,440,446
+clients/gui/design-system/surfaces/snapshots.json
+  s_12962af839d372::t_dee316484c5f00 17
+clients/gui/renderer/src/settings/ModelSettings.test.tsx
+  s_12962af839d372::t_dee316484c5f00 98-99
+clients/gui/scripts/gui-health.test.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 39,48-49,53-54,58,63,483,662,688
+  s_12962af839d372::t_93c08eb7e8873c 1,711
+  s_12962af839d372::t_46c0846e83ffaa 712-728
+clients/gui/packages/ui-web/src/components/command/command.tsx
+  s_12962af839d372::t_c428f876a3977a 52-55,116-119
+  s_12962af839d372::t_65e58e6f21d128 29,56,79,87,136,178,180-182,188
+clients/gui/packages/ui-web/src/components/context-menu/variants.css
+  s_12962af839d372::t_8d0afb2f7b1d10 5-6
+  s_12962af839d372::t_65e58e6f21d128 17
+docs/development/guardrails.md
+  s_12962af839d372::t_21cb74372a1608 21-22
+clients/gui/renderer/src/settings/HooksSettings.tsx
+  s_12962af839d372::t_dee316484c5f00 5,294,304
+clients/gui/design-system/surfaces/worktree-preparation.json
+  s_12962af839d372::t_dee316484c5f00 15
+  s_12962af839d372::t_0abbcd48bc7cd0 8,14,70-73
+clients/gui/renderer/src/views/StartupScreen.tsx
+  s_12962af839d372::t_dee316484c5f00 6,210
+  s_12962af839d372::t_f239660ddd5133 211,223
+clients/gui/renderer/src/settings/MobileSettings.css
+  s_12962af839d372::t_855c60f8897772 348
+clients/gui/renderer/src/settings/PluginDoctorSummary.tsx
+  s_12962af839d372::t_dee316484c5f00 8,40,75
+clients/gui/scripts/support/layout-physics.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 383
+clients/gui/packages/harness-ui/src/conversation/markdown-blockquote/markdown-blockquote.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38,42
+clients/gui/packages/harness-ui/src/worktree/worktree-workspace/worktree-workspace.md
+  s_12962af839d372::t_bc291adb3f9661 29,33
+clients/gui/scripts/execution-trace-ui-smoke.mjs
+  s_12962af839d372::t_b68d70ea7856c1 18
+clients/gui/packages/harness-ui/src/conversation/native-content/native-content.md
+  s_12962af839d372::t_bc291adb3f9661 29,37,39
+clients/gui/packages/harness-ui/src/worktree/worktree-status/worktree-status.md
+  s_12962af839d372::t_bc291adb3f9661 31,36,39,41
+clients/gui/design-system/inventory.md
+  s_12962af839d372::t_451a6b6cb7d91c 13-33,35-36,41,44,47,49-99
+clients/gui/packages/harness-ui/src/workbench/side-pane-frame/side-pane-frame.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38,42
+clients/gui/packages/harness-ui/src/conversation/question-card/question-card.md
+  s_12962af839d372::t_bc291adb3f9661 26
+clients/gui/scripts/support/platform-paths.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 5
+clients/gui/renderer/src/BugReportDialog.tsx
+  s_12962af839d372::t_dee316484c5f00 20,349,353
+clients/gui/packages/harness-ui/src/conversation/markdown-surface/markdown-surface.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38
+clients/gui/scripts/design-system-rules.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 181
+clients/gui/packages/ui-web/src/components/action-button/action-button.tsx
+  s_12962af839d372::t_65e58e6f21d128 38,41
+clients/gui/packages/harness-ui/src/conversation/message-attachments/message-attachments.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38
+clients/gui/renderer/src/design-system/conversation-system.css
+  s_12962af839d372::t_dee316484c5f00 168
+clients/gui/renderer/src/settings/plugin-center/PluginSourceDialogs.tsx
+  s_12962af839d372::t_dee316484c5f00 5,139,161
+clients/gui/renderer/src/settings/MobileSettings.tsx
+  s_12962af839d372::t_dee316484c5f00 11,630,632
+clients/gui/packages/harness-ui/src/conversation/image-disclosure/image-disclosure.md
+  s_12962af839d372::t_bc291adb3f9661 21,25,29
+clients/gui/design-system/worktrees.md
+  s_12962af839d372::t_451a6b6cb7d91c 37,41,45,49,53,57,61,65,69
+clients/gui/packages/ui-web/src/components/feedback-notice/feedback-notice.tsx
+  s_12962af839d372::t_c428f876a3977a 70-72
+  s_12962af839d372::t_65e58e6f21d128 59,61,75,80,86,97,102
+clients/gui/packages/ui-web/src/components/kbd/kbd.md
+  s_12962af839d372::t_bc291adb3f9661 26
+tests/guides/web.md
+  s_12962af839d372::t_451a6b6cb7d91c 9
+design/patterns/inspect-and-return.md
+  s_12962af839d372::t_451a6b6cb7d91c 13
+scripts/tests/test_architecture_journeys.py
+  s_12962af839d372::t_b68d70ea7856c1 109
+clients/gui/packages/harness-ui/src/workbench/bots-workspace/bots-workspace.css
+  s_12962af839d372::t_21cb74372a1608 1
+clients/gui/renderer/src/WorkgroupPlanEditor.tsx
+  s_12962af839d372::t_dee316484c5f00 14,337,491
+clients/gui/packages/harness-ui/src/conversation/thread-summary-panel/thread-summary-panel.md
+  s_12962af839d372::t_bc291adb3f9661 26,30
+clients/gui/design-system/templates/interaction-brief.json
+  s_12962af839d372::t_dee316484c5f00 15
+  s_12962af839d372::t_7f2edd2b7e5345 5-6,17-18,28-29,31-32,42
+design/spec/README.md
+  s_12962af839d372::t_451a6b6cb7d91c 25
+clients/gui/packages/harness-ui/src/workbench/task-title-overflow/task-title-overflow.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38,42
+clients/gui/renderer/src/BrowserAnnotationAttachments.tsx
+  s_12962af839d372::t_dee316484c5f00 24,162,165
+clients/gui/scripts/restyle-lint.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 1,125
+clients/gui/scripts/design-system-maturity.test.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 17,23,27,31,51
+  s_12962af839d372::t_be5fb45208447a 20,22,26,35,39,43,47,53-55
+  s_12962af839d372::t_0de07cc83e4576 56-61
+clients/gui/specs/D3-semantic-tokens-and-literal-debt.md
+  s_12962af839d372::t_21cb74372a1608 5-6,41,80
+clients/gui/packages/harness-ui/src/conversation/command-details/command-details.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38,42
+clients/gui/renderer/src/settings/MobileAdvancedNetwork.tsx
+  s_12962af839d372::t_dee316484c5f00 6
+  s_12962af839d372::t_e4795479ba6620 286-307,310-314,316-335,337-339,341,343-381,384-391,393-407,409-410,413-414,418,420-465,467-472,474-476,478-480,483-514,516-534,536,538-541,545-546,550,553-589,591-595,599-600,602,606,609-766,768-805
+clients/gui/packages/harness-ui/src/settings/settings-dialog/settings-dialog.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38
+clients/gui/packages/ui-web/src/components/select/select.md
+  s_12962af839d372::t_bc291adb3f9661 43-45
+  s_12962af839d372::t_855c60f8897772 46
+docs/design/architecture.md
+  s_12962af839d372::t_21cb74372a1608 178
+clients/gui/oxlint-plugin-areal/rules/no-raw-disclosure.ts
+  s_12962af839d372::t_451a6b6cb7d91c 5
+  s_12962af839d372::t_68b25fd6f64393 20,28
+clients/gui/vite.config.mts
+  s_12962af839d372::t_451a6b6cb7d91c 9,74-78,83-86,89,92,98,162-166,169,185,188,202
+  s_12962af839d372::t_dee316484c5f00 69
+  s_12962af839d372::t_5118e49e57ef89 186-187,193,200-201,203,249,252-253,255,259,263,267,271,278,369,398
+scripts/tests/test_ci_contracts.py
+  s_12962af839d372::t_b68d70ea7856c1 2625,2683-2686,3969
+clients/gui/packages/harness-ui/src/conversation/collapsible-text/collapsible-text.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38,42,49-50
+clients/gui/packages/ui-web/skills/areal-ui-guide/SKILL.md
+  s_12962af839d372::t_bc291adb3f9661 1-12,14-85,87-107
+  s_12962af839d372::t_65e58e6f21d128 13,86
+clients/gui/design-system/surfaces/relay-service.json
+  s_12962af839d372::t_dee316484c5f00 16
+clients/gui/packages/ui-web/src/components/command/variants.css
+  s_12962af839d372::t_65e58e6f21d128 4,7,10,16,22,31,37,46,49,52,55,58
+clients/gui/package.json
+  s_12962af839d372::t_451a6b6cb7d91c 22,140,158,221-223
+clients/gui/design-system/surfaces/plugin-resources.json
+  s_12962af839d372::t_dee316484c5f00 14,16
+clients/gui/renderer/src/design-system/main.tsx
+  s_12962af839d372::t_dee316484c5f00 33,484,486
+clients/gui/renderer/src/settings/CoreCapabilitiesSettings.tsx
+  s_12962af839d372::t_dee316484c5f00 7,250
+  s_12962af839d372::t_8198d8621b2fd4 251,292
+clients/gui/packages/ui-web/src/components/input-group/input-group.tsx
+  s_12962af839d372::t_65e58e6f21d128 24,101,120
+clients/gui/scripts/package.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 223
+  s_12962af839d372::t_f39934a45919fc 224-226
+clients/gui/AGENTS.md
+  s_12962af839d372::t_451a6b6cb7d91c 3
+clients/gui/packages/harness-ui/src/settings/settings-select/settings-select.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38,42
+clients/gui/packages/ui-web/src/components/radio-group/variants.css
+  s_12962af839d372::t_65e58e6f21d128 4,7,10
+clients/gui/packages/harness-ui/src/conversation/composer-request-stack/composer-request-stack.md
+  s_12962af839d372::t_bc291adb3f9661 22
+clients/gui/packages/harness-ui/src/conversation/worked-for-divider/worked-for-divider.md
+  s_12962af839d372::t_bc291adb3f9661 22
+clients/gui/scripts/design-system-audit.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 59-60,101,107,125,159,184
+  s_12962af839d372::t_68b25fd6f64393 90,160-162
+clients/gui/renderer/src/settings/BetaUpdateSetting.tsx
+  s_12962af839d372::t_dee316484c5f00 6,48,68
+clients/gui/renderer/src/settings/MobileDevices.tsx
+  s_12962af839d372::t_6a9c28f7a8839a 192-230
+  s_12962af839d372::t_dee316484c5f00 16
+  s_12962af839d372::t_72d55ff11537b4 231-233
+clients/gui/renderer/src/task-center/RunHistory.tsx
+  s_12962af839d372::t_dee316484c5f00 15,214,216
+docs/development/t3code-borrowing-spec.en.md
+  s_12962af839d372::t_21cb74372a1608 142
+clients/gui/scripts/design-health-report.test.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 12
+clients/gui/packages/ui-web/src/components/control-hint-tooltip/control-hint-tooltip.tsx
+  s_12962af839d372::t_65e58e6f21d128 54-55,74,77,91,96,105,116,118,126
+clients/gui/packages/harness-ui/src/settings/settings-group-card/settings-group-card.md
+  s_12962af839d372::t_bc291adb3f9661 25,29
+clients/gui/packages/harness-ui/src/worktree/worktree-picker/worktree-picker.md
+  s_12962af839d372::t_bc291adb3f9661 25,46,48-49,55,60
+clients/gui/renderer/src/UnknownToolInspection.tsx
+  s_12962af839d372::t_dee316484c5f00 16,133-134,164,168
+  s_12962af839d372::t_742e4e73f15fa1 169
+clients/gui/specs/D1-ui-entry-points.md
+  s_12962af839d372::t_21cb74372a1608 5-6,28,41
+clients/gui/renderer/src/UserFeedback.tsx
+  s_12962af839d372::t_dee316484c5f00 13
+  s_12962af839d372::t_6a9c28f7a8839a 589-614
+  s_12962af839d372::t_629c0f86ead46e 615-618
+clients/gui/design-system/content-system.md
+  s_12962af839d372::t_451a6b6cb7d91c 50,54
+clients/gui/renderer/src/settings/ChatGPTSubscription.tsx
+  s_12962af839d372::t_dee316484c5f00 6,242
+  s_12962af839d372::t_56de3b1789d182 243-245,255
+clients/gui/renderer/src/SentUserMessage.tsx
+  s_12962af839d372::t_dee316484c5f00 13,53-55
+  s_12962af839d372::t_73a21f9f580ee2 56,58
+docs/development/t3code-borrowing-spec.md
+  s_12962af839d372::t_21cb74372a1608 142
+clients/gui/packages/ui-web/src/components/confirm-dialog/confirm-dialog.md
+  s_12962af839d372::t_bc291adb3f9661 26
+clients/gui/renderer/src/design-system/package-controls-examples.tsx
+  s_12962af839d372::t_8d0afb2f7b1d10 160,199,539
+design/archive/gui/component-migration.md
+  s_12962af839d372::t_93c08eb7e8873c 33
+clients/gui/packages/harness-ui/src/settings/shortcut-capture/shortcut-capture.md
+  s_12962af839d372::t_bc291adb3f9661 22
+clients/gui/packages/ui-web/src/components/tabs/tabs.tsx
+  s_12962af839d372::t_65e58e6f21d128 67-70
+clients/gui/packages/harness-ui/src/conversation/attachment-card/attachment-card.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38
+clients/gui/design-system/layout-roles-baseline.json
+  s_12962af839d372::t_451a6b6cb7d91c 3,9,15,21,27,33,39,45,51,57,63,69,75,81,87
+clients/gui/scripts/design-health-report.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 2,52,54,76,93,131
+  s_12962af839d372::t_dee316484c5f00 81
+  s_12962af839d372::t_dbf8a31e81517a 77-80,82-92,133,140,145
+docs/development/ios-remote-v1-spec.md
+  s_12962af839d372::t_21cb74372a1608 289
+clients/gui/packages/ui-web/src/components/dialog/dialog.md
+  s_12962af839d372::t_bc291adb3f9661 11
+docs/README.md
+  s_12962af839d372::t_21cb74372a1608 29
+clients/gui/renderer/src/ConversationContentView.tsx
+  s_12962af839d372::t_dee316484c5f00 5
+  s_12962af839d372::t_6a9c28f7a8839a 38-43
+  s_12962af839d372::t_97af6e728eec90 44-46
+clients/gui/scripts/design-verified.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 84
+  s_12962af839d372::t_ad3b55c33d88de 85-86
+clients/gui/packages/harness-ui/src/workbench/workbench-shell/workbench-shell.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38
+clients/gui/renderer/src/user-feedback.css
+  s_12962af839d372::t_855c60f8897772 150
+clients/gui/packages/harness-ui/src/settings/settings-search-input/settings-search-input.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38,42
+DESIGN.md
+  s_12962af839d372::t_451a6b6cb7d91c 62,79,85,107-110,149
+clients/gui/packages/ui-web/src/components/tooltip/tooltip.tsx
+  s_12962af839d372::t_65e58e6f21d128 164-165
+clients/gui/scripts/design-system-documents.mjs
+  s_12962af839d372::t_9457e1d99558d6 11-13,36,39-40,45,57-60,110-119,124,162,166
+  s_12962af839d372::t_3d89d04cb59aed 10,25-35,61,69,77
+  s_12962af839d372::t_be5fb45208447a 6,17-19,21-24,49-53,64-68,73-76,79-85,91-100,121,149-151,161,163-164,168,173-175,185-187
+  s_12962af839d372::t_ae2a78b135c6be 169-172
+clients/gui/packages/ui-web/src/components/checkbox/checkbox.tsx
+  s_12962af839d372::t_65e58e6f21d128 19,22-23,25,27
+clients/gui/packages/ui-web/experimental-allowlist.json
+  s_12962af839d372::t_bc291adb3f9661 1
+clients/gui/renderer/src/app-shell/SidePaneTabTrigger.tsx
+  s_12962af839d372::t_1ebe94d2b7c28b 122,128
+clients/gui/packages/harness-ui/src/conversation/task-context/task-context.md
+  s_12962af839d372::t_bc291adb3f9661 25,33,37-38,46
+clients/gui/oxlint-plugin-areal/rules/no-raw-resize-observer.ts
+  s_12962af839d372::t_451a6b6cb7d91c 29
+clients/gui/renderer/src/ContextPane.tsx
+  s_12962af839d372::t_dee316484c5f00 7,179,181,190-192
+  s_12962af839d372::t_3d14b14a0e6788 193-194,196
+clients/gui/packages/ui-web/src/components/input-group/variants.css
+  s_12962af839d372::t_65e58e6f21d128 4,34,40
+  s_12962af839d372::t_93c08eb7e8873c 2
+docs/design/gui-verification-architecture.en.md
+  s_12962af839d372::t_21cb74372a1608 23
+clients/gui/design-system/README.md
+  s_12962af839d372::t_451a6b6cb7d91c 3,5,42
+clients/gui/packages/ui-web/src/components/empty-state/empty-state.md
+  s_12962af839d372::t_bc291adb3f9661 26
+scripts/ci-scope.py
+  s_12962af839d372::t_b68d70ea7856c1 413-416,1195,1354
+clients/gui/packages/ui-web/src/components/dialog/dialog.test.tsx
+  s_12962af839d372::t_dee316484c5f00 34
+clients/gui/packages/ui-web/src/components/dialog/dialog.tsx
+  s_12962af839d372::t_dee316484c5f00 89
+  s_12962af839d372::t_565b6fe55a9faf 90
+clients/gui/scripts/ui-guardrails-lint.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 1,4-5,23,27-29,35,62,72,84,101-111,139-142
+  s_12962af839d372::t_2fabb806b1d8f8 143-149,218,236-257,313
+clients/gui/packages/ui-web/src/components/popover/variants.css
+  s_12962af839d372::t_65e58e6f21d128 7,10,13,16,28
+clients/gui/scripts/theme-evidence.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 8,16-17,19,75
+clients/gui/renderer/src/BrowserVerificationCard.tsx
+  s_12962af839d372::t_dee316484c5f00 7
+  s_12962af839d372::t_6a9c28f7a8839a 101-102
+  s_12962af839d372::t_b893d419e7d3e1 103-110,112,114-120,122,124-141,143-181,183-184,186-188
+clients/gui/renderer/src/settings/plugin-center/PluginManagement.tsx
+  s_12962af839d372::t_dee316484c5f00 3
+  s_12962af839d372::t_6a9c28f7a8839a 79-134,136-137,139-145,147-148
+  s_12962af839d372::t_9d4381de0a91bc 149,151-159
+clients/gui/packages/harness-ui/src/conversation/markdown-list/markdown-list.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38,42
+clients/gui/packages/harness-ui/src/conversation/composer-surface/composer-surface.md
+  s_12962af839d372::t_bc291adb3f9661 25,29,37,41,51
+clients/gui/packages/harness-ui/package.json
+  s_12962af839d372::t_bc291adb3f9661 49-50
+clients/gui/packages/ui-web/src/components/select/select.tsx
+  s_12962af839d372::t_65e58e6f21d128 31,113,155-156,158
+  s_12962af839d372::t_c428f876a3977a 121-123
+clients/gui/renderer/src/settings/RelayServicePanel.tsx
+  s_12962af839d372::t_dee316484c5f00 5,41,78,112,131,201-202,205,207,226,230
+clients/gui/design-system/automation.md
+  s_12962af839d372::t_451a6b6cb7d91c 56,70
+  s_12962af839d372::t_dee316484c5f00 64
+clients/gui/packages/ui-web/src/components/tooltip/variants.css
+  s_12962af839d372::t_65e58e6f21d128 7,10
+clients/gui/oxlint-plugin-areal/rules/no-restyle.ts
+  s_12962af839d372::t_451a6b6cb7d91c 6-7
+  s_12962af839d372::t_ae7409d15ec9ff 8-10,12,63,67,88,99
+clients/gui/scripts/support/manifest-requirements.mts
+  s_12962af839d372::t_451a6b6cb7d91c 6
+docs/development/testing.md
+  s_12962af839d372::t_21cb74372a1608 501,701
+clients/gui/scripts/design-system-library.mjs
+  s_12962af839d372::t_bc291adb3f9661 2,10,12-14
+  s_12962af839d372::t_6db9c4c9180517 15-18,315,431
+clients/gui/renderer/src/AgentsPane.tsx
+  s_12962af839d372::t_dee316484c5f00 20,535,682
+clients/gui/design-system/rule-registry.json
+  s_12962af839d372::t_451a6b6cb7d91c 4-5,229,237,245,840-841,843,848,855,861-862,864,868-869,871,876,883,890,897,904,911,918,925,932,939,946,953,955-956,961,968,975,982,989,996,1004,1011,1018,1020,1025,1032,1034-1035,1040,1047,1054,1062,1070,1078,1086,1094,1101,1108,1115,1122,1124-1125,1130,1132-1133,1138,1145,1147-1148,1153,1155-1156,1161,1163-1164,1169,1171-1172,1177,1184,1186-1187,1192,1194-1195,1200,1202-1203,1208,1210-1211,1216,1223,1230,1232-1233,1238,1245,1247-1248,1253,1255-1256,1261,1263-1264,1269,1271-1272,1277,1279-1280,1285,1292,1294-1295,1299-1300,1302-1303,1308,1310-1311,1316,1323,1325-1326,1331,1338,1340-1341,1346,1348-1349,1354,1356-1357,1362,1364-1365,1370,1372-1373,1378,1385,1392,1394-1395,1400,1402-1403,1408,1415,1417-1418,1423,1430,1437,1444,1446,1451,1453-1454,1459,1461-1462,1467,1469-1470,1475,1477-1478,1483,1485-1486,1491,1498,1505,1512,1514-1515,1520,1522-1523,1528,1530-1531,1536,1543,1545-1546,1551,1553-1554,1559,1566,1568-1569,1574,1576-1577,1582,1584-1585,1590,1597,1599-1600,1605,1612,1614-1615,1620,1627,1634,1641,1643-1644,1649,1651-1652,1657,1659-1660,1665,1667-1668,1673,1675-1676,1681,1683-1684,1689,1691-1692,1697,1699-1700,1705,1895,1897-1898,1903,1905-1906,1911,1913-1914,1919,1921-1922,1927,1935,2012,2626,2634,2642,2650,2658,2666,2706,2721,2735,2738,2851,2859,2867,2875,2882,2884-2885,2890,2892-2893,2898,2905,2907-2908,2913,2920,2922-2923,2928,2935,2937-2938,2943,2950,2952-2953,2958,2965,2967-2968,2973,2980,2982-2983,2988,2995,2997-2998,3003,3010,3012-3013,3018,3025,3027-3028,3033,3040,3042-3043,3048,3055,3057-3058,3063,3065,3070,3072-3073
+  s_12962af839d372::t_c428f876a3977a 1929,2105,2108
+  s_12962af839d372::t_dee316484c5f00 1970-1971,1973,1977-1978
+  s_12962af839d372::t_11f7ef456bba8c 60,63,67,70,1443,1930,1937-1938,1945,1952,1959,1963,1966,1980,2015,2185,2189,2192,2689,2692
+clients/gui/renderer/src/ComposerCompactionAndReconcile.test.tsx
+  s_12962af839d372::t_dee316484c5f00 129-130
+clients/gui/renderer/src/settings/plugin-center/PluginTechnicalDetails.tsx
+  s_12962af839d372::t_dee316484c5f00 4
+  s_12962af839d372::t_6a9c28f7a8839a 34-35
+  s_12962af839d372::t_def4c8ccf67ce5 36-40,42-50,52-53,58-92,95,97-98,102-162,164-168,171,173-175
+docs/development/testing.en.md
+  s_12962af839d372::t_21cb74372a1608 483,683
+docs/development/gui-dual-track-evolution.en.md
+  s_12962af839d372::t_21cb74372a1608 13,54
+design/archive/content/markdown-reuse-review.md
+  s_12962af839d372::t_93c08eb7e8873c 19,21-22
+docs/development/ios-remote-v1-spec.en.md
+  s_12962af839d372::t_21cb74372a1608 289
+clients/gui/packages/harness-ui/src/conversation/markdown-table/markdown-table.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38,42
+clients/gui/packages/harness-ui/src/conversation/decision-card/decision-card.md
+  s_12962af839d372::t_bc291adb3f9661 26,34,38
+clients/gui/scripts/verify-public.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 17-18
+clients/gui/renderer/src/settings/ModelSettings.tsx
+  s_12962af839d372::t_dee316484c5f00 29,1242
+  s_12962af839d372::t_f872b3de5f1fe1 1243,1266
+clients/gui/packages/ui-web/src/components/textarea/textarea.tsx
+  s_12962af839d372::t_65e58e6f21d128 22-23
+clients/gui/renderer/src/styles.css
+  s_12962af839d372::t_21cb74372a1608 514-518,520-523,525-527,529-536,540
+  s_12962af839d372::t_9af88225a7e41f 538-539
+clients/gui/scripts/resize-observer-smoke.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 11
+clients/gui/design-system/registry.json
+  s_12962af839d372::t_dee316484c5f00 901-902,912
+  s_12962af839d372::t_451a6b6cb7d91c 7-10,81,83,87,89,93,95,99,101,106,108,112,114,118,120,124,126,130,132,136,138,142,144,148,150,154,156,160,162,166,168,172,174,177-178,180,183-184,186,190,192,195-198,202,204,213,215,219,221,245,247,261,263,277,279,288,290,294-295,300,302,306,308,312,314,318,320,324,326,330,332,336,338,342,344,348,350,354,356,360,362,366,368,372,374,378,380,384,386,390,392,396,398,402,404,408,410,414,416,420,422,426,428,432,434,438,440,444,446,450,452,456,458,462,464,468,470,474,476,480,482,486,488,492,494,498,500,504,506,510,512,516,518,522,524,528,530,534,536,540,542,546,548,552,554,558,560,564,566,570,572,576,578,582,584,588,590,609,612-613,636,673,683,693,710,724-725,811,819,827,838,846,1273-1274,1282,1284,1293,1295,1304,1313,1322,1341,1343,1352,1354,1363
+  s_12962af839d372::t_213ae96456774c 847,913,996,1005,1013,1021,1029,1037,1045,1053,1069,1077,1085,1093,1105,1116,1124,1133,1141,1149,1157,1166,1175,1184,1192,1200,1208,1216,1225,1233,1241,1249,1257,1265,1364-1366,1374-1375,1383,1385,1394-1397,1405,1413,1421,1429,1437,1445,1453,1461,1469,1477,1485,1556,1564,1603
+clients/gui/packages/ui-web/src/components/checkbox/variants.css
+  s_12962af839d372::t_65e58e6f21d128 4,7,10,13
+clients/gui/renderer/src/GitPaneStatusView.tsx
+  s_12962af839d372::t_dee316484c5f00 6
+  s_12962af839d372::t_6a9c28f7a8839a 35-42
+  s_12962af839d372::t_28fb6414de985e 43-45
+clients/gui/renderer/src/SavedPermissionsPane.tsx
+  s_12962af839d372::t_6a9c28f7a8839a 172-182,187-193,195-200
+  s_12962af839d372::t_dee316484c5f00 13
+  s_12962af839d372::t_62ca650b898d72 201-207
+clients/gui/packages/ui-tokens/src/theme-defaults.ts
+  s_12962af839d372::t_e4795479ba6620 1
+clients/gui/packages/ui-web/src/components/segmented-control/segmented-control.css
+  s_12962af839d372::t_93c08eb7e8873c 8,21,43,50,55,62
+clients/gui/packages/ui-web/src/components/feedback-notice/variants.css
+  s_12962af839d372::t_65e58e6f21d128 4,7,10,16,19,22,25,28
+clients/gui/renderer/src/ProfileDetails.tsx
+  s_12962af839d372::t_6a9c28f7a8839a 20,48
+  s_12962af839d372::t_dee316484c5f00 2,45-47
+  s_12962af839d372::t_591ee7520bd7b4 21-44,49-51
+clients/gui/packages/ui-web/src/components/feedback-notice/feedback-notice.md
+  s_12962af839d372::t_855c60f8897772 46
+  s_12962af839d372::t_bc291adb3f9661 43-45
+clients/gui/packages/ui-web/src/components/disclosure/disclosure.md
+  s_12962af839d372::t_bc291adb3f9661 10,18-20
+clients/gui/packages/harness-ui/src/workbench/resource-controls/resource-controls.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38,42
+clients/gui/packages/harness-ui/src/workbench/settings-navigation/settings-navigation.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38,42
+clients/gui/renderer/src/settings/plugin-center/PluginCatalogFeedback.tsx
+  s_12962af839d372::t_dee316484c5f00 5,125,156
+  s_12962af839d372::t_6a9c28f7a8839a 127-128,130-154
+  s_12962af839d372::t_6f80ee3520b4b4 126,155,157-160,162
+design/foundations/tokens.md
+  s_12962af839d372::t_451a6b6cb7d91c 3,9,11,13,20,34
+clients/gui/design-system/base-evidence.md
+  s_12962af839d372::t_451a6b6cb7d91c 3
+clients/gui/design-system/literal-baseline.json
+  s_12962af839d372::t_451a6b6cb7d91c 338,345,352,359,366
+clients/gui/renderer/src/settings/plugin-center/PluginDetailPage.test.tsx
+  s_12962af839d372::t_dee316484c5f00 31-34
+  s_12962af839d372::t_dd299beb10709e 35-37,39
+clients/gui/packages/ui-web/src/components/progress/progress.tsx
+  s_12962af839d372::t_65e58e6f21d128 12
+clients/gui/packages/harness-ui/src/components/code-viewer/code-viewer.md
+  s_12962af839d372::t_bc291adb3f9661 6,26,30,34,38
+clients/gui/renderer/src/settings/PluginConfiguration.tsx
+  s_12962af839d372::t_6a9c28f7a8839a 206-211
+  s_12962af839d372::t_dee316484c5f00 9
+  s_12962af839d372::t_c8c3a85a0ea134 212-214,233-238,240,242-249,251-278
+clients/gui/packages/harness-ui/src/workbench/popover-sidebar/popover-sidebar.md
+  s_12962af839d372::t_bc291adb3f9661 22
+design/components/README.md
+  s_12962af839d372::t_451a6b6cb7d91c 9,14,18
+clients/gui/scripts/design-system-catalog.test.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 31-35,250
+  s_12962af839d372::t_19d64a017392e8 251-252
+clients/gui/renderer/src/ApprovalRequest.tsx
+  s_12962af839d372::t_6a9c28f7a8839a 426-434
+  s_12962af839d372::t_dee316484c5f00 18,396,400
+  s_12962af839d372::t_5156fa01e9a027 435-436
+clients/gui/renderer/src/CommandDetails.tsx
+  s_12962af839d372::t_6a9c28f7a8839a 95-97
+  s_12962af839d372::t_dee316484c5f00 8
+  s_12962af839d372::t_8072bcc22afecb 98-99
+clients/gui/renderer/src/settings/PluginTemplateActions.tsx
+  s_12962af839d372::t_dee316484c5f00 10
+  s_12962af839d372::t_6a9c28f7a8839a 55-114,146
+  s_12962af839d372::t_3784c3b3f8da3e 115-129,132-139,142,144-145,147-148
+clients/gui/specs/D5-design-rule-consolidation.md
+  s_12962af839d372::t_21cb74372a1608 8,29
+clients/gui/renderer/src/design-system/UiLibraryPreview.tsx
+  s_12962af839d372::t_bc291adb3f9661 2,73
+  s_12962af839d372::t_780aace08c2bd9 74-79
+clients/gui/renderer/src/settings/SettingsPageParts.md
+  s_12962af839d372::t_dee316484c5f00 7,11,15,19,27,29,31
+clients/gui/scripts/journey-manifest.json
+  s_12962af839d372::t_b68d70ea7856c1 217-219,224-225,245-246,258-263,291-294
+  s_12962af839d372::t_ea6052a7f57426 295-299,312
+docs/README.en.md
+  s_12962af839d372::t_21cb74372a1608 29
+clients/gui/renderer/src/settings/DesktopEnvironmentSettings.tsx
+  s_12962af839d372::t_dee316484c5f00 158,238
+clients/gui/packages/ui-web/src/components/select/variants.css
+  s_12962af839d372::t_8d0afb2f7b1d10 47-48
+  s_12962af839d372::t_65e58e6f21d128 28,43,50,59,62,65
+clients/gui/renderer/src/messages/renderTurnItem.tsx
+  s_12962af839d372::t_dee316484c5f00 21
+  s_12962af839d372::t_6a9c28f7a8839a 218-225
+  s_12962af839d372::t_343762cc0bd223 226-228
+clients/gui/packages/harness-ui/src/settings/settings-row/settings-row.md
+  s_12962af839d372::t_bc291adb3f9661 21,25
+clients/gui/design-system/patterns.md
+  s_12962af839d372::t_451a6b6cb7d91c 28,32,36,40,44,52
+clients/gui/renderer/src/settings/PluginConnectionPanel.tsx
+  s_12962af839d372::t_dee316484c5f00 7,500-502
+  s_12962af839d372::t_4e21ed20411a30 503,505,521-529
+clients/gui/scripts/verify-i18n.mjs
+  s_12962af839d372::t_b68d70ea7856c1 351-352
+  s_12962af839d372::t_29ab03b5b14c45 353-354,359-362
+docs/development/gui-dual-track-evolution.md
+  s_12962af839d372::t_21cb74372a1608 13,54
+clients/gui/design-system/exercises/settings-contrast.md
+  s_12962af839d372::t_451a6b6cb7d91c 3
+clients/gui/renderer/src/TurnHookStats.tsx
+  s_12962af839d372::t_dee316484c5f00 15
+  s_12962af839d372::t_6a9c28f7a8839a 89-98
+  s_12962af839d372::t_ecd1c51f4704c2 99-101
+scripts/ci-preflight.py
+  s_12962af839d372::t_b68d70ea7856c1 34-37,756-761
+clients/gui/scripts/navigation-cache-ui-smoke.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 39
+clients/gui/packages/ui-web/src/components/sheet/sheet.md
+  s_12962af839d372::t_bc291adb3f9661 18,26
+clients/gui/packages/ui-web/README.en.md
+  s_12962af839d372::t_bc291adb3f9661 1-4,6-13,15-19,21-29,31-74
+  s_12962af839d372::t_e4795479ba6620 14
+  s_12962af839d372::t_21cb74372a1608 5,20,30
+clients/gui/packages/ui-web/README.md
+  s_12962af839d372::t_21cb74372a1608 5,20,28,46,48
+  s_12962af839d372::t_e4795479ba6620 14
+  s_12962af839d372::t_bc291adb3f9661 1-4,6-13,15-19,21-27,29-45,47,49-70
+clients/gui/health-baseline.json
+  s_12962af839d372::t_451a6b6cb7d91c 57,295,299,302,304-305,311-312,314,316,322-363,365-378,380-407,603-606
+  s_12962af839d372::t_23472f1371b4e4 296-298,300-301,303,306-310,313,315,317-321,364,379
+clients/gui/packages/ui-web/skills/areal-ui-critique/SKILL.md
+  s_12962af839d372::t_bc291adb3f9661 1-97
+clients/gui/packages/ui-web/src/components/switch/switch.md
+  s_12962af839d372::t_bc291adb3f9661 39-41,43-45
+  s_12962af839d372::t_93c08eb7e8873c 42
+  s_12962af839d372::t_855c60f8897772 46
+clients/gui/packages/ui-web/src/components/action-button/variants.css
+  s_12962af839d372::t_65e58e6f21d128 4
+clients/gui/scripts/design-system-accessibility.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 172,376
+clients/gui/scripts/verify-public.test.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 38-39,44,50,56
+clients/gui/renderer/src/GitPane.tsx
+  s_12962af839d372::t_dee316484c5f00 77
+  s_12962af839d372::t_6a9c28f7a8839a 1200-1215
+  s_12962af839d372::t_abb7353b502a89 1216-1218
+clients/gui/packages/ui-web/src/components/popover/popover.tsx
+  s_12962af839d372::t_65e58e6f21d128 47,49,51-52,91
+clients/gui/renderer/src/design-system/DesignDocument.tsx
+  s_12962af839d372::t_bc291adb3f9661 7
+  s_12962af839d372::t_92a5ac8394c445 50-51
+clients/gui/renderer/src/settings/McpConfigEditor.tsx
+  s_12962af839d372::t_dee316484c5f00 4,122
+  s_12962af839d372::t_459eeb34cd013a 123-125,187
+scripts/check-transitional-baseline.json
+  s_12962af839d372::t_b68d70ea7856c1 11
+scripts/pre-review.py
+  s_12962af839d372::t_b68d70ea7856c1 240
+  s_12962af839d372::t_03153ea6d927db 241-248
+clients/gui/packages/ui-tokens/src/palette.ts
+  s_12962af839d372::t_e4795479ba6620 1
+clients/gui/packages/ui-web/src/components/progress/variants.css
+  s_12962af839d372::t_65e58e6f21d128 4
+clients/gui/scripts/verify-ui-tarballs.mjs
+  s_12962af839d372::t_ae2a78b135c6be 48-50,53-71,76-84,88-90,158-160,276-278
+  s_12962af839d372::t_78b6c4086008f9 1,8,101-102,104-113
+  s_12962af839d372::t_43767fb9cd098e 2-7,9-19,21-47,51-52,72-75,85-87,91-100,103,114-157,161-275,279-298
+  s_12962af839d372::t_fb89a65a20c517 20
+clients/gui/renderer/src/settings/PluginAuthConfiguration.tsx
+  s_12962af839d372::t_dee316484c5f00 6,131
+  s_12962af839d372::t_74e3c1c4ba5410 132,227
+clients/gui/scripts/popup-anchor-lint.test.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 75-76
+clients/gui/scripts/layers-lint.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 10,16,159,162,165
+  s_12962af839d372::t_7e9191cb268a8b 166-167,169-172
+clients/gui/renderer/src/features/code/ConfiguredCodeViewer.tsx
+  s_12962af839d372::t_be5fb45208447a 13,15
+clients/gui/packages/ui-web/src/components/slider/variants.css
+  s_12962af839d372::t_65e58e6f21d128 4,7,13,16
+clients/gui/scripts/layers-lint.test.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 40
+  s_12962af839d372::t_b754160958b8fb 41-43
+clients/gui/packages/harness-ui/src/worktree/worktree-directory/worktree-directory.md
+  s_12962af839d372::t_bc291adb3f9661 31
+clients/gui/packages/harness-ui/src/conversation/message-code-block/message-code-block.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38
+clients/gui/design-system/architecture.md
+  s_12962af839d372::t_451a6b6cb7d91c 18,20
+clients/gui/scripts/popup-anchor-lint.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 16
+  s_12962af839d372::t_85b8871332f3e3 17-22,242-244
+clients/gui/packages/harness-ui/src/workbench/task-list-item/task-list-item.md
+  s_12962af839d372::t_bc291adb3f9661 26,30,34,38,46,54
+docs/development/guardrails.en.md
+  s_12962af839d372::t_21cb74372a1608 21-22
+clients/gui/scripts/design-system-catalog.mjs
+  s_12962af839d372::t_451a6b6cb7d91c 50
+  s_12962af839d372::t_d34e80d6657edd 51-58,73-74,148-152,156-162,165-169,302-305,308
+design/archive/gui/conversation-design-research.md
+  s_12962af839d372::t_93c08eb7e8873c 17,24-28
+clients/gui/scripts/ui-assets.test.mjs
+  s_12962af839d372::t_bc291adb3f9661 1-235
+clients/gui/design-system/document-inventory.json
+  s_12962af839d372::t_8a550b2c4dbf27 59,61,196,199,202,207,210,213,218,223,228,233,238,243,248,253,258,263,268,273,278,283,288,293,298,303,308,313,318,323,328,333,338,343,348,353,358,363,368,373,378,383,388,393,398,403,408,413,418,423,428,433,438,443,448,453,458,463,468,473,478,483,488,493,498,503,508,513,518,523,528,533,538,543,548,553,558,563,568,573,578,583,981,986,991,996,1001,1006,1011,1016,1021,1026,1031,1036
+clients/gui/design-system/interactions.md
+  s_12962af839d372::t_17e5826057cded 23-24,28
+clients/gui/design-system/surfaces/decision-transfer.json
+  s_12962af839d372::t_82b7355f4a73ec 14-16,41-44
+clients/gui/design-system/surfaces/settings-controls.json
+  s_12962af839d372::t_5248c7cf95391a 14-16,46-49,59
+clients/gui/design-system/surfaces/settings-reflow.json
+  s_12962af839d372::t_94562c113f9be2 14-16,46-49
+clients/gui/design-system/surfaces/settings-stage1.json
+  s_12962af839d372::t_c9b14cc57b1044 14-16,46-49,66
+clients/gui/design-system/surfaces/worktree-picker.json
+  s_12962af839d372::t_80c8976b6160a6 8,14-15,60-63
+clients/gui/design-system/surfaces/worktree-settings.json
+  s_12962af839d372::t_349cd8100bbf01 8,14-16,81-84
+clients/gui/packages/ui-tokens/token-reference.md
+  s_12962af839d372::t_d7adc0f36fa747 80
+clients/gui/renderer/src/design-system/base-components.ts
+  s_12962af839d372::t_2dbdec4c5b63b4 5,18
+clients/gui/renderer/src/design-system/catalog.ts
+  s_12962af839d372::t_19c389ed5379d3 78,93,214,270,280-281,364,373,598,606,614,622,630,639,759-760
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "480a22b0a54a66e14a7c913dbc3e11bc46a581b2",
+  "prompts": {},
+  "sessions": {
+    "s_12962af839d372": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2844a-18e4-7fe0-b071-16c0fe89fc19",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1a8c952dacc5b9": 2,
+    "t_1ebe94d2b7c28b": 2,
+    "t_21cb74372a1608": 2,
+    "t_21cc2f8d3f8682": 2,
+    "t_3a5d2205ed5701": 3,
+    "t_3d89d04cb59aed": 3,
+    "t_43767fb9cd098e": 3,
+    "t_451a6b6cb7d91c": 2,
+    "t_65e58e6f21d128": 3,
+    "t_68b25fd6f64393": 3,
+    "t_6a9c28f7a8839a": 2,
+    "t_78b6c4086008f9": 2,
+    "t_855c60f8897772": 2,
+    "t_8d0afb2f7b1d10": 3,
+    "t_92a5ac8394c445": 3,
+    "t_93c08eb7e8873c": 3,
+    "t_9457e1d99558d6": 3,
+    "t_ae2a78b135c6be": 3,
+    "t_b68d70ea7856c1": 2,
+    "t_b8fac8d70facc8": 2,
+    "t_bc291adb3f9661": 2,
+    "t_be5fb45208447a": 3,
+    "t_c428f876a3977a": 3,
+    "t_dee316484c5f00": 2,
+    "t_e4795479ba6620": 3,
+    "t_fb89a65a20c517": 3
+  }
+}

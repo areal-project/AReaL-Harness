@@ -1,0 +1,111 @@
+clients/nsh/features/chat/composer/outgoing.ts
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 2,7,10,24-42,84-87,209-210
+clients/nsh/features/settings/pages/BrowserSessionPluginsPages.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 3,302-304
+clients/nsh/tests/RightPaneWorkbench.test.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 134,194,207,214-222,224-226,303-324
+  s_0eab3b1e077f32::t_444e35f2a388bb 325
+clients/nsh/app-shell/AppShell.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 7-8,266,624,771,858,868,1957,3065-3071,3561,3639,3650,3711-3723
+clients/nsh/features/chat/composer/draft.ts
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 4,292-294,310,334,417-419,423-431,433-467,470-478,531,565-566,608-613,621-622,626,635-655,684-689,703-704,733-734,869,946-948
+clients/nsh/ext/areal-nsh-native/browser-webkit/tests/SlotTests.m
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1-153
+clients/nsh/features/browser/BrowserWorkbench.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1-431
+clients/nsh/tests/SettingsSlice5AUI.test.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 70,75
+clients/client-ts/src/composer-session/creation-outbox.test.ts
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1-64
+clients/nsh/ext/areal-nsh-native/browser-webkit/Cargo.toml
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1-8
+clients/nsh/app-shell/BrowserSlot.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1-59
+clients/nsh/ext/areal-nsh-native/Cargo.toml
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 11
+scripts/tests/test_nsh_typecheck.py
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 136-142
+scripts/check-changed.py
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 441,444-445,456-500,649-698,708,735,746,760,764-785,954,957-958,1215-1223,1225-1226,1401-1403
+clients/nsh/tests/FirstMessage.test.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 127-398
+scripts/tests/test_git_hooks.py
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 11,500-585
+  s_0eab3b1e077f32::t_76b000e557eb3c 586
+clients/nsh/features/browser/pool.ts
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1-98
+clients/client-ts/src/composer-session/outbox.ts
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 153-218
+clients/nsh/tests/Browser.test.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1804-1834,1844,1850,1856,1858,1863,1865-1869
+clients/nsh/ext/areal-nsh-native/browser-webkit/build.rs
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1-13
+clients/nsh/ext/areal-nsh-native/src/browser_slot.rs
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1-152
+clients/nsh/patches/nsh-platform-macos-0.11.1.patch
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 40-117
+clients/nsh/tests/BrowserR1FixesProbe.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 774
+clients/nsh/tests/FirstMessageProbe.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 5-6,14-26,32-72,77-78,83-84,88-95,100,109,111,118-120,151-161,171,173-182
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 695,700,710-714,717-719,721-722,726-727,736,740,749-750,754-757
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 13,307-318
+  s_0eab3b1e077f32::t_58b2557992033b 319
+scripts/tests/test_check_changed.py
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 2160-2166,2180,2231-2376
+  s_0eab3b1e077f32::t_208399e2e8ecae 2377
+clients/nsh/tests/visual/ProdChatApp.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1-2,5-28
+  s_0eab3b1e077f32::t_013cc58fa65202 29
+clients/nsh/ext/areal-nsh-native/browser-webkit/tests/loopback.py
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1-53
+clients/nsh/ext/areal-nsh-native/browser-webkit/src/lib.rs
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1-11
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 162-164,168-175,270,279,285-295,297,304-309,314
+  s_0eab3b1e077f32::t_5abe4b6dddfe7d 260,355-358
+clients/nsh/features/browser/port.ts
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1-66
+clients/nsh/tests/SettingsSlice5A.test.ts
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 510,521-523
+clients/nsh/features/browser/address.ts
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 13-14,21-25,42
+clients/nsh/features/chat/ComposerQueueBar.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 363-366
+clients/nsh/tests/BrowserNative.test.ts
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1-106
+clients/nsh/types/generated/areal-nsh-native.d.ts
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 179-184
+clients/nsh/features/chat/ChatFeature.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 333-334,783,1831-1834,1844,1862-1863,1868-1869,1938-1943,2446-2448,2451,3690,3701
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 2,264,287-290,551-562,760,1228-1246,1454-1456,1458-1465,1467-1496
+clients/nsh/ext/areal-nsh-native/browser-webkit/src/Slot.m
+  s_0eab3b1e077f32::t_4f46e0b109ca5b 1-564
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_0eab3b1e077f32::t_bc3483934d568e 67-73,107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "dfa80eb1e0a2540302c30a3b3fcb9810cf176268",
+  "prompts": {},
+  "sessions": {
+    "s_0eab3b1e077f32": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "144c1e4f-433a-45b2-bc16-e4e9976f58ad",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_209293c959eb73": 1,
+    "t_33fe6a021886f2": 1,
+    "t_4f46e0b109ca5b": 1,
+    "t_5abe4b6dddfe7d": 1
+  }
+}

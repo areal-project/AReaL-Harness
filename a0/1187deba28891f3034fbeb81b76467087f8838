@@ -1,0 +1,29 @@
+clients/nsh/features/chat/ChatFeature.tsx
+  s_715ea5b39c78fe::t_8b8aabd2a93956 1908
+clients/nsh/features/chat/ComposerQueueBar.tsx
+  s_715ea5b39c78fe::t_490bebf48ef051 63-69,392-396,398-415,417
+clients/nsh/tests/ChatSettingsProbe.tsx
+  s_715ea5b39c78fe::t_8b8aabd2a93956 52-56
+clients/nsh/tests/ParityLoop2Probe.tsx
+  s_715ea5b39c78fe::t_b33efadf4870a7 154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a01187deba28891f3034fbeb81b76467087f8838",
+  "prompts": {},
+  "sessions": {
+    "s_715ea5b39c78fe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c492-85ea-7343-be5c-1c0fa64f56ec",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_490bebf48ef051": 1,
+    "t_8b8aabd2a93956": 1
+  }
+}

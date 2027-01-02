@@ -1,0 +1,35 @@
+clients/gui/packages/browser-automation/src/modeBBroker.ts
+  s_02f01afb13ec13::t_bcea24f6e09e86 29-30,146-165,167-178,185,190-211,220,243,268-307
+clients/gui/renderer/src/MessageActions.tsx
+  s_02f01afb13ec13::t_a6096c602fcd61 85
+clients/gui/renderer/src/host-auxiliary-reads.ts
+  s_02f01afb13ec13::t_f353f52713e0a9 5-14,63,75-82,91,95-106,108-111,117-118,123,126,130,139,141,146-149
+clients/gui/renderer/src/host-browser/RuntimePanel.tsx
+  s_02f01afb13ec13::t_7c05c3c7b0f403 7,12-15,23-24,30-38,49-51,53-55,60-65,84-91,93-96,99-106,108-116,135,142-168,184-207,216,222,224-238,306
+clients/gui/renderer/src/messages/renderTranscriptTurn.tsx
+  s_02f01afb13ec13::t_62c778bcc8dd2d 560
+clients/gui/renderer/src/user-feedback.css
+  s_02f01afb13ec13::t_ad4ca6e378aa9c 13-32
+clients/gui/renderer/test-fixtures/conversation-reading.tsx
+  s_02f01afb13ec13::t_c7da072315017f 329-331,344-345,357-362,373,400-425,670,716-717
+clients/gui/scripts/browser-worker.test.mjs
+  s_02f01afb13ec13::t_925136aaa71279 302-370
+clients/gui/scripts/reading-layout.test.mjs
+  s_02f01afb13ec13::t_1cfeebc0ecb8bf 345-514
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c8f65c572dc373726e1f6be857d283cd50b392ce",
+  "prompts": {},
+  "sessions": {
+    "s_02f01afb13ec13": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27cfd-d4bd-7ee2-a175-4238e43a544e",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

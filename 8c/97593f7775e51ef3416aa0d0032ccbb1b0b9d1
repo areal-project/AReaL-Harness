@@ -1,0 +1,323 @@
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_54b6c76c0e1fe6::t_bab831d7ab3fde 1873-1874,2397
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 1377,1399,1861,1877,2391
+  s_54b6c76c0e1fe6::t_89d6719a06f741 129
+core/host/src/browser_service/control.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 33
+core/host/src/subscription/transport.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 206,212,236,243
+core/host/src/manage_service.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 646,662,710
+core/host/src/alias_route_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 16
+clients/gui/scripts/support/journey-fixture.mjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 147
+docs/development/testing.md
+  s_54b6c76c0e1fe6::t_328a8c4d38d338 610,614
+core/host/src/model_application.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 132,148,157,180,208,316,321,323
+core/host/src/trajectory.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 140,143,156,207,620-621,626-627,630,633,636,661,677
+core/host/src/schedule_cutover.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 27
+clients/gui/scripts/trajectory-config-smoke.mjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 15,104
+core/host/src/credential_io.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 896-898
+core/host/src/workbench_route_receipt_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 21,26,28
+core/host/src/provider_probe.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 115,118,128,132,139,148,154
+core/host/src/workbench_route_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 98,109,267,362,375-376,378,723,727,738,741,745,795,798,803,854,858,869,872,876,896,924,940,958,964,968,1117,1164,1183,1185,1187,1231,1269,1434,1447,1457,1469,1486,1512,1528,1540,1551,1571,1593,1626,1632,1688,1732,1754,1781,1856,1867,1883,1886-1887,1890,1991,2430,2442-2443,2476,2589,2730,3235,3246,3248,3250,3257,3268,3292,3312,3328,3332-3333,3337,3342,3357,3466,4063,4095,5028,5306,5311,5770,5777,5782,5828,5870,5880,5883,5895
+  s_54b6c76c0e1fe6::t_93d111f910fc8b 103-107
+  s_54b6c76c0e1fe6::t_221620c3d3066a 2
+clients/gui/packages/client/package.json
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 22-24
+clients/gui/scripts/packaging-dependencies.test.cjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 26
+core/host/src/schedules.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 164,168,282,286,418-420,593,611,622,633,636,643
+  s_4ffc3c27123e3e::t_77cb5591b310f7 600-610
+core/host/src/workbench_utility.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 57-58,85,143,152,154,159,163,267,300,304,307,309,344
+core/host/src/provider_catalog.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 57,65,108,133,402,404,420,436,488,536,637
+core/host/src/loopback.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 1050
+core/host/src/server.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 359,757,763,765-766,775,839,1097,1370,1502,1508,1709,1764-1765,1773,1777,1799,1808,1812,1824,1833,1840,1844,2019,2161,2424,2474,2484,2493,2498,2506,2508,2530,3538,3553,3575,3589,3626,3639
+  s_4ffc3c27123e3e::t_99bd5875cadf27 2692,2696,2698,2760,2796,3298,3400,3532
+core/host/src/gateway/push.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 12,31-32,123,149,177,251,364,401,517,569
+core/host/src/gateway/models.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 240,251,253,354,532,580,712-713
+core/host/src/source_registry/tests.rs
+  s_54b6c76c0e1fe6::t_328a8c4d38d338 141-154
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 3
+  s_54b6c76c0e1fe6::t_93d111f910fc8b 30-51
+  s_54b6c76c0e1fe6::t_aa6f23fc0c24d5 2
+  s_54b6c76c0e1fe6::t_edd02ca200d56c 4-6
+  s_54b6c76c0e1fe6::t_410e71dee11b6d 27-29
+  s_54b6c76c0e1fe6::t_0198c483ec9586 52
+  s_54b6c76c0e1fe6::t_7918c593cf0deb 138-140
+  s_54b6c76c0e1fe6::t_43359fd4f9940b 155-157
+core/host/src/workbench_core.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 907
+core/host/src/source_registry/publication.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 1-49,51-168
+  s_54b6c76c0e1fe6::t_99227c349c34d1 50
+docs/api/host.md
+  s_54b6c76c0e1fe6::t_328a8c4d38d338 31,296,298,300,304,308,313,323,327,331,333,418,434,436
+docs/development/guardrails.md
+  s_54b6c76c0e1fe6::t_328a8c4d38d338 49
+core/host/src/session_commands.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 1741,1747,1749
+clients/gui/app/src/core/service-client.cjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 197,494,521
+clients/gui/specs/cjs-retirement-and-contract-inventory.md
+  s_54b6c76c0e1fe6::t_328a8c4d38d338 9-11
+core/protocol/generated/host_protocol.rs
+  s_54b6c76c0e1fe6::t_b6f03c94165a5f 2,12027-12096,12131-12185
+core/host/src/workbench_frontend.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 371,780,783
+  s_54b6c76c0e1fe6::t_104383ee7126c4 785
+core/host/src/loopback_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 119-120,144,498,724,729,732,2112,2115,2118,2121
+core/host/src/gateway/native_detail_revoke_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 169
+core/host/src/gateway/interaction_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 153,155,162-164,191,211,215,217,258,319,356,365,745,747,750,841-843,1627,1638,1801,1862,1869,1873,1894,1896,1901,1906,1919,1924,1926,1931,2014,2065,3119,3126,4222,4229-4230
+clients/gui/packages/client/src/node/desktop-source.ts
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 1-19,21-113
+  s_54b6c76c0e1fe6::t_6415aa58c42d7d 20
+core/host/src/gui_project.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 54,89,91,96,194,196-197,226,278,415
+clients/gui/scripts/package-users.test.cjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 290
+scripts/tests/test_check_architecture.py
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 56
+  s_54b6c76c0e1fe6::t_0e88b886f69a0d 59-63,76
+core/host/src/source_registry/bindings.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 1-152
+clients/gui/scripts/stop-turn-smoke.mjs
+  s_54b6c76c0e1fe6::t_6415aa58c42d7d 303-316,322
+core/host/src/bots.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 295
+core/host/src/idle.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 202,217,568,570
+core/host/src/library_store.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 13
+core/host/src/schedule_connection_recovery_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 377
+core/host/src/workbench_route.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 456,475,670,1348,1352,1433
+clients/gui/scripts/remote-native-host-fixture.mjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 24,502
+schemas/areal-host-protocol-v1.json
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 13121,65446,65682,65834,65839
+core/host/src/provider_config.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 26,46,59,84,403,452,455,478
+core/host/src/cloud_sessions.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 132,230
+.agents/skills/verify-areal-harness/scripts/verify-env.mjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 417,433
+docs/api/host.en.md
+  s_54b6c76c0e1fe6::t_328a8c4d38d338 31,296,298,300,304,308,313,323,327,331,333,418,434,436
+core/host/src/resource_inspections.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 226,229,295
+clients/gui/scripts/history-source-core.test.mjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 21,87
+clients/gui/health-baseline.json
+  s_54b6c76c0e1fe6::t_328a8c4d38d338 149
+  s_54b6c76c0e1fe6::t_64fae4a0fdb0b3 20,194,872
+core/host/src/subscription/tests.rs
+  s_54b6c76c0e1fe6::t_93d111f910fc8b 45
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 2,23,32-43,51,57,62,67,238,246,252,271,273,283,290,292,309
+  s_54b6c76c0e1fe6::t_e76e58e2814d8d 44,46-47
+scripts/shared-host-schedule-smoke.mjs
+  s_54b6c76c0e1fe6::t_bab831d7ab3fde 10,245,254,257-259,692-701,703-704
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 826,828,830
+  s_54b6c76c0e1fe6::t_218f30c10a3ec2 255-256,702
+core/host/src/remote_state.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 2,336,341,344,349,385,389-390,392,407,411,422,431,444-445,453,462,466,474,481,488,569,574,578,665,677,687,726,741,749,757,769,867,897,899,909,927,934,972,979,991,1009-1010,1022,1030,1033,1075,1121,1160,1209,1243-1245,1275,1354,1379,1382,1388,1438-1439,1444-1445,1468-1469,1474,1476,1490,1500,1505,1520,1547-1548,1555,1565,1592-1593,1606,1613,1660-1661,1664,1667,1670-1672,1674-1675,1677,1698,1702,1708,1717,1725,1731,1739,1750,1763,1776,1789,1801,1815-1816,1827,1831,1844,1855,1869-1870,1873,1895,1908,1935,1948,1958,1961,1969,1973,2058-2059,2062,2094,2107,2114,2134,2164,2172,2174,2185-2186,2203,2221,2226,2248,2259,2301-2302,2347,2355,2368,2387,2402-2403,2416,2432,2450,2456
+core/host/src/workspace_media.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 81
+core/host/src/schedule_connection_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 261-262,265-267,269
+core/host/src/lib.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 32-35,85,289
+core/host/src/subscription/host.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 207,214,218,224,227,232,297,300,310,317,321,327,356,363,371,589,595,603,610,654,669,691,693,713,755,758,765,772,778,784,804,812,825,876,882,887,1111,1189-1195,1202,1503,1506,1519-1520,1523,1530,1534,1540,1561,1568,1576,1801,1803-1804,1809-1810,1813,1816-1817,1825,1838,1842,1867,1880,1914,1926,1989,1999,2001,2004,2011,2038-2041
+.agents/skills/verify-areal-harness/scripts/long-task-soak.mjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 1004
+clients/gui/scripts/gui-source-blockers.test.cjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 7,9,171-173,175
+core/host/src/alias_isolation_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 134,383-386,501
+core/host/src/gateway/owner.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 374,383,612,975,991,1199,1221
+  s_54b6c76c0e1fe6::t_65dc0682399df3 1306
+clients/gui/scripts/cloud-lifecycle-smoke.mjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 255-267
+clients/gui/app/src/update/package-users.cjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 35
+core/host/src/remote_commands.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 60,139,150,176,222,230,235,238,251,299
+clients/gui/scripts/stage-app.mjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 221
+core/host/src/worktree_catalog.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 174,223,251,253,316,339,355
+core/host/src/source_registry/setup/tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 1-488
+docs/development/testing.en.md
+  s_54b6c76c0e1fe6::t_328a8c4d38d338 593,597
+clients/gui/scripts/desktop-owner.test.cjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 222,238-239,269,501,514
+clients/gui/scripts/pending-project-smoke.mjs
+  s_54b6c76c0e1fe6::t_43cc6d62a4abce 138-141,159,167-168,181
+  s_54b6c76c0e1fe6::t_bab831d7ab3fde 152-158,160-166,169-180,219-222
+  s_54b6c76c0e1fe6::t_e3876d7789e289 1,136-137,142,223
+core/host/src/gateway/session.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 586,615,1307
+core/host/src/subscription/stream_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 60,132-133,290,300,303,306,313,316,323,330,334,402,411,467,469
+core/host/src/vault_reset.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 2,104-105,343,355,432,434,476,486,511
+clients/gui/scripts/shared-host-consumers-smoke.mjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 15,118
+  s_54b6c76c0e1fe6::t_bab831d7ab3fde 82-84,87-96
+  s_54b6c76c0e1fe6::t_e0155792338273 1,32-33,153
+core/host/src/power.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 129,181
+scripts/check-architecture.py
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 189,399
+clients/gui/scripts/gui-host-lifecycle-smoke.mjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 19,87,90,93
+clients/gui/packages/client/generated/host-protocol.d.ts
+  s_54b6c76c0e1fe6::t_b6f03c94165a5f 2,335,337
+docs/development/shared-host-spec.md
+  s_54b6c76c0e1fe6::t_328a8c4d38d338 94,98,100,181,192-193,200,213
+clients/gui/scripts/support/host-publication.mjs
+  s_54b6c76c0e1fe6::t_bab831d7ab3fde 12-84
+  s_54b6c76c0e1fe6::t_3e97627fd10bba 1-3,5,7-11,85
+core/host/src/scoped_surface_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 884
+  s_54b6c76c0e1fe6::t_2e86f01133d676 890
+core/host/src/source_registry/setup.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 1-626
+.agents/skills/verify-areal-harness/SKILL.md
+  s_54b6c76c0e1fe6::t_bab831d7ab3fde 54
+core/host/src/gateway/control.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 17,115,124,299,314,1072,1078,1087
+core/host/src/shell_subscription.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 113,297
+core/host/src/subscription/mod.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 7,21-22,33,40,97,115,119-120,123,127,130,132,134,183,192,194,233,240,384,391
+core/host/src/vault_liveness_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 73-74,79-80,85,88-89,96,122,128,137,142,182,184,251-252,257,262-270,282,353,356-362,375,382,388,405,411,416,456-457,462-463,472,479
+  s_54b6c76c0e1fe6::t_c3d80249f01a4b 468-470,489-490,494-503,506-508
+core/host/src/schedule_connection.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 1003,1640
+clients/gui/scripts/large-history-smoke.mjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 22,175
+docs/development/guardrails.en.md
+  s_54b6c76c0e1fe6::t_328a8c4d38d338 49
+core/host/src/manage_service_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 13-15,28,33,35
+core/host/src/source_registry/credentials.rs
+  s_54b6c76c0e1fe6::t_fa03b2053dae2b 120-121,123-124,126,128,203,238
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 1-119,122,125,127,129-193,195-202,204-237,239-347
+  s_54b6c76c0e1fe6::t_adcd964b760fa1 194
+core/host/src/plugins.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 282,464
+core/host/src/subscription/login.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 38,45,128,135,173,175
+core/host/src/workbench_lifecycle.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 39,141,144
+core/host/src/cloud.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 84,247
+clients/gui/scripts/history-copy-smoke.mjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 26,139
+core/host/src/workspace_ops.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 2253,3076,3082,3084
+clients/gui/scripts/host-quit.test.cjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 365,727
+core/host/src/vault.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 2,480,491,505,535-536,547,550,563,575,588,604,618,623,639,650-651,674,688,792,803,924,926,1221,1242,1251,1255-1256,1330,1334,1425,1432,1435-1436,1449,1455,1465,1478,1488,1502,1802,1883,1900-1902,1904,1909,1914,1917,1921,1936,1955,1991,2007,2032,2070,2086,2124,2147,2158,2164,2169,2191,2209,2223,2227,2234,2241,2245,2250,2252,2273,2287,2301-2302,2307-2308,2310,2328,2333,2339,2347,2355-2356,2359,2363,2368-2369,2372,2382,2482,2499,2501,2507,2511,2513,2519,2553,2555,2559,2566,2572,2596,2600,2603,2616,2619-2620,2633,2636-2637,2664-2665,2667,2671,2673,2679,2682,2684,2686,2694,2700,2721,2727,2734,2740,2748,2750,2752,2760,2777,2789,2794,2800,2802,2819,2827,2833,2853,2863,2869,2885,2895,2901,2919,2935,2941,2959,2979,2985,3002,3006,3012
+core/host/src/model_application_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 39,41,418,421,525,528,548,620
+  s_54b6c76c0e1fe6::t_3723b4c2ddb319 48-49
+clients/gui/packages/client/scripts/build.mts
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 6
+core/host/src/server_tests.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 125,183,577-578,604,625-634,649-653,763,775,795,797,898,902,1425,1450,1698-1700,1752-1754,1994-1996,3224-3226,4158,4169,4174,4213-4214
+core/host/src/side_owners.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 527,533,535
+scripts/check-transitional-baseline.json
+  s_54b6c76c0e1fe6::t_328a8c4d38d338 59
+core/host/src/source_registry.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 1-25,27-33,35-42,44-84,88-90,92-127,129-180,182,184-198,200-201,203-206,208-522,525-526,528-536,538-542,544-562,564-565,567-571,574-579,581-586,588-596,598-632,634-829,833-936,938-942,944-947,949-964,974-975
+  s_54b6c76c0e1fe6::t_328a8c4d38d338 969
+  s_54b6c76c0e1fe6::t_7c3c780f777b23 26,34,43,85-87,91,128,181,183,199,202,207,523-524,527,537,543,563,566,572-573,580,587,597,633,830-832,937,943,948,966-968,970-973
+core/host/src/source_registry/scheduling.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 1-22,24-25,28-156,158-161,165-181
+  s_54b6c76c0e1fe6::t_4d101f7ac754f6 23
+  s_54b6c76c0e1fe6::t_1af74c7f0a2435 26-27
+  s_54b6c76c0e1fe6::t_d2b2bcd80e8574 157
+  s_54b6c76c0e1fe6::t_5169c536c12388 162-164
+core/host/src/subscription/api.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 6,10,43,124,131
+clients/gui/scripts/host-matrix.test.mjs
+  s_54b6c76c0e1fe6::t_ee518a54d4efae 23
+core/host/src/conversation_read.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 523,542,624,699,718,1704,1766-1772,1774
+core/host/src/retirement.rs
+  s_54b6c76c0e1fe6::t_3bea71f0baf28f 203,205
+docs/development/shared-host-spec.en.md
+  s_54b6c76c0e1fe6::t_328a8c4d38d338 94,98,100,181,192-193,200,213
+clients/cli/tests/host_lifecycle.rs
+  s_54b6c76c0e1fe6::t_3677419157056d 150
+clients/gui/scripts/test-manifest.json
+  s_54b6c76c0e1fe6::t_a291624ea55b34 47,110
+core/host/src/journal.rs
+  s_54b6c76c0e1fe6::t_d9993e7fc79177 1317,1321,1323,1328
+core/host/src/lifecycle/admission.rs
+  s_54b6c76c0e1fe6::t_d48f9a9b42cf44 77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8c97593f7775e51ef3416aa0d0032ccbb1b0b9d1",
+  "prompts": {},
+  "sessions": {
+    "s_4ffc3c27123e3e": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "450b6866-4ac2-4b29-adcc-101219521701",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_54b6c76c0e1fe6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ad26-3069-79c2-8a9c-981f828c3572",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_328a8c4d38d338": 1,
+    "t_3bea71f0baf28f": 1,
+    "t_43cc6d62a4abce": 1,
+    "t_6415aa58c42d7d": 1,
+    "t_65dc0682399df3": 1,
+    "t_93d111f910fc8b": 1,
+    "t_b6f03c94165a5f": 1,
+    "t_bab831d7ab3fde": 1,
+    "t_ee518a54d4efae": 1,
+    "t_fa03b2053dae2b": 1
+  }
+}

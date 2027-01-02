@@ -1,0 +1,107 @@
+clients/nsh/theme.json
+  s_4cb7b228192b08::t_dd2c38e0e2de4f 1-136
+clients/nsh/ui-kit/tokens.ts
+  s_4cb7b228192b08::t_dd2c38e0e2de4f 1,3-8,10-13,15-21,45-61,64-80
+clients/gui/packages/client/src/index.ts
+  s_4cb7b228192b08::t_8fefc3157ecff3 1571-1573
+clients/gui/renderer/src/host-command-lifecycle.ts
+  s_4cb7b228192b08::t_e39a3d70d58323 4-13,15-16,33,40-42,44-49,51-55,57-58,60,66-67,70-75,78,96-100,112-113,120,127,140,148-149
+  s_4cb7b228192b08::t_34a34f1a53ebce 14
+  s_4cb7b228192b08::t_0d1ef5dde013c1 43
+  s_4cb7b228192b08::t_dbb7452a5d2ca0 50
+  s_4cb7b228192b08::t_fa6f1fad3e0ee7 56
+  s_4cb7b228192b08::t_e233e8154e081e 76-77
+schemas/client-state-contract-vectors.json
+  s_4cb7b228192b08::t_a85221d60edf0e 1167-1485
+clients/gui/packages/ui/package.json
+  s_4cb7b228192b08::t_dd2c38e0e2de4f 96,98
+clients/gui/packages/client/src/sidebar.ts
+  s_4cb7b228192b08::t_8fefc3157ecff3 1-4,6-12,14,31-35,37-40,42-44,46-49,51-52
+  s_4cb7b228192b08::t_2ab2cadcea70cb 5
+  s_4cb7b228192b08::t_df7c0e084ece99 13
+  s_4cb7b228192b08::t_efa372975cc8dc 15-17,28-30
+  s_4cb7b228192b08::t_c49b63719b55ff 36
+  s_4cb7b228192b08::t_7ec4d64949a399 41
+  s_4cb7b228192b08::t_3f79ceab50bdd3 45
+  s_4cb7b228192b08::t_905685123ac8c0 50
+clients/gui/packages/ui/scripts/nsh-tokens.mts
+  s_4cb7b228192b08::t_dd2c38e0e2de4f 1-13,16-36,39-41,43-52,54-57,59-64,66-71,73-74,76-82,84-85,88-90,92-94,96-97,99-101,104-107,109-129,131-164,168-169,171-186,189-200,202-207,209-229,231-239,241-258,260-265
+  s_4cb7b228192b08::t_3f4f366f4baa57 14-15
+  s_4cb7b228192b08::t_145d48b24a39e8 37-38
+  s_4cb7b228192b08::t_b0126ffe278045 42
+  s_4cb7b228192b08::t_c48bf2e01c5b40 53
+  s_4cb7b228192b08::t_1250f6d379d944 58
+  s_4cb7b228192b08::t_a1965bd386b1ec 65
+  s_4cb7b228192b08::t_c89d82143d5ded 72
+  s_4cb7b228192b08::t_768667e5388cca 75
+  s_4cb7b228192b08::t_e8e1ce5ba4d0df 83
+  s_4cb7b228192b08::t_3748efec798836 86-87
+  s_4cb7b228192b08::t_dd62ac49b5e31e 91
+  s_4cb7b228192b08::t_ed7aee16c0aee9 95
+  s_4cb7b228192b08::t_9d6caeee2d346b 98
+  s_4cb7b228192b08::t_e430d906bd0146 102-103
+  s_4cb7b228192b08::t_e70a3092ec708c 108
+  s_4cb7b228192b08::t_bb48362b017be2 130
+  s_4cb7b228192b08::t_cea2f29b88facc 165-167
+  s_4cb7b228192b08::t_dba3c8ebd15db1 170
+  s_4cb7b228192b08::t_496f92d0f1a943 187-188
+  s_4cb7b228192b08::t_40da1e8790148d 201
+  s_4cb7b228192b08::t_897be5cd90f2ed 208
+  s_4cb7b228192b08::t_fcda0c241ef66a 230
+  s_4cb7b228192b08::t_34c6b93185dbf2 240
+  s_4cb7b228192b08::t_00740525aa5dca 259
+docs/adr/0017-one-protocol-one-ui.en.md
+  s_4cb7b228192b08::t_e39a3d70d58323 17-21
+clients/gui/packages/client/src/command.ts
+  s_4cb7b228192b08::t_e39a3d70d58323 1-27,29-32,34-78,80-94,96-99,101,103-109,111-120
+  s_4cb7b228192b08::t_87e410b662da7e 28
+  s_4cb7b228192b08::t_81ac0b727b0a5a 33
+  s_4cb7b228192b08::t_1fa7d24c96d400 79
+  s_4cb7b228192b08::t_c23990e13a5958 95
+  s_4cb7b228192b08::t_5cb8f825b7dd81 100
+  s_4cb7b228192b08::t_a305882df50453 102
+  s_4cb7b228192b08::t_badf4245ab45b5 110
+docs/adr/0017-one-protocol-one-ui.md
+  s_4cb7b228192b08::t_e39a3d70d58323 17-21
+clients/gui/packages/client/src/find.ts
+  s_4cb7b228192b08::t_8fefc3157ecff3 1-8,10-29
+  s_4cb7b228192b08::t_8f5d5bf2391747 9
+clients/gui/renderer/src/views/sidebarRows.ts
+  s_4cb7b228192b08::t_8fefc3157ecff3 1-4,6,8,11,27,34-37,39,41-48
+  s_4cb7b228192b08::t_b471f9375bb8f4 5
+  s_4cb7b228192b08::t_a300693bf5c3e6 38
+  s_4cb7b228192b08::t_e1a7008149ff41 40
+  s_4cb7b228192b08::t_7a402fbd41f171 49
+clients/client-core/src/command.rs
+  s_4cb7b228192b08::t_880258455cdfac 1-141
+clients/client-core/src/find.rs
+  s_4cb7b228192b08::t_01c45390d30569 1-73
+clients/client-core/src/lib.rs
+  s_4cb7b228192b08::t_e72786405d0841 1-2,7,438-477
+clients/client-core/src/sidebar.rs
+  s_4cb7b228192b08::t_545edd28fb33f9 1-78
+clients/client-core/tests/client_state_contract_vectors.rs
+  s_4cb7b228192b08::t_67c32065b3eea9 183-286
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1182ca21ccd611afe6aa3df19ca5aa0a3e2fcba3",
+  "prompts": {},
+  "sessions": {
+    "s_4cb7b228192b08": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26a7f-257b-73f2-9325-ad5ba2094ebf",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8fefc3157ecff3": 1,
+    "t_a85221d60edf0e": 1,
+    "t_dd2c38e0e2de4f": 1,
+    "t_e39a3d70d58323": 1
+  }
+}

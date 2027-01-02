@@ -1,0 +1,29 @@
+clients/nsh/tests/ComposerUIProbe.tsx
+  s_4d7a50d4278e25::t_a25a7e35cc5792 245
+  s_4d7a50d4278e25::t_143b4912e259e2 246
+clients/nsh/tests/RichComposer.test.tsx
+  s_4d7a50d4278e25::t_b37f43ff74efd2 2,6-9,11-12,14-15,17,19-27,29-131
+clients/nsh/tests/composer-example.pdf
+  s_4d7a50d4278e25::t_3c938a19c88314 1-10
+clients/nsh/tests/visual/composerFixtures.ts
+  s_4d7a50d4278e25::t_a679cfad919f38 602-609
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "b6771acefb1e9f7971fd05d7ac0ac83709b1dff0",
+  "prompts": {},
+  "sessions": {
+    "s_4d7a50d4278e25": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c17c-2ccc-7fe3-b77b-f016cb295f7f",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a25a7e35cc5792": 1
+  }
+}

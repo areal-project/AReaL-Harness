@@ -1,0 +1,25 @@
+clients/nsh/app-shell/updater.ts
+  s_0ab7fa8ee8d162::t_97fb6ace9f53fa 22
+clients/nsh/features/settings/NativeSettingsWindow.tsx
+  s_0ab7fa8ee8d162::t_d2ac857d1e4eb4 1
+clients/nsh/features/settings/pages/GeneralAndAppearancePages.tsx
+  s_0ab7fa8ee8d162::t_774f0f9ee5eb23 1
+clients/nsh/shared/appUpdates.ts
+  s_0ab7fa8ee8d162::t_102d953e3a737e 1-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e482a5ba72fd89584d5c3799f4ea0b59772ed512",
+  "prompts": {},
+  "sessions": {
+    "s_0ab7fa8ee8d162": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd80-5775-7de0-a048-07492bcaaa77",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

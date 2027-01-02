@@ -1,0 +1,61 @@
+clients/gui/app/src/update/package-users.cjs
+  s_715dd6c9cc882e::t_6ad32085717192 84-100,272,274,400,402-405,407
+  s_715dd6c9cc882e::t_5ce8f611cdf8db 19-24
+  s_715dd6c9cc882e::t_f41e8011ec72a2 5
+clients/gui/scripts/diagnostics-operation.test.cjs
+  s_715dd6c9cc882e::t_c81032a556a7b8 203,208,212-213,215,218,220
+  s_715dd6c9cc882e::t_5ce8f611cdf8db 204-207,209-211,216-217
+clients/gui/scripts/host-quit.test.cjs
+  s_715dd6c9cc882e::t_5ce8f611cdf8db 1192-1198,1200-1204,1210-1212,1218,1220-1225,1227-1232,1234-1238,1240-1273,1277,1281-1283
+  s_715dd6c9cc882e::t_6ad32085717192 1199,1213-1217,1219,1275-1276,1278,1288
+  s_715dd6c9cc882e::t_e195572adee06e 1191,1205-1209,1226,1233,1239,1274,1279-1280,1284-1287,1289-1290
+clients/gui/packages/workbench/node/diagnostics.cjs
+  s_715dd6c9cc882e::t_6ad32085717192 266-285
+  s_715dd6c9cc882e::t_8976c35e206ac9 31,328-329,515
+clients/gui/app/src/update/controller.cjs
+  s_715dd6c9cc882e::t_6ad32085717192 95-99,103,172,176-177
+  s_715dd6c9cc882e::t_7572e072629614 20
+clients/gui/scripts/package-users.test.cjs
+  s_715dd6c9cc882e::t_c81032a556a7b8 533-536,538,540,543,553-558,563-566
+  s_715dd6c9cc882e::t_5ce8f611cdf8db 195-197,266-267,328-336,343,541-542,559-562
+  s_715dd6c9cc882e::t_e195572adee06e 84,119,205,218-222,262-265,285-288,297,307,337-342,344
+  s_715dd6c9cc882e::t_6ad32085717192 240,537,539,544-552
+clients/gui/scripts/support/quit-fixture.cjs
+  s_715dd6c9cc882e::t_e195572adee06e 49-50
+clients/gui/scripts/update-smoke.mjs
+  s_715dd6c9cc882e::t_580a689da35f11 172-174,197
+  s_715dd6c9cc882e::t_6ad32085717192 200-203
+  s_715dd6c9cc882e::t_5ce8f611cdf8db 4-9,64-65,115-161,177,179-196,204-213
+  s_715dd6c9cc882e::t_97161b7ec1508a 162-171,175-176,178,198-199,214-215,220-225
+clients/gui/app/src/core/main.cjs
+  s_715dd6c9cc882e::t_efa288c324ceba 201-202,598,606
+clients/gui/app/src/core/quit-coordinator.ts
+  s_715dd6c9cc882e::t_9852be3327c6f3 73-74,405,526-527,575,602-609,620
+clients/gui/app/src/core/snapshots/DesktopSnapShots.ts
+  s_715dd6c9cc882e::t_3b685b47c7733d 81,129-148
+clients/gui/app/src/core/snapshots/SnapShotAccessibilityProcess.ts
+  s_715dd6c9cc882e::t_802dca4ae05fa0 20,27-28,46,68-69,90-94,121-129,132,154,156,158-163,165-166,173-177,181-188,190-191,194,198
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d578a24a627ba7bb480ca5e50edba235d4a04350",
+  "prompts": {},
+  "sessions": {
+    "s_715dd6c9cc882e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c002-f111-7772-b0d7-aee58fa1fca5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_580a689da35f11": 1,
+    "t_5ce8f611cdf8db": 1,
+    "t_6ad32085717192": 1,
+    "t_c81032a556a7b8": 1,
+    "t_e195572adee06e": 1
+  }
+}

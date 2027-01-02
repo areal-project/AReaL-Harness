@@ -1,0 +1,29 @@
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_773a5a3855a2c7::t_df867c5d40c61c 242-289,291-292
+  s_773a5a3855a2c7::t_e6be8dcfe473b8 290
+clients/nsh/tests/localHostTransport.test.mjs
+  s_773a5a3855a2c7::t_e6be8dcfe473b8 4,131-184
+  s_773a5a3855a2c7::t_52983748494a38 185
+clients/nsh/transports/localHostTransport.ts
+  s_773a5a3855a2c7::t_a079fe7e923128 2,31,93-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f0174ef16d69f2d07b01382b63bf2665d0e2edb0",
+  "prompts": {},
+  "sessions": {
+    "s_773a5a3855a2c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c22a-d561-75a0-bc7d-f119caa44859",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_df867c5d40c61c": 1,
+    "t_e6be8dcfe473b8": 1
+  }
+}

@@ -1,0 +1,30 @@
+clients/client-ts/src/session/receipts.ts
+  s_5338c712b37680::t_3d969230b2b623 148,156-159,212
+clients/nsh/features/chat/workflows.ts
+  s_5338c712b37680::t_3d969230b2b623 119-122,594,611,618,622,625,647,660
+clients/nsh/app-shell/AppShell.tsx
+  s_5338c712b37680::t_3d969230b2b623 282,463
+clients/nsh/features/chat/types.ts
+  s_5338c712b37680::t_3d969230b2b623 626,628
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "afd49da5723ad7fd4d892d3b3ad1ee2b8b112636",
+  "prompts": {},
+  "sessions": {
+    "s_5338c712b37680": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca23-afd0-7022-b554-73f05aeaea4d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2ca87d061959fd": 3,
+    "t_3d969230b2b623": 3,
+    "t_4a21499a7b3ceb": 3
+  }
+}

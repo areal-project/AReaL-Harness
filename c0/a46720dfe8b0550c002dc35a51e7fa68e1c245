@@ -1,0 +1,222 @@
+clients/nsh/types/generated/nsh/test.d.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 118,590,612,640,833
+scripts/check-nsh-version.py
+  s_2e7be322d64045::t_4e1a525bbb3f0e 561
+scripts/package.py
+  s_2e7be322d64045::t_4e1a525bbb3f0e 356-360,404-409,413,417-448,451-459,465-513,515-552,554-637
+clients/nsh/features/settings/pages/ProviderConnectionEditor.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1,494-495,534,551
+clients/nsh/features/settings/pages/PluginsMcpWorkbench.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 2,183-185,206,221-226,229,265-272,596,618-619,626,630,640,642-644,658
+clients/client-ts/src/index.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 21
+clients/nsh/features/swarm/planDisplay.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1-328
+clients/nsh/types/generated/nsh/updater.d.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 130,142,151
+clients/nsh/features/trajectory/TrajectoryToolbar.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 105
+clients/nsh/tests/SettingsSlice5AUI.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 99-105,314-327,340-343
+clients/nsh/types/generated/nsh-longbridge.d.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 6,227,547
+scripts/nsh-pack-resources.mjs
+  s_2e7be322d64045::t_4e1a525bbb3f0e 2,6-7,17,21,25-65,91,98,119,121-173,176-183,220,227-244,253
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 5,41,493-498
+clients/nsh/tests/ModelsWorkbenchOptionA.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 229-231,233-235,242-243,288-290
+clients/nsh/components/settings-kit/SettingsKitGallery.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 38,46,154
+clients/nsh/verification/cold-start.py
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1,84
+clients/nsh/features/chat/Transcript.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 113,1780-1808
+  s_2e7be322d64045::t_4930ec5de65a8a 1809-1811
+scripts/check-nsh-macos.sh
+  s_2e7be322d64045::t_4e1a525bbb3f0e 12,32
+scripts/tests/test_nsh_premerge_check.py
+  s_2e7be322d64045::t_4e1a525bbb3f0e 255
+scripts/tests/test_nsh_test_cache.py
+  s_2e7be322d64045::t_4e1a525bbb3f0e 103,292,639,1159,1165,1169,1174,1178,1398
+clients/nsh/tests/visual/SwarmApp.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 4,94-108,111-137,189-190,193-271,289-330,363-365,452-468
+clients/nsh/tests/LayerStack.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 45,47,49
+scripts/nsh-fast-pack.mjs
+  s_2e7be322d64045::t_4e1a525bbb3f0e 17,52,81-86,110-143,155-156,197,213,220,259-260,263
+clients/nsh/tests/ComposerFiles.test.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 23
+clients/nsh/shared/i18n.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 19-25
+clients/nsh/tests/visual/TasksParityVisual.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 2,5,8-10,13,16,18-23,26-32,34-43,46-50,53-63,67-79,81-97
+clients/nsh/types/generated/process.d.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 85
+clients/nsh/tests/visual/SwarmVisual.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 98-100
+clients/nsh/tests/Stage4RepairModeProbe.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 28
+scripts/tests/test_verification.py
+  s_2e7be322d64045::t_4e1a525bbb3f0e 165,299,1380,1429,1437,1559,1594,1613,1615,1681,1898
+clients/nsh/features/swarm/desktop.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 30,75,125,212
+clients/nsh/README.md
+  s_2e7be322d64045::t_4e1a525bbb3f0e 3,12,69,82,84
+clients/cli/tests/acp_conformance.rs
+  s_2e7be322d64045::t_4e1a525bbb3f0e 74-76,134-143,576,593,648-650,677-679,814-869,1048-1069
+clients/client-ts/src/testing/deterministicSim.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1-411
+clients/nsh/tests/visual/WorkbenchVisual.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 44,53-56,65-68,79-96
+clients/nsh/verification/Cargo.toml
+  s_2e7be322d64045::t_4e1a525bbb3f0e 11-13,19,22
+scripts/tests/test_run_client_sim.py
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1-51
+clients/nsh/tests/visual/ModelsOptionAVisual.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 49-58
+clients/nsh/patches/nsh-platform-macos-0.12.0.patch
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1-117
+docs/development/testing.en.md
+  s_2e7be322d64045::t_4e1a525bbb3f0e 116
+clients/nsh/ext/areal-nsh-native/Cargo.toml
+  s_2e7be322d64045::t_4e1a525bbb3f0e 15,18
+clients/nsh/tests/visual/SwarmLiveUxPolishVisual.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1-27
+clients/nsh/scripts/nsh.sh
+  s_2e7be322d64045::t_4e1a525bbb3f0e 17,21,290,292,404,420-421
+scripts/tests/test_runtime_shell.py
+  s_2e7be322d64045::t_4e1a525bbb3f0e 74,81-128
+  s_2e7be322d64045::t_d9fa55f86f96f5 129
+clients/nsh/types/generated/nsh/index.d.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 215-222,226,228,230-231,337-340,457,465,483,487,489,493,499,537,579,585,1057,1545-1553,1583
+clients/nsh/tests/DesktopPolish.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 562-563,737-741
+clients/nsh/tests/ParityLoop2Probe.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 111
+clients/nsh/types/generated/nsh/base.d.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 7,305,929-936,1420,1550-1551,1684,1688,1690-1692,1703,3098,3549-3550,3577,3710-3711,3714,3718,3813,4399,4423-4424,4491-4492,4760-4761,4800,4812,4867,5392-5393,5416,5786,5796,6200,6686-6698,6711,6744,6800,6802,6814,6858
+clients/nsh/features/swarm/wakeMessage.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1-85
+clients/nsh/scripts/smoke.sh
+  s_2e7be322d64045::t_4e1a525bbb3f0e 146-147
+clients/nsh/DESIGN.md
+  s_2e7be322d64045::t_4e1a525bbb3f0e 3,52
+clients/nsh/tests/ReviewPane.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 34,36
+clients/client-ts/src/testing/deterministicSim.test.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1-285
+clients/nsh/tests/SideChat.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1105-1106,1111-1112
+clients/nsh/tests/Terminal.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 92-93,98,111-112,115
+clients/nsh/verification/verify.sh
+  s_2e7be322d64045::t_4e1a525bbb3f0e 307,320
+scripts/prepare-runtime-shell.py
+  s_2e7be322d64045::t_4e1a525bbb3f0e 302-306,316-323
+scripts/run-client-sim.mjs
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1-17
+clients/nsh/types/generated/nsh/tokens.d.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 20-22
+clients/nsh/types/generated/fs/promises.d.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 22,59
+clients/nsh/ui-kit/layerStack.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 68,70-74,183-191
+scripts/tests/test_nsh_verify_fast_env.py
+  s_2e7be322d64045::t_f287f08a0a541a 179,188,195,633,834,851,1009,1014,1028
+clients/nsh/tests/SwarmLiveUxPolish.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1-315
+scripts/tests/test_package_nsh_local.mjs
+  s_2e7be322d64045::t_4e1a525bbb3f0e 15,17-30,233,247,258,267,272-996,1009
+clients/nsh/features/side/SidePane.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 3,138,914
+scripts/package-nsh-local.mjs
+  s_2e7be322d64045::t_4e1a525bbb3f0e 150-179,181,248,254-258,265,267-295
+clients/nsh/types/generated/nsh/desktop.d.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 189,211,240-242,281,489-491,642
+docs/development/testing.md
+  s_2e7be322d64045::t_4e1a525bbb3f0e 114
+scripts/mutation-gate.mjs
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1-2313
+clients/cli/src/acp/mod.rs
+  s_2e7be322d64045::t_4e1a525bbb3f0e 51-54
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1083-1084
+clients/nsh/ui-kit/design.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 31-32,37-40
+scripts/tests/test_check_nsh_version.py
+  s_2e7be322d64045::t_4e1a525bbb3f0e 476-486,656,673,714
+clients/nsh/features/chat/composer/draft.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 913
+clients/nsh/tests/Swarm.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 61,335-337,417
+clients/nsh/features/swarm/Sidecar.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 30,226-336,400
+clients/nsh/tests/SettingsWorkbenchUI.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 107-121
+clients/nsh/app-shell/AppShell.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 807-827,1902-1911,1913,2254-2272,2825,3065-3068,3160-3162,3546-3551,3890
+clients/nsh/features/settings/pages/ModelsAndWorktreePages.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 2,109,161-165,172,190,267-268,289-290,407-410,420,455,473-476,480-481,756,776,779,784,787
+clients/nsh/ui-kit/Workbench.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 80-84,106-109,111
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 317-318,897-901,927
+scripts/tests/test_mutation_gate.py
+  s_2e7be322d64045::t_4e1a525bbb3f0e 1-675
+clients/nsh/types/generated/nsh/types.d.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 188,287-290,361,777,845,1089-1090,1093-1094,1177-1178,1228,1238,1240-1241,1362,1364-1365,1372,1540,1552
+.github/workflows/nsh.yml
+  s_2e7be322d64045::t_4e1a525bbb3f0e 29-30
+clients/nsh/tests/Stage4Standalone.test.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 67
+clients/cli/src/acp/backend.rs
+  s_2e7be322d64045::t_4e1a525bbb3f0e 966,1146-1147
+clients/nsh/features/settings/pages/GeneralAndAppearancePages.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 3,1269-1270,1276,1714-1715,1719,1722
+clients/client-ts/src/side-chat-session/side-chat-session.test.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 185
+scripts/nsh-local-cache.mjs
+  s_2e7be322d64045::t_4e1a525bbb3f0e 2,7-21,62-68,74-76,90,119-125,145,148-154,186-204,208
+  s_2e7be322d64045::t_5e403caf8b3676 205-207,209
+.agents/skills/project-goals/SKILL.md
+  s_2e7be322d64045::t_4e1a525bbb3f0e 23-29
+scripts/tests/test_release.py
+  s_2e7be322d64045::t_4e1a525bbb3f0e 11,771-1065
+  s_2e7be322d64045::t_72d15283ad5a0d 1066
+clients/nsh/features/chat/ChatFeature.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 153,2031
+clients/nsh/tests/ProviderLifecycleProbe.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 22-24,30-32
+clients/nsh/types/generated/nsh/base/plot.d.ts
+  s_2e7be322d64045::t_4e1a525bbb3f0e 392
+clients/nsh/tests/ScheduledTasksRewriteProbe.tsx
+  s_2e7be322d64045::t_4e1a525bbb3f0e 190-193,262-263
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_2e7be322d64045::t_b20d2a06d4c56b 11-16,206,208,270,418,420,442,464,540,542,546,642,644,1105,1107,1133,1135,1156,1164,1166,1197,1307,1331,1333,1382,1497,1579,1584,1586,1650-1659,1754,1756,1771,1817,1819,1826,1828,1832-1833,1848,1850,1869,2073,2193,2244,2265,2299
+clients/nsh/nsh.lock
+  s_2e7be322d64045::t_7ba861a71a6fb6 37
+clients/nsh/verification/Cargo.lock
+  s_2e7be322d64045::t_370ea971c5c812 11-16,287,339,341,359,425,736,738,796,798,824,826,864,877,886,898,1154,1156,1160,1281,1312,1314,1454,1835,2082,2123,2156,2158,2184,2186,2218,2227,2229,2265,2267,2290,2292,2327,2329,2341,2343,2357,2359,2372,2374,2432,2450,2712,2820,2822,2835,2837,2845,2847,2858,2860,2868,2873,2875,2932,2934,3042,3062,3188,3190,3194,3197,3282,3426,3493,3498,3500,3664-3673,3809,3811,3826,3882,3884,3891,3893,3897-3898,3945,3947,3966,4225,4227,4392,4633,4719,4760,4814
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c0a46720dfe8b0550c002dc35a51e7fa68e1c245",
+  "prompts": {},
+  "sessions": {
+    "s_2e7be322d64045": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "74ec7fe0-f978-49e3-b3b9-876c0b52d718",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4e1a525bbb3f0e": 3,
+    "t_76df1d884be9f4": 3,
+    "t_f287f08a0a541a": 3
+  }
+}

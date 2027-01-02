@@ -1,0 +1,58 @@
+clients/nsh/features/worktree/model.ts
+  s_3cf04080418808::t_daf2666c1b4633 164-209
+clients/nsh/tests/Swarm.test.tsx
+  s_3cf04080418808::t_071f2a3f3ea206 3,462-481,484,486-487,489-490,492-503,506,508,510-561
+  s_3cf04080418808::t_10831e76361545 482-483,485,488,491,504-505,507,509
+clients/nsh/shared/i18n.ts
+  s_3cf04080418808::t_1af0c69a6f327e 7-11
+clients/client-ts/src/swarm/index.test.ts
+  s_3cf04080418808::t_73606bde94edba 2,4,7,252-322
+clients/nsh/tests/visual/SwarmApp.tsx
+  s_3cf04080418808::t_69766cafca8145 352,365,368
+  s_3cf04080418808::t_0bbb8e391aa854 1,9-10,174-226,245,248-249,251-351,353-364,366-367,369-380,397-402,414-416,721-759,774-779
+clients/nsh/tests/Shell.test.tsx
+  s_3cf04080418808::t_1e2a247a98cd70 416-442
+clients/nsh/features/swarm/desktop.ts
+  s_3cf04080418808::t_dcbbe46e75fd83 18-29
+clients/nsh/features/sidebar/index.ts
+  s_3cf04080418808::t_0b019ba09a79d9 112-118,124
+clients/client-ts/src/swarm/index.ts
+  s_3cf04080418808::t_38e28a0ea1b12e 331-398
+clients/nsh/features/swarm/Sidecar.tsx
+  s_3cf04080418808::t_7949fa4fde77b8 7,34-39,41,670-693,738-759,769-777,810-827,876-891,1010-1014,1020-1021,1024-1032,1044-1047,1085-1095,1098-1108,1110,1126,1129,1140-1147,1160-1167,1212-1217,1369-1380,1382-1386
+clients/nsh/app-shell/AppShell.tsx
+  s_3cf04080418808::t_fa5fffeed7bad6 1-2,210,2060-2071,2073-2080,4354-4361
+  s_3cf04080418808::t_bd776316474493 2072
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "682c9bef2f4350eda05cc3ee69bc2ab83f9158a8",
+  "prompts": {},
+  "sessions": {
+    "s_3cf04080418808": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "5a423e80-aafc-44e8-a1b2-c98cf7fdd83e",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_071f2a3f3ea206": 1,
+    "t_0b019ba09a79d9": 1,
+    "t_0bbb8e391aa854": 1,
+    "t_10831e76361545": 1,
+    "t_1af0c69a6f327e": 1,
+    "t_1e2a247a98cd70": 1,
+    "t_38e28a0ea1b12e": 1,
+    "t_69766cafca8145": 1,
+    "t_73606bde94edba": 1,
+    "t_7949fa4fde77b8": 1,
+    "t_bd776316474493": 1,
+    "t_daf2666c1b4633": 1,
+    "t_dcbbe46e75fd83": 1,
+    "t_fa5fffeed7bad6": 1
+  }
+}

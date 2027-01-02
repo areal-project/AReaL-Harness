@@ -1,0 +1,21 @@
+clients/client-ts/src/worktree/index.test.ts
+  s_50c2e2cd04fe31::t_f7c0a254670889 3-12
+core/engine/src/worktrees/landing.rs
+  s_50c2e2cd04fe31::t_f21bdba642b6d4 381
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f6f7e0d50dcdbd825b4db0cc9abc9809b6df4c1f",
+  "prompts": {},
+  "sessions": {
+    "s_50c2e2cd04fe31": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc5c-3b79-7062-ad26-7f3ba5b9bd52",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+scripts/tests/test_release.py
+  s_5338c712b37680::t_f7087404bbd082 517-518,524
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e020d4738f1b579fbe4c38760d7053e14734f2fe",
+  "prompts": {},
+  "sessions": {
+    "s_5338c712b37680": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca23-afd0-7022-b554-73f05aeaea4d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_f7087404bbd082": 3
+  }
+}

@@ -1,0 +1,38 @@
+clients/nsh/features/chat/ChatFeature.tsx
+  h_6273be3493c652 60-70,131-139,280-290,393-458,461-462,470-475,481-491,502-519,782-785,1529,1532-1534,1541-1547,1550-1553,2027-2132,2185-2260,2523-2528
+clients/nsh/features/chat/ForkActionAndInheritedHeader.tsx
+  h_6273be3493c652 1-383
+clients/nsh/features/chat/ModelTrajectoryInspector.tsx
+  h_6273be3493c652 1-376
+clients/nsh/features/chat/SelectionQuoteBar.tsx
+  h_6273be3493c652 1-284
+clients/nsh/features/chat/Transcript.tsx
+  h_6273be3493c652 17,39-41,44-47,78-99,106,415-427,443,797-822,825-833,852-857,1348-1373,1432,1437-1441,1443-1460,1492-1493,1509-1531,1546,1565-1606
+clients/nsh/features/chat/TurnNavigationRail.tsx
+  h_6273be3493c652 1-163
+clients/nsh/features/chat/TurnUsagePopover.tsx
+  h_6273be3493c652 1-272
+clients/nsh/features/chat/UserFeedbackBar.tsx
+  h_6273be3493c652 1-275
+clients/nsh/features/chat/UserPromptEditPanel.tsx
+  h_6273be3493c652 1-297
+clients/nsh/features/chat/types.ts
+  h_6273be3493c652 338-341,639
+clients/nsh/features/chat/workflows.ts
+  h_6273be3493c652 61-63,92-94,376-378,386-388
+clients/nsh/tests/ChatAdvancedUI.test.tsx
+  h_6273be3493c652 1-228
+clients/nsh/tests/visual/chatAdvancedScenes.tsx
+  h_6273be3493c652 1-699
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "3a3d9192e8a02d0f2e573e65ab8d561420ec2b90",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

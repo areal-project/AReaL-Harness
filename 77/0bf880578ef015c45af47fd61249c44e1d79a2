@@ -1,0 +1,22 @@
+core/host/src/browser_service/profile.rs
+  s_cd99954d416433::t_ca78aa09093226 285-292
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "770bf880578ef015c45af47fd61249c44e1d79a2",
+  "prompts": {},
+  "sessions": {
+    "s_cd99954d416433": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26cdc-07d0-74d2-ba56-bf8f4151c455",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ca78aa09093226": 6
+  }
+}

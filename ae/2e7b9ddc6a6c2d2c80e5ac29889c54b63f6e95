@@ -1,0 +1,44 @@
+core/host/src/domains/mod.rs
+  s_6c7d8f03ec530f::t_1d5a8c828e4929 5,27,571,586,601,611,621,635
+clients/nsh/features/bookmarks/i18n.ts
+  s_6c7d8f03ec530f::t_d8a641595ec958 1-44
+core/host/src/domains/bookmarks/mod.rs
+  s_6c7d8f03ec530f::t_dbd23f12cf56fa 264-310
+  s_6c7d8f03ec530f::t_1d5a8c828e4929 1-263
+clients/nsh/features/bookmarks/desktop/plugin.tsx
+  s_6c7d8f03ec530f::t_d8a641595ec958 1-5,7-103,105-126
+  s_6c7d8f03ec530f::t_51fdd1a3a10597 6
+  s_6c7d8f03ec530f::t_de3410dea04154 104
+clients/nsh/features/registry.json
+  s_6c7d8f03ec530f::t_d8a641595ec958 3-15
+core/host/src/domains_integration_tests.rs
+  s_6c7d8f03ec530f::t_dbd23f12cf56fa 663,672,702,728,832,871-878,935-938,1074-1136
+  s_6c7d8f03ec530f::t_2431a9306a2a37 1137
+core/host/src/domain_store.rs
+  s_6c7d8f03ec530f::t_1d5a8c828e4929 4,47-61,75-145
+  s_6c7d8f03ec530f::t_7f63c749daf763 146
+clients/nsh/features/bookmarks/model.ts
+  s_6c7d8f03ec530f::t_5dcba3ea372511 1-177
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ae2e7b9ddc6a6c2d2c80e5ac29889c54b63f6e95",
+  "prompts": {},
+  "sessions": {
+    "s_6c7d8f03ec530f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c7d3-65fc-7790-9274-1d42a5aefe57",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1d5a8c828e4929": 1,
+    "t_5dcba3ea372511": 1,
+    "t_d8a641595ec958": 1,
+    "t_dbd23f12cf56fa": 1
+  }
+}

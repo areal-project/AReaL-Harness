@@ -1,0 +1,28 @@
+SECURITY.en.md
+  s_3e87d9a2468e5f::t_b2aae7380473e6 31
+docs/api/host.md
+  s_3e87d9a2468e5f::t_b2aae7380473e6 128,506-508
+docs/api/host.en.md
+  s_3e87d9a2468e5f::t_b2aae7380473e6 124,502-504
+SECURITY.md
+  s_3e87d9a2468e5f::t_b2aae7380473e6 31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d4158339fd476ae461858a18ccee05564d696b19",
+  "prompts": {},
+  "sessions": {
+    "s_3e87d9a2468e5f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d6b1-2f17-7d02-b49c-ad8a487ffc4c",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_b2aae7380473e6": 1
+  }
+}

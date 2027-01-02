@@ -1,0 +1,26 @@
+core/host/src/journal.rs
+  s_de21b96c3a3c99::t_31091323651dfc 306,315
+core/host/src/records.rs
+  s_de21b96c3a3c99::t_31091323651dfc 62,64-69
+core/host/src/host_db/tests.rs
+  s_de21b96c3a3c99::t_31091323651dfc 127-161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "46dcce5d4f12cab9af5bb910915f32dd6d87cd73",
+  "prompts": {},
+  "sessions": {
+    "s_de21b96c3a3c99": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca9a-bee8-7fb0-87a8-eed872b600c5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_31091323651dfc": 2
+  }
+}

@@ -1,0 +1,58 @@
+clients/gui/renderer/src/settings/PluginCenter.tsx
+  s_73b97d0e309076::t_73f98482f8a8eb 169-171,173,175
+Cargo.toml
+  s_73b97d0e309076::t_73f98482f8a8eb 7
+clients/gui/app/src/core/space-bootstrap.cjs
+  s_73b97d0e309076::t_73f98482f8a8eb 59-68,172-183
+  s_2ee57159cf3a9b::t_1ea148d6a916ea 184-185
+clients/gui/app/package.json
+  s_73b97d0e309076::t_73f98482f8a8eb 3
+clients/gui/package.json
+  s_73b97d0e309076::t_73f98482f8a8eb 3
+clients/gui/renderer/src/settings/ModelSettings.tsx
+  s_73b97d0e309076::t_73f98482f8a8eb 87-98,208,221,243,268-269,980
+clients/gui/app/src/core/service-config.cjs
+  s_73b97d0e309076::t_73f98482f8a8eb 5,26-38,58,66-67
+  s_2ee57159cf3a9b::t_b487ef7923f549 68,79,88
+clients/gui/renderer/src/settings/PluginCenter.test.tsx
+  s_73b97d0e309076::t_73f98482f8a8eb 1-42
+clients/gui/renderer/src/settings/SettingsHonesty.browser.test.tsx
+  s_73b97d0e309076::t_73f98482f8a8eb 468-469,483-490,509-569
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_73b97d0e309076::t_73f98482f8a8eb 1290-1293
+clients/gui/scripts/space-bootstrap.test.cjs
+  s_73b97d0e309076::t_73f98482f8a8eb 3,53-89,211,217,220-222,230-250
+Cargo.lock
+  s_73b97d0e309076::t_7ac9da8ec0f96e 151,182,211,221,238,283,337,359,390,415,425,448,462,476,496,506,516,534,566,586,609
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_73b97d0e309076::t_84f82f0f862f7b 69,99
+clients/nsh/verification/Cargo.lock
+  s_73b97d0e309076::t_0942a3bfc8ef81 128,158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "20d953d2607298bf1ea000b869eeab4cc90cbb88",
+  "prompts": {},
+  "sessions": {
+    "s_2ee57159cf3a9b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a554-e1a6-7b41-8f00-e903569ca4a6",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_73b97d0e309076": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a564-c3bb-7253-aacc-d8096c5bbd97",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_73f98482f8a8eb": 1
+  }
+}

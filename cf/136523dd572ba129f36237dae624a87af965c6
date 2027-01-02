@@ -1,0 +1,50 @@
+clients/nsh/features/chat/ComposerQueueBar.tsx
+  s_4c40ffaca36e3f::t_d2a5160dbe51e4 363-366
+clients/client-ts/src/composer-session/outbox.ts
+  s_4c40ffaca36e3f::t_d2a5160dbe51e4 179-184
+clients/nsh/features/chat/composer/outgoing.ts
+  s_4c40ffaca36e3f::t_d2a5160dbe51e4 209-210
+clients/nsh/tests/FirstMessageProbe.tsx
+  s_4c40ffaca36e3f::t_b90f3aa418c39e 34-35,77,79,87,121-127
+  s_4c40ffaca36e3f::t_fdaa60e04026f3 36-39
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_4c40ffaca36e3f::t_d2a5160dbe51e4 1222
+clients/nsh/features/chat/ChatFeature.tsx
+  s_4c40ffaca36e3f::t_a6b0ff0e807aee 2287-2289,2292
+clients/nsh/features/chat/composer/draft.ts
+  s_4c40ffaca36e3f::t_f9e679984330eb 420,455
+  s_4c40ffaca36e3f::t_d2a5160dbe51e4 460-466
+  s_4c40ffaca36e3f::t_961ed827f01fce 414-416,421-428,605-610
+clients/client-ts/src/composer-session/creation-outbox.test.ts
+  s_4c40ffaca36e3f::t_d2a5160dbe51e4 28-36
+clients/nsh/tests/FirstMessage.test.tsx
+  s_4c40ffaca36e3f::t_fdaa60e04026f3 267-283
+  s_4c40ffaca36e3f::t_b90f3aa418c39e 286,292,299,303-334
+  s_4c40ffaca36e3f::t_5c0dd8fd10ca25 287-288,293-294,300,302,335-350
+  s_4c40ffaca36e3f::t_ce8c6e68e6a459 284-285,289-291,295-298,301
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "cf136523dd572ba129f36237dae624a87af965c6",
+  "prompts": {},
+  "sessions": {
+    "s_4c40ffaca36e3f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c76d-d1a2-75a1-b1b4-cdfe0bb241ca",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5c0dd8fd10ca25": 1,
+    "t_961ed827f01fce": 1,
+    "t_a6b0ff0e807aee": 1,
+    "t_b90f3aa418c39e": 1,
+    "t_d2a5160dbe51e4": 1,
+    "t_f9e679984330eb": 1,
+    "t_fdaa60e04026f3": 1
+  }
+}

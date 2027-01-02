@@ -1,0 +1,65 @@
+clients/cli/src/local.rs
+  s_1ca0edb3934a2c::t_404821f4978672 449
+  s_1ca0edb3934a2c::t_c4b368547d8076 319,393,405-406,410-411,413-414,430,432,446
+  s_1ca0edb3934a2c::t_e41301d2cd67ef 334-372,375-381,383-384,394-396,407-409
+  s_1ca0edb3934a2c::t_f0b042237a44d5 106-107,115,151-155
+  s_1ca0edb3934a2c::t_7efbc26dc37bb6 29-35,104-105,156-188,397,402-404,480,484-485,490
+  s_1ca0edb3934a2c::t_7b1bd047d3f512 12,385-392,398-401,450,455-459
+clients/cli/src/run/recovery.rs
+  s_1ca0edb3934a2c::t_404821f4978672 12
+core/host/src/client.rs
+  s_1ca0edb3934a2c::t_e41301d2cd67ef 281-283,294-295,297-300,302-306,329-331
+  s_1ca0edb3934a2c::t_37a68af54480a3 285-286,288-289,291,308-309,322
+  s_1ca0edb3934a2c::t_c4b368547d8076 284,287,290,292-293,296,301,307,310,326-328,332-335
+core/host/src/server.rs
+  s_1ca0edb3934a2c::t_c4b368547d8076 1573-1580,1585,1589-1591,1594
+  s_1ca0edb3934a2c::t_b139752ca322ac 1550-1552,1554-1559,1562-1569,1571-1572,1581,1592-1593,1595-1619,1621,1623,1643,1648,3678-3710,4052-4053
+  s_1ca0edb3934a2c::t_37a68af54480a3 1531-1534,1536,1560-1561,3720,3722-3731,3749,4006-4012,4089,4112-4144,4220,4233,4398,4401
+  s_1ca0edb3934a2c::t_e41301d2cd67ef 1537-1539,1582-1584,1586-1588
+  s_1ca0edb3934a2c::t_58450321a57b4d 1535,1553,1570,3721
+clients/cli/tests/acp_conformance.rs
+  s_1ca0edb3934a2c::t_b139752ca322ac 1131-1132,1135-1137,1176-1192,1198-1205
+  s_1ca0edb3934a2c::t_04e17d4c8dfc7a 1138-1139,1141-1146,1149,1151,1153-1163,1193-1197
+  s_1ca0edb3934a2c::t_e41301d2cd67ef 1164-1175,1206
+clients/tui/src/client.rs
+  s_1ca0edb3934a2c::t_e41301d2cd67ef 116-119
+  s_1ca0edb3934a2c::t_a72002da7db4c4 49,111-115,120-123,225,259,290,292-294
+clients/tui/src/lib.rs
+  s_1ca0edb3934a2c::t_404821f4978672 176-177,179-183,204,235,375
+  s_1ca0edb3934a2c::t_c4b368547d8076 184-203
+  s_1ca0edb3934a2c::t_df7451458e6e1b 244-247
+  s_1ca0edb3934a2c::t_5dba49fcaf5cf5 43-45,373-374
+clients/cli/src/main.rs
+  s_1ca0edb3934a2c::t_7a1cbb2b198f15 151
+clients/cli/src/run.rs
+  s_1ca0edb3934a2c::t_e5e73eafaf6a39 335,528-533
+core/app-server/src/lib.rs
+  s_1ca0edb3934a2c::t_217823f4e16860 1083,1299-1312,1391,1395,1546,1550
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9ebd44a3ea29ccdf17255c5c45c674768bdc14e3",
+  "prompts": {},
+  "sessions": {
+    "s_1ca0edb3934a2c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2caf8-d0c0-7022-84ed-5f8e5b3ceb91",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_04e17d4c8dfc7a": 1,
+    "t_37a68af54480a3": 1,
+    "t_404821f4978672": 1,
+    "t_7efbc26dc37bb6": 1,
+    "t_b139752ca322ac": 1,
+    "t_c4b368547d8076": 1,
+    "t_df7451458e6e1b": 1,
+    "t_e41301d2cd67ef": 1,
+    "t_f0b042237a44d5": 1
+  }
+}

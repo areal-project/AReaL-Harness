@@ -1,0 +1,25 @@
+clients/nsh/features/settings/pages/MobileAndLabsPages.tsx
+  s_0ab7fa8ee8d162::t_074691fa44a175 1,238,244
+clients/nsh/features/settings/pages/PairingQR.tsx
+  s_0ab7fa8ee8d162::t_bca9cc27a7ea0b 1-149
+clients/nsh/shared/i18n.ts
+  s_0ab7fa8ee8d162::t_18819981b0971a 689-690
+clients/nsh/tests/PairingQR.test.tsx
+  s_0ab7fa8ee8d162::t_48f9774de8d8c7 1-37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7e918be121087b5c007f3948dd4a94fec06f3aab",
+  "prompts": {},
+  "sessions": {
+    "s_0ab7fa8ee8d162": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd80-5775-7de0-a048-07492bcaaa77",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

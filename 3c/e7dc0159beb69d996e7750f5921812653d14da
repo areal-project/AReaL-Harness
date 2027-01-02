@@ -1,0 +1,24 @@
+clients/client-ts/src/session/receipts.ts
+  s_5338c712b37680::t_24d8aba3161262 218-227
+clients/client-ts/src/session/contract.test.ts
+  s_5338c712b37680::t_24d8aba3161262 1-191
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "3ce7dc0159beb69d996e7750f5921812653d14da",
+  "prompts": {},
+  "sessions": {
+    "s_5338c712b37680": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca23-afd0-7022-b554-73f05aeaea4d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_175c7e117cfdab": 3
+  }
+}

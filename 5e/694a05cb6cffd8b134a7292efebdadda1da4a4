@@ -1,0 +1,27 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_0ab7fa8ee8d162::t_117ffafbfcb07a 1,434-435,3552
+clients/nsh/features/settings/NativeSettingsWindow.tsx
+  s_0ab7fa8ee8d162::t_ac2e1abb25a126 1,127,250,631
+clients/nsh/features/settings/pages/GeneralAndAppearancePages.tsx
+  s_0ab7fa8ee8d162::t_92672f0cbb5a7b 1,70,118-158,1084,1090-1092
+clients/nsh/shared/i18n.ts
+  s_0ab7fa8ee8d162::t_9ef6a00ded8977 703-716
+clients/nsh/tests/NativeHooks.test.ts
+  s_0ab7fa8ee8d162::t_42f367b8c1e403 1,84-98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5e694a05cb6cffd8b134a7292efebdadda1da4a4",
+  "prompts": {},
+  "sessions": {
+    "s_0ab7fa8ee8d162": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd80-5775-7de0-a048-07492bcaaa77",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

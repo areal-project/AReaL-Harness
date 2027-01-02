@@ -1,0 +1,24 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_9428695941e981::t_4fde419d4b9358 3025-3028,3232-3246
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "200306b13945e3db29cf2077946d4358c58e47bc",
+  "prompts": {},
+  "sessions": {
+    "s_9428695941e981": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "5378d3f2-f72e-4022-a8bb-8d31435b88ac",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3a784233b8d56d": 2,
+    "t_4fde419d4b9358": 2,
+    "t_d3bfd4ceedc037": 2
+  }
+}

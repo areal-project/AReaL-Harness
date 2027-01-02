@@ -1,0 +1,28 @@
+clients/gui/scripts/composer-smoothness-bench.mjs
+  s_bcd7d8a6c33077::t_769be45d33e0f8 283,285,306-307,345-348,1050-1054
+clients/gui/renderer/src/pendingMessage.ts
+  s_bcd7d8a6c33077::t_bf9e86d2f92de4 115-127
+clients/gui/renderer/src/pendingMessage.test.ts
+  s_bcd7d8a6c33077::t_5811d6bae22491 107-140
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "12e9952c7a2f1c2bf834221a1853a3b563068d93",
+  "prompts": {},
+  "sessions": {
+    "s_bcd7d8a6c33077": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "cbf2b02f-136e-4421-9824-eb9f11b37b51",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5811d6bae22491": 1,
+    "t_769be45d33e0f8": 1,
+    "t_bf9e86d2f92de4": 1
+  }
+}

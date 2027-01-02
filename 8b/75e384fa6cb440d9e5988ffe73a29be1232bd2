@@ -1,0 +1,94 @@
+core/host/src/domains/codegen.rs
+  s_90416e3c67bf72::t_6b793b3c8b34eb 1-577
+core/host/src/journal.rs
+  s_90416e3c67bf72::t_8f25efaddc2424 796-939
+  s_90416e3c67bf72::t_46ae6a0c8b3bb9 266-272
+core/host/src/workbench_submissions.rs
+  s_90416e3c67bf72::t_baa023612e4166 1108-1417
+core/host/src/domains/mod.rs
+  s_90416e3c67bf72::t_1a3bbcb438508b 1-625
+core/host/examples/generate-domain-contracts.rs
+  s_90416e3c67bf72::t_0b92c9993f26a9 1-44
+core/host/src/gateway/session.rs
+  s_90416e3c67bf72::t_504e48f8ed01f0 2577-3528
+  s_90416e3c67bf72::t_bc822f473dfd53 301-304,373,423-424,560-572,627,643,768-769,830-831,845-853,859-861,879-890,896-941,1089-1126,1138-1140,1413-1415,1440-1441,1479-1480
+core/host/src/domains/watch.rs
+  s_90416e3c67bf72::t_57c8b9c53465da 1-93,114-695
+  s_90416e3c67bf72::t_58d7483a06ef8a 94-113
+core/host/src/domain_store.rs
+  s_90416e3c67bf72::t_9564638d238e88 1-176
+core/host/src/loopback.rs
+  s_90416e3c67bf72::t_96f8ed3ec76c84 309-310,1205-1218,1339-1344,1410,1456-1458,1463-1505,1520-1557,1727-1969,2414-2435,2439,2650-2652
+core/host/src/domains/schema.rs
+  s_90416e3c67bf72::t_762ed8419fe0e8 1-312
+core/host/src/domains/ping.rs
+  s_90416e3c67bf72::t_9f36feb5d03c03 1-377
+core/host/src/lib.rs
+  s_90416e3c67bf72::t_f3233283c167a3 26-27
+  s_90416e3c67bf72::t_983d25d7b1cb44 304-311
+core/host/src/staged_runtime/mod.rs
+  s_90416e3c67bf72::t_5cefd0730ce700 32-36,334-350,490-491
+  s_7f2114d2843238::t_eeba6602c9c095 351,488-489,492-494,497
+core/host/src/staged_runtime/update.rs
+  s_90416e3c67bf72::t_89ea804a6241b1 21,29-31,34-36,41-48,70-72,97-99,102-104,106-157,159-176
+  s_7f2114d2843238::t_b4f5a671d81c19 105,158
+core/host/src/journal/lane.rs
+  s_90416e3c67bf72::t_7182ac4cb26e99 217-262
+core/host/src/client.rs
+  s_90416e3c67bf72::t_8451c50972aac1 140-158,165
+core/host/src/lifecycle/admission.rs
+  s_90416e3c67bf72::t_4f1b0516bc0d7b 148,150-174
+  s_7f2114d2843238::t_ddf1bb3f5c1cf2 149
+core/host/src/lifecycle/anchor.rs
+  s_90416e3c67bf72::t_3c8dedc43c9699 52
+core/host/src/domains_integration_tests.rs
+  s_90416e3c67bf72::t_b37cabdd6cf7c7 1-784,832-834,839-850,910-963
+  s_7f2114d2843238::t_72a35ca6fbe766 785-831,835-838,851-909
+core/host/src/lifecycle/receipt.rs
+  s_90416e3c67bf72::t_11d4d2fce1c6b8 216,218-269
+  s_7f2114d2843238::t_0f62647016702b 217
+core/host/src/domains/tests.rs
+  s_90416e3c67bf72::t_40ed16ca5ba008 1-424
+core/host/src/gateway/owner.rs
+  s_90416e3c67bf72::t_d05503ef230ffc 82-103,108,548,552-556,565,916-917
+  s_7f2114d2843238::t_2de9fb65e01bab 14
+core/host/src/loopback_tests.rs
+  s_90416e3c67bf72::t_ee682b58968a9e 6-7
+core/host/src/gateway/relay.rs
+  s_90416e3c67bf72::t_f4340ec94a6078 121,139-207,217-227,757,812
+core/host/src/lifecycle/mod.rs
+  s_90416e3c67bf72::t_19f49ad9296002 53-57,600-605,607-646,651-655,733,742-753,759-809,816-818
+  s_7f2114d2843238::t_cfff007a69c7bf 606
+core/host/src/server.rs
+  s_7f2114d2843238::t_f4c761c21cdbda 765-771,781
+core/host/src/staged_runtime/tests.rs
+  s_7f2114d2843238::t_3174d03ce2518c 548-1062
+core/host/src/updates.rs
+  s_7f2114d2843238::t_30fad5c84d3975 843-849
+core/host/src/upgrade_handoff.rs
+  s_7f2114d2843238::t_16dbfda0011e52 151-167
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8b75e384fa6cb440d9e5988ffe73a29be1232bd2",
+  "prompts": {},
+  "sessions": {
+    "s_7f2114d2843238": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c661-26b3-77a1-a5c1-314f3a971c7b",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_90416e3c67bf72": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "aa2aafcf-ae36-4631-8f94-38dc0ab44bf8",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

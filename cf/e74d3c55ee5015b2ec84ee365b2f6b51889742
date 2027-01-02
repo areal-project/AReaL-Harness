@@ -1,0 +1,91 @@
+core/host/src/gateway/models.rs
+  s_34784ef01680f9::t_597dc20d31e267 558
+schemas/areal-host-protocol-v1.json
+  s_34784ef01680f9::t_597dc20d31e267 48438-48449
+docs/development/guardrails.md
+  s_34784ef01680f9::t_597dc20d31e267 57
+core/host/src/feedback.rs
+  s_34784ef01680f9::t_597dc20d31e267 92,215
+docs/api/host.en.md
+  s_34784ef01680f9::t_597dc20d31e267 62-63
+scripts/tests/test_git_hooks.py
+  s_34784ef01680f9::t_597dc20d31e267 120-155
+scripts/tests/test_pre_review.py
+  s_34784ef01680f9::t_597dc20d31e267 1,3-5,8,19-42,170-199
+  s_34784ef01680f9::t_2db9f8851a7793 200
+Makefile
+  s_34784ef01680f9::t_597dc20d31e267 178-182
+scripts/pre-review.py
+  s_34784ef01680f9::t_597dc20d31e267 61-67,69,392-419
+.github/workflows/gui.yml
+  s_34784ef01680f9::t_597dc20d31e267 64,311,314-316,354-356,369,378-379
+scripts/git-hooks.py
+  s_34784ef01680f9::t_597dc20d31e267 4,210-219,222-227,255-275,279-283
+scripts/tests/test_ci_contracts.py
+  s_34784ef01680f9::t_597dc20d31e267 500-506,614-615,2197-2224,2271-2276,2278
+clients/gui/packages/client/generated/host-protocol.d.ts
+  s_34784ef01680f9::t_5dea1b6187c12f 2
+  s_34784ef01680f9::t_597dc20d31e267 208
+core/trajectory/src/tests.rs
+  s_34784ef01680f9::t_597dc20d31e267 627-679
+docs/development/testing.en.md
+  s_34784ef01680f9::t_597dc20d31e267 152-153
+scripts/tests/test_core_cache.py
+  s_34784ef01680f9::t_597dc20d31e267 419-421
+core/host/src/resources.rs
+  s_34784ef01680f9::t_597dc20d31e267 293-294,468-470
+core/trajectory/src/lib.rs
+  s_34784ef01680f9::t_597dc20d31e267 187-188,190-193,196-197,199-224,276-277,284,298-299,310
+docs/development/testing.md
+  s_34784ef01680f9::t_597dc20d31e267 150-151
+core/trajectory/src/worker.rs
+  s_34784ef01680f9::t_597dc20d31e267 362-365
+core/host/src/provider_config.rs
+  s_34784ef01680f9::t_597dc20d31e267 170
+clients/gui/scripts/host-protocol-conformance.test.mjs
+  s_34784ef01680f9::t_597dc20d31e267 291-298
+docs/api/host.md
+  s_34784ef01680f9::t_597dc20d31e267 62-63
+docs/development/guardrails.en.md
+  s_34784ef01680f9::t_597dc20d31e267 57
+core/host/src/cloud_sessions.rs
+  s_34784ef01680f9::t_597dc20d31e267 217,669
+core/host/src/project_inputs.rs
+  s_34784ef01680f9::t_597dc20d31e267 421
+scripts/check-changed.py
+  s_34784ef01680f9::t_597dc20d31e267 333-384,386,505,507,528,535,884-980,986-988,993-1011,1015-1019,1052-1058
+scripts/ci-scope.py
+  s_34784ef01680f9::t_597dc20d31e267 247,260-263,2300-2310,2480
+scripts/ci-timing.py
+  s_34784ef01680f9::t_597dc20d31e267 113
+core/host/tests/native_desktop.rs
+  s_34784ef01680f9::t_597dc20d31e267 5-8,65-240,266,453
+core/protocol/generated/host_protocol.rs
+  s_34784ef01680f9::t_597dc20d31e267 9637-9650,9665-9674
+  s_34784ef01680f9::t_5dea1b6187c12f 2
+  s_34784ef01680f9::t_23ae6d2803e8fd 9675-9676
+core/host/src/library_store.rs
+  s_34784ef01680f9::t_597dc20d31e267 18-23
+scripts/tests/test_check_changed.py
+  s_34784ef01680f9::t_597dc20d31e267 39-42,94-202,548-550,1031-1037,1051
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "cfe74d3c55ee5015b2ec84ee365b2f6b51889742",
+  "prompts": {},
+  "sessions": {
+    "s_34784ef01680f9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b203-1437-76a0-bd3b-b1a9e23227d2",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_597dc20d31e267": 4,
+    "t_5dea1b6187c12f": 4
+  }
+}

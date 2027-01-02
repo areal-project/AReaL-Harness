@@ -1,0 +1,25 @@
+clients/gui/scripts/context-usage-smoke.mjs
+  s_13dba5232ee144::t_d49cb5c9510b55 1,479,481
+clients/gui/scripts/conversation-continue-smoke.mjs
+  s_13dba5232ee144::t_f926b1333cab28 1,330,332-337
+clients/gui/scripts/provider-hot-apply-smoke.mjs
+  s_13dba5232ee144::t_12f4df712fe44a 1,221,223
+clients/gui/scripts/thread-schedules-smoke.mjs
+  s_13dba5232ee144::t_1ed1eabf452478 1,437-438,441
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1bbabe34ecda3d5aeeeb3c63aef744381a13bd78",
+  "prompts": {},
+  "sessions": {
+    "s_13dba5232ee144": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbb8-08a8-7ed2-8f50-f4fcf17131b4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+scripts/tests/test_git_hooks.py
+  s_5648710f06f3ee::t_88e0d673d6151a 11,505-507
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "3505b7e5becaa33f3a5454b737331f457654eb6a",
+  "prompts": {},
+  "sessions": {
+    "s_5648710f06f3ee": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "68826d71-6fa9-42c6-96ef-a75933a0d556",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_88e0d673d6151a": 1
+  }
+}

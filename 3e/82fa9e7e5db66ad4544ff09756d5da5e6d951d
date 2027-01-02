@@ -1,0 +1,21 @@
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_14862651eedda0::t_dd5e2db16ad4bb 448-451,473,507-510,554,1165,1336,1490,1674-1677,1849-1852,2126-2129,2265,2300,2444-2445,2537-2538,2546-2547,2645-2648,2693,2849
+clients/nsh/tests/SettingsWorkbenchUI.test.tsx
+  s_14862651eedda0::t_0789b5a1661bf8 617-646
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "3e82fa9e7e5db66ad4544ff09756d5da5e6d951d",
+  "prompts": {},
+  "sessions": {
+    "s_14862651eedda0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b8ec-e125-77e0-9769-b89d69fc4b8c",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

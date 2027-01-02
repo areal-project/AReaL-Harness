@@ -1,0 +1,102 @@
+clients/nsh/tests/Stage2VisualContracts.test.tsx
+  s_7e17d184084fb4::t_b334ebfa8c0bd8 36-37,41-42
+clients/nsh/tests/ParityLoop2.test.tsx
+  s_7e17d184084fb4::t_b4a8b37a9de986 372-375,379-380
+clients/nsh/tests/ModeAR1AppShellProbe.tsx
+  s_7e17d184084fb4::t_3aa175ccce147d 1,714,784,787,791-792,796,803-804,814,817-822,824-825,827,830,835,839-840,843,846,850,853,855,857,860,863,865-866,868-870,872-875,879,884,956,964,967-973,975-986,1012-1013,1023-1026,1045-1046
+clients/nsh/tests/SettingsSlice5AUI.test.tsx
+  s_7e17d184084fb4::t_b136b942c42e54 5,18-19,125-126,215-216
+clients/nsh/features/settings/copy.ts
+  s_7e17d184084fb4::t_5dd8a89d43a3d1 20,540,993
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_7e17d184084fb4::t_5a183300ee5434 961,965-966,968
+clients/nsh/features/surfaces/WorkspaceSlot.tsx
+  s_7e17d184084fb4::t_ff11758b39ba75 22,84-85,87-94
+clients/nsh/app-shell/AppShell.tsx
+  s_7e17d184084fb4::t_a450620493aa53 141,263,279,282,1122,1126,1133,1854,2035,2102,2136
+clients/nsh/features/settings/pages/MobileAndLabsPages.tsx
+  s_7e17d184084fb4::t_d4a2ed36453909 7
+clients/nsh/tests/Shell.test.tsx
+  s_7e17d184084fb4::t_31400009484ce5 167
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_7e17d184084fb4::t_d358546b3eecf3 514,520,537,1021-1029,1034-1040
+clients/nsh/tests/LazySettingsProbe.tsx
+  s_7e17d184084fb4::t_f5840bd0ffe1ae 63
+clients/nsh/tests/visual/settingsSlice5AFixtures.json
+  s_7e17d184084fb4::t_8ef81c0976acbe 824
+clients/nsh/tests/DefaultIdleAbsence.test.tsx
+  s_7e17d184084fb4::t_9abe99ee44dc9c 74,77
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_7e17d184084fb4::t_aa2d7326399a72 77-78,626
+clients/nsh/features/chat/types.ts
+  s_7e17d184084fb4::t_0713076f4e3d50 185
+clients/nsh/features/settings/NativeSettingsWindow.tsx
+  s_7e17d184084fb4::t_3f0dd2777c8589 72,94,96
+clients/nsh/tests/ModeA.test.tsx
+  s_7e17d184084fb4::t_e5e7715ef62311 215,358,370,476,488,761,780,869,1035,1957,2030,2032-2034,2039-2042,2050,2052,2061,2067-2070,2078,2087,2099-2102,2110,2130-2131,2137-2140,2148,2296,2439,2443,2445,2457-2458,2466-2467,2470,2475-2479,2481,2487,2495,2498,2503-2507,2509,2515,2992,2995,3003,3005,3012,3015,3028,3034,3274,3277,3293,3296,3298-3299,3301,3305,3312
+  s_7e17d184084fb4::t_b990fe27c2d5a1 3457
+clients/nsh/features/surfaces/ManageWindow.tsx
+  s_7e17d184084fb4::t_c5584557358ccf 76-84,1587
+  s_7e17d184084fb4::t_6f046aca37a9f8 1
+clients/nsh/tests/visual/ModeANavigationApp.tsx
+  s_7e17d184084fb4::t_8f31d6f3c51b8d 15,22-33,37-39
+clients/nsh/features/surfaces/launch.ts
+  s_7e17d184084fb4::t_582060700edc6e 5,8
+clients/nsh/app-shell/actions.ts
+  s_7e17d184084fb4::t_b4442ac18e3c66 67
+clients/nsh/tests/SettingsSlice5A.test.ts
+  s_7e17d184084fb4::t_2cabde5b166906 482,485-486,488
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "20192b2e2670ea7240eb5657de3854b279449e83",
+  "prompts": {},
+  "sessions": {
+    "s_7e17d184084fb4": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "cd5f696e-de42-4d54-a614-fe9f5d202abd",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0713076f4e3d50": 1,
+    "t_0817740e8e5c0b": 1,
+    "t_2cabde5b166906": 1,
+    "t_31400009484ce5": 1,
+    "t_3499a886d2dd57": 1,
+    "t_3aa175ccce147d": 1,
+    "t_3f0dd2777c8589": 1,
+    "t_4589b5a1470afb": 1,
+    "t_5705fe00b8137f": 1,
+    "t_582060700edc6e": 1,
+    "t_5a183300ee5434": 1,
+    "t_5dd8a89d43a3d1": 1,
+    "t_6876512d74d912": 1,
+    "t_6f046aca37a9f8": 1,
+    "t_8ef81c0976acbe": 1,
+    "t_8f31d6f3c51b8d": 1,
+    "t_97fae0e70823e6": 1,
+    "t_9abe99ee44dc9c": 1,
+    "t_a450620493aa53": 1,
+    "t_aa2d7326399a72": 1,
+    "t_b136b942c42e54": 1,
+    "t_b334ebfa8c0bd8": 1,
+    "t_b4442ac18e3c66": 1,
+    "t_b4a8b37a9de986": 1,
+    "t_b990fe27c2d5a1": 1,
+    "t_bd459fd3fe131a": 1,
+    "t_c5584557358ccf": 1,
+    "t_d358546b3eecf3": 1,
+    "t_d4a2ed36453909": 1,
+    "t_e1beb8ed4d3c5e": 1,
+    "t_e5e7715ef62311": 1,
+    "t_eb63beccc582d9": 1,
+    "t_f32d171a1e6441": 1,
+    "t_f5840bd0ffe1ae": 1,
+    "t_ff11758b39ba75": 1
+  }
+}

@@ -1,0 +1,19 @@
+core/host/src/gateway/browser.rs
+  s_2c0e0d03cdd200::t_ed9d22abf4bb7d 326-329,335-338,1046
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2929d3487cc12e6bc2a677ec879b6cf80976e303",
+  "prompts": {},
+  "sessions": {
+    "s_2c0e0d03cdd200": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26cdd-af1c-7d32-ae03-0d2c1afb80bc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

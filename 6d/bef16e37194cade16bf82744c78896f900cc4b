@@ -1,0 +1,21 @@
+clients/gui/renderer/src/DraftComposer.tsx
+  s_c7cdf336e7f0c9::t_9853df676ff122 1177-1178,1188-1191,1199-1203
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_c7cdf336e7f0c9::t_2eda783aa55a6f 12,423,435-438,1645-1693
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6dbef16e37194cade16bf82744c78896f900cc4b",
+  "prompts": {},
+  "sessions": {
+    "s_c7cdf336e7f0c9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b305-dd14-76e2-ad91-712ce8fda577",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

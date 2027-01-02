@@ -1,0 +1,23 @@
+clients/nsh/features/chat/ComposerControls.tsx
+  s_817545f73fb5a6::t_28e93dcd869826 245,384,831,1160-1187,1189-1226,1228-1229,1554
+clients/nsh/shared/i18n.ts
+  s_817545f73fb5a6::t_1b6252a05e4ffe 1331-1341
+clients/nsh/verification/dogfood_verify.py
+  s_817545f73fb5a6::t_f4d1c0a0938b1b 242,248,402,404,633-637
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "4352ad33739b8ed5528afe274e78999b7313493f",
+  "prompts": {},
+  "sessions": {
+    "s_817545f73fb5a6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab4b-8558-76c0-8118-15899ab2c173",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

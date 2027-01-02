@@ -1,0 +1,25 @@
+clients/gui/scripts/gui-host-lifecycle-smoke.mjs
+  s_13dba5232ee144::t_90f1aaf04c2767 9,222
+clients/gui/scripts/host-activation-smoke.mjs
+  s_13dba5232ee144::t_d6e480b0b0b372 10,160
+clients/gui/scripts/host-scheduled-hibernation-smoke.mjs
+  s_13dba5232ee144::t_6b9725a8d76332 7,155-156,206,218,229
+clients/gui/scripts/remote-native-crash-recovery-smoke.mjs
+  s_13dba5232ee144::t_84c16d74ead4cb 9,289
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "25acf8c15d63b92e69a7f23b18ce40335fe77ed3",
+  "prompts": {},
+  "sessions": {
+    "s_13dba5232ee144": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbb8-08a8-7ed2-8f50-f4fcf17131b4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,24 @@
+core/host/src/browser_service/runtime_store/tests.rs
+  s_87f210ac62fce2::t_c1423984a14c5c 470-482,485-490,492-498,503
+  s_87f210ac62fce2::t_785fb18b2f9883 469,483-484,491,499-501
+  s_87f210ac62fce2::t_f335077fdad60a 502
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6bcc037e9c4a0cf6ca3470abe1e6d6ec8cbb42d2",
+  "prompts": {},
+  "sessions": {
+    "s_87f210ac62fce2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c237-a1d9-76e2-8313-36f2f51a0a43",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_c1423984a14c5c": 2
+  }
+}

@@ -1,0 +1,22 @@
+clients/nsh/tests/ScheduledTasksRewriteProbe.tsx
+  s_89bb86090cc130::t_72f7900700adf4 385,403
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "0097af7323784eedb721ba38eaba5903061f6734",
+  "prompts": {},
+  "sessions": {
+    "s_89bb86090cc130": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "7fc48528-97f1-426b-9405-1cbe11ea1d29",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_72f7900700adf4": 6
+  }
+}

@@ -1,0 +1,52 @@
+scripts/tests/test_mutation_gate.py
+  s_ba758fddf9da85::t_044afc486e5679 43,47,49,52
+  s_ba758fddf9da85::t_17ad7a84056126 48,51
+  s_ba758fddf9da85::t_8187045a621720 42,50
+  s_ba758fddf9da85::t_500dedfa9cb32f 23-25,70-75
+  s_ba758fddf9da85::t_8a371eb073271a 82
+  s_ba758fddf9da85::t_cc4d4d6ae1379c 1-22,26-41,44-46,53-62,64-69,76-81,83-126
+  s_ba758fddf9da85::t_afc021b45699f1 63
+scripts/mutation-gate.mjs
+  s_ba758fddf9da85::t_a2df148c6e25b3 218
+  s_ba758fddf9da85::t_754abc586eac81 183,216,221-225
+  s_ba758fddf9da85::t_6600ffaa82e878 4,179-181
+  s_ba758fddf9da85::t_7d07c8d7f2f994 155-162
+  s_ba758fddf9da85::t_bee59c685b0da7 163
+  s_ba758fddf9da85::t_8614f9a9b20668 1-3,5-154,164-178,182,184-197,199-215,217,219-220,226-245
+  s_ba758fddf9da85::t_81171aed3d3ed8 198
+  s_ba758fddf9da85::t_bfdc5e4c983de1 246-386
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ad78913a7e0a990afe5fddaa6be23b1b75565a46",
+  "prompts": {},
+  "sessions": {
+    "s_ba758fddf9da85": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c9c1-261c-7a31-ab47-86d6e2bd41ad",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_044afc486e5679": 1,
+    "t_17ad7a84056126": 1,
+    "t_500dedfa9cb32f": 1,
+    "t_52b91dc3c60cad": 1,
+    "t_6600ffaa82e878": 1,
+    "t_754abc586eac81": 1,
+    "t_7d07c8d7f2f994": 1,
+    "t_81171aed3d3ed8": 1,
+    "t_8187045a621720": 1,
+    "t_8614f9a9b20668": 1,
+    "t_8a371eb073271a": 1,
+    "t_96d76496d2eadf": 1,
+    "t_a2df148c6e25b3": 1,
+    "t_afc021b45699f1": 1,
+    "t_bee59c685b0da7": 1,
+    "t_cc4d4d6ae1379c": 1
+  }
+}

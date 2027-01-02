@@ -1,0 +1,31 @@
+clients/nsh/tests/BrowserR1FixesProbe.tsx
+  s_aa489072f4f87e::t_ad02a82f4b3805 775
+clients/nsh/features/browser/BrowserWorkbench.tsx
+  s_aa489072f4f87e::t_ddb5cf8e52961e 5-16,26-36,40-44,48-61,65-77,79-98,100-133,143,149,152,158,161-277,368,375,421,428
+  s_aa489072f4f87e::t_9b9a2648b5c0e9 2-4,17,19-24,39,45-46,62-64,78,142,160,293,351,429
+  s_aa489072f4f87e::t_cfcd0910cb455b 99
+  s_aa489072f4f87e::t_ad02a82f4b3805 18,25,37-38
+  s_aa489072f4f87e::t_789544ada6e453 1,47,134-141,144-148,150-151,153-157,159,278-292,294-350,352-367,369-374,376-420,422-427
+clients/nsh/app-shell/AppShell.tsx
+  s_aa489072f4f87e::t_ad02a82f4b3805 7-8,331,706,852,2737,4419,4497,4508,4569-4581
+clients/nsh/app-shell/BrowserSlot.tsx
+  s_aa489072f4f87e::t_ad02a82f4b3805 1-8,16,47,59
+  s_aa489072f4f87e::t_ddb5cf8e52961e 9-15,17-45,49-58
+  s_aa489072f4f87e::t_7164b858bba8d0 46,48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "718c9d0360015ee81e6ba04bb96d9e9170e4b1b0",
+  "prompts": {},
+  "sessions": {
+    "s_aa489072f4f87e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c782-d730-76a3-b588-afb8274f6632",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+scripts/tests/test_check_architecture.py
+  s_473c96733c7546::t_ea5311dd5c2451 207,209,213,215,219,221,225,227,296
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "0f41d580e7a9eef4c2a7dbfd362d80e04ccb5dbd",
+  "prompts": {},
+  "sessions": {
+    "s_473c96733c7546": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cad1-10a3-70d1-8d2e-e5f3482fbc7d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ea5311dd5c2451": 1
+  }
+}

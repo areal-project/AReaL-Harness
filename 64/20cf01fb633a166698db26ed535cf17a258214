@@ -1,0 +1,21 @@
+deliverables/harness-rsi-story/公众号.md
+  s_96a24a6a75ee49::t_78f213203ee149 1-209
+deliverables/harness-rsi-story/知乎.md
+  s_96a24a6a75ee49::t_e11fbd9b9da204 1-232
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "6420cf01fb633a166698db26ed535cf17a258214",
+  "prompts": {},
+  "sessions": {
+    "s_96a24a6a75ee49": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a298e3-f3c4-7611-8e62-3f071a094752",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

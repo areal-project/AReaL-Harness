@@ -1,0 +1,28 @@
+docs/development/client-core-mobile-alignment.md
+  s_473c96733c7546::t_9bae2bf2557530 3,5,7,9,11-13,15,17,19,21
+docs/development/guardrails.en.md
+  s_473c96733c7546::t_9bae2bf2557530 19,57
+docs/development/client-core-mobile-alignment.en.md
+  s_473c96733c7546::t_9bae2bf2557530 3,5,7,9,11-13,15,17,19,21
+docs/development/guardrails.md
+  s_473c96733c7546::t_9bae2bf2557530 19,57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "47f86bfa932c66bfea2b35bd7ab2e4124fbc77c1",
+  "prompts": {},
+  "sessions": {
+    "s_473c96733c7546": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cad1-10a3-70d1-8d2e-e5f3482fbc7d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9bae2bf2557530": 2
+  }
+}

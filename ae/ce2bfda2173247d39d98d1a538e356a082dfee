@@ -1,0 +1,25 @@
+core/host/src/staged_runtime/tests.rs
+  s_68a0df9be62811::t_a36680f75146c8 979,1007
+  s_68a0df9be62811::t_bf01e888f49af8 819-820
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "aece2bfda2173247d39d98d1a538e356a082dfee",
+  "prompts": {},
+  "sessions": {
+    "s_68a0df9be62811": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c6df-cc72-7712-90b0-9ba6f34ce104",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8eb176681e3b45": 4,
+    "t_a36680f75146c8": 4,
+    "t_bf01e888f49af8": 4
+  }
+}

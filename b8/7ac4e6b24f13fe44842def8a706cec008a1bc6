@@ -1,0 +1,49 @@
+clients/nsh/tests/DeferredRace.test.ts
+  s_6af4e418843868::t_e75364bc5428da 336-373
+clients/nsh/tests/DeferredComposer.test.tsx
+  s_6af4e418843868::t_b5c89890a0f101 399-404
+  s_6af4e418843868::t_e75364bc5428da 323-398,405-408
+clients/nsh/tests/DeferredComposerProbe.tsx
+  s_6af4e418843868::t_e75364bc5428da 13-14,22-27,71,168-179,185,241,265
+  s_6af4e418843868::t_ceaa0f113794ee 166-167
+clients/nsh/features/chat/ChatFeature.tsx
+  s_6af4e418843868::t_316474f1a2b2bc 963-964,1920,1926,1930-1931,1954,2047,2243-2244
+  s_6af4e418843868::t_b5c89890a0f101 1921-1922,1956,2242
+clients/nsh/features/chat/composer/outgoing.ts
+  s_6af4e418843868::t_316474f1a2b2bc 31
+clients/nsh/features/chat/drafts.ts
+  s_6af4e418843868::t_cf32c30980d234 82
+clients/nsh/app-shell/AppShell.tsx
+  s_6af4e418843868::t_cf32c30980d234 443-444,521-523,529,545,550-552,563-568
+clients/nsh/features/chat/types.ts
+  s_6af4e418843868::t_cf32c30980d234 631
+clients/client-ts/src/composer-session/deferred.test.ts
+  s_6af4e418843868::t_b5c89890a0f101 74-77
+clients/nsh/features/chat/composer/deferredDraft.ts
+  s_6af4e418843868::t_316474f1a2b2bc 41,83,92-95,107,182,232-235,241-249,251,296
+clients/client-ts/src/composer-session/deferred.ts
+  s_6af4e418843868::t_316474f1a2b2bc 87-90,98,109,120-121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "b87ac4e6b24f13fe44842def8a706cec008a1bc6",
+  "prompts": {},
+  "sessions": {
+    "s_6af4e418843868": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d4a9-c717-7240-bc9c-7f597b8bfeff",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_316474f1a2b2bc": 1,
+    "t_b5c89890a0f101": 1,
+    "t_ceaa0f113794ee": 1,
+    "t_cf32c30980d234": 1,
+    "t_e75364bc5428da": 1
+  }
+}

@@ -1,0 +1,29 @@
+core/host-protocol/generated/host_protocol.rs
+  s_13dba5232ee144::t_aa01e98eb94067 2,15390-15391,24545-24546
+clients/client-ts/generated/host-protocol.ts
+  s_13dba5232ee144::t_aa01e98eb94067 2,8,497,748
+schemas/areal-host-protocol-v1.json
+  s_13dba5232ee144::t_aa01e98eb94067 12553-12554,14864-14865
+clients/gui/packages/client/generated/host-protocol.d.ts
+  s_13dba5232ee144::t_74faedb1402026 2,397,648
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "2fdc37c2e6ba26f386c2a906c995e7864399557c",
+  "prompts": {},
+  "sessions": {
+    "s_13dba5232ee144": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbb8-08a8-7ed2-8f50-f4fcf17131b4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_aa01e98eb94067": 1,
+    "t_d63935c8ad8372": 1
+  }
+}

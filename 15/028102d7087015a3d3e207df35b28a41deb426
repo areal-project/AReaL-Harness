@@ -1,0 +1,21 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_6e99a32688b8c9::t_254d08c16b8054 319
+clients/nsh/tests/DeferredRace.test.ts
+  s_6e99a32688b8c9::t_228328452b4d83 180-187
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "15028102d7087015a3d3e207df35b28a41deb426",
+  "prompts": {},
+  "sessions": {
+    "s_6e99a32688b8c9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c103-e3ae-7422-9e57-5c1278893dc4",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+scripts/tests/test_nsh_smoke_fast_path.py
+  s_1677bc7c1d6fce::t_bfea867d754a75 17-93,143
+  s_1677bc7c1d6fce::t_7362276889f1bf 16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "b8a5fd2dc05e47860ef5b9669ec531fd603eae7a",
+  "prompts": {},
+  "sessions": {
+    "s_1677bc7c1d6fce": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "d3306be7-4487-4a8f-9d3e-ac8838ead279",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_bfea867d754a75": 2
+  }
+}

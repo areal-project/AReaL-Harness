@@ -1,0 +1,22 @@
+clients/nsh/verification/run-mutation-benchmark.mjs
+  s_e7b0c70f198503::t_afb1c33f75fc4b 107-116,217-221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "00dfe7cbda22fe77039857ec386d7e8647551feb",
+  "prompts": {},
+  "sessions": {
+    "s_e7b0c70f198503": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b514-3aff-7c32-bb7d-4904633aa573",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_afb1c33f75fc4b": 5
+  }
+}

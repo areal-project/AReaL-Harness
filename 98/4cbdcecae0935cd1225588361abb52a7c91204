@@ -1,0 +1,25 @@
+scripts/tests/test_ci_contracts.py
+  s_cde8758b0b1ff3::t_4a19b81a696a49 7154
+  s_cde8758b0b1ff3::t_ae42357e90a007 7104-7105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "984cbdcecae0935cd1225588361abb52a7c91204",
+  "prompts": {},
+  "sessions": {
+    "s_cde8758b0b1ff3": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "29e7896b-7406-4004-a1cf-19c298a76e3d",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4a19b81a696a49": 5,
+    "t_7a8af838a327f2": 5,
+    "t_ae42357e90a007": 5
+  }
+}

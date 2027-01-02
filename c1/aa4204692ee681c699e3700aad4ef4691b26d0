@@ -1,0 +1,85 @@
+clients/nsh/tests/SideChat.test.tsx
+  s_b9df3434b8a5ef::t_a7269d78043154 1020-1021,1087-1088,1743-1744,3817-3818
+clients/nsh/tests/Standalone.test.tsx
+  s_b9df3434b8a5ef::t_9e38c0dbcfbc1c 75,83-84
+clients/nsh/tests/Files.test.tsx
+  s_b9df3434b8a5ef::t_148b3e85863bc1 27,55,72
+clients/nsh/tests/Browser.test.tsx
+  s_b9df3434b8a5ef::t_c7f07ace59211f 1677-1678,1691-1692,1711-1712,1741-1742,1810-1811,1850-1851,1946-1947,1966-1967,1975-1976,1981-1982,2055-2056,2133-2134
+clients/nsh/tests/ParityLoop2.test.tsx
+  s_b9df3434b8a5ef::t_30f4fe1e64be29 72-73
+clients/nsh/app-shell/AppShell.tsx
+  s_b9df3434b8a5ef::t_63e620020210b8 40,151-157,526-528,876,880-881,2464,2466,2527-2619,2635-2642,3310-3327,3502-3504,3508-3510,3893-3896,3911-3912,3914-3926,3928-4128
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_b9df3434b8a5ef::t_21f7ce0c618e44 154,391-392,401,518-519,540-541,562-563,583-584,642-643,679-680,742-743,764-765,796-797
+clients/nsh/tests/RightPaneWorkbench.test.tsx
+  s_b9df3434b8a5ef::t_8226fa1f4f2a96 1-203
+clients/nsh/tests/Swarm.test.tsx
+  s_b9df3434b8a5ef::t_c2a68968ac1be6 10-12,22-25,70-73
+clients/nsh/tests/DesktopPolish.test.tsx
+  s_b9df3434b8a5ef::t_a551eb0d5426a8 622-623
+clients/nsh/app-shell/RightWorkbenchTabBar.tsx
+  s_b9df3434b8a5ef::t_aaa197fa35f471 1-24,26-134,136-242
+  s_b9df3434b8a5ef::t_fa953c282d75c9 25,135
+clients/nsh/tests/ReviewPane.test.tsx
+  s_b9df3434b8a5ef::t_58a89e997f2ac3 74-75,101-102
+clients/nsh/verification/L1Journeys.test.tsx
+  s_b9df3434b8a5ef::t_dcb63a1575e880 322-323
+clients/nsh/shared/i18n.ts
+  s_b9df3434b8a5ef::t_08f8fff8c2341d 514-519
+clients/nsh/tests/StandaloneShellProbe.tsx
+  s_b9df3434b8a5ef::t_849b62074b00c0 70-74
+clients/nsh/tests/RightPaneWorkbenchProbe.tsx
+  s_b9df3434b8a5ef::t_370aaf535641e9 101-102,106
+  s_b9df3434b8a5ef::t_a1dff453eef9e5 103,107
+  s_b9df3434b8a5ef::t_2fa331ba037ece 96
+  s_b9df3434b8a5ef::t_6bcd8384aa744e 1-95,97-100,104-105,108-129
+clients/nsh/verification/style-budget.json
+  s_b9df3434b8a5ef::t_cb337d2df2472f 2-3
+clients/nsh/tests/visual/SwarmVisual.test.tsx
+  s_b9df3434b8a5ef::t_04fff0b44026bd 8-11,19-20
+clients/nsh/tests/visual/WorkbenchVisual.test.tsx
+  s_b9df3434b8a5ef::t_644c7f667875b0 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c1aa4204692ee681c699e3700aad4ef4691b26d0",
+  "prompts": {},
+  "sessions": {
+    "s_b9df3434b8a5ef": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "47fda280-39d3-4cd6-9af7-4af839cfae43",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_04fff0b44026bd": 1,
+    "t_08f8fff8c2341d": 1,
+    "t_148b3e85863bc1": 1,
+    "t_21f7ce0c618e44": 1,
+    "t_2fa331ba037ece": 1,
+    "t_30f4fe1e64be29": 1,
+    "t_370aaf535641e9": 1,
+    "t_58a89e997f2ac3": 1,
+    "t_63e620020210b8": 1,
+    "t_644c7f667875b0": 1,
+    "t_6bcd8384aa744e": 1,
+    "t_8226fa1f4f2a96": 1,
+    "t_849b62074b00c0": 1,
+    "t_9daac6f60e5377": 1,
+    "t_9e38c0dbcfbc1c": 1,
+    "t_a1dff453eef9e5": 1,
+    "t_a551eb0d5426a8": 1,
+    "t_a7269d78043154": 1,
+    "t_aaa197fa35f471": 1,
+    "t_c2a68968ac1be6": 1,
+    "t_c7f07ace59211f": 1,
+    "t_cb337d2df2472f": 1,
+    "t_dcb63a1575e880": 1,
+    "t_fa953c282d75c9": 1
+  }
+}

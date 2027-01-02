@@ -1,0 +1,19 @@
+clients/cli/src/acp/backend.rs
+  s_646b1df5bee007::t_2913d6bdc746a7 100-111,1044,1065-1066,1076,1113,1659-1669
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7c493f183f1c66dc10d48939c3709d5642041eb4",
+  "prompts": {},
+  "sessions": {
+    "s_646b1df5bee007": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c077-f601-7642-9a06-a314cec0695e",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

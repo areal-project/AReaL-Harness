@@ -1,0 +1,132 @@
+clients/nsh/tests/SlotPluginRegistry.test.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 1-114
+clients/client-core/src/lib.rs
+  s_2708e988118e29::t_8926c7a8c11ec3 14-17
+clients/nsh/App.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 30-31,34,40-41
+clients/nsh/features/settings/index.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 17
+clients/nsh/oxlint.nsh-style.json
+  s_2708e988118e29::t_8926c7a8c11ec3 7
+clients/nsh/oxlint-plugin-nsh/rules.test.mjs
+  s_2708e988118e29::t_8926c7a8c11ec3 15,214-320
+clients/nsh/features/chat/hostMedia.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 1
+clients/nsh/shared/sessionStateRuntime.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 1
+clients/client-core/tests/domain-command-locator-vectors.json
+  s_2708e988118e29::t_8926c7a8c11ec3 1-241
+clients/nsh/features/chat/ProjectlessEmptyComposer.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 23
+clients/nsh/features/settings/crud/plugins.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 2
+clients/nsh/features/settings/pages/McpAndSkillsSections.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 2
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 7
+clients/client-core/src/recovery.rs
+  s_2708e988118e29::t_8926c7a8c11ec3 378-923
+clients/nsh/features/browser/viewport.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 5
+scripts/tests/test_check_architecture.py
+  s_2708e988118e29::t_8926c7a8c11ec3 175-192
+clients/nsh/features/chat/types.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 533
+clients/nsh/features/files/FilesPane.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 25
+clients/nsh/tests/SlotPluginRegistryProbe.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 1-495
+clients/nsh/features/chat/Transcript.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 20
+clients/nsh/features/chat/ChatFeature.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 10
+clients/nsh/shared/focusGuard.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 86,108-117
+clients/nsh/features/registry.json
+  s_2708e988118e29::t_8926c7a8c11ec3 1-4
+clients/nsh/shared/markdownRuntime.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 1
+clients/nsh/features/chat/rows.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 9
+clients/nsh/shared/modeARuntime.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 1-6
+clients/client-core/tests/client_state_contract_vectors.rs
+  s_2708e988118e29::t_8926c7a8c11ec3 287-523
+clients/nsh/features/side/sideController.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 2
+clients/nsh/tests/domainTransportAndDevLoop.test.mjs
+  s_2708e988118e29::t_8926c7a8c11ec3 1-1053
+clients/nsh/app-shell/AppShell.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 135,140-151,254-269,286-289,1143-1146,1150,2045,2534,2578-2580,2679-2897,2905-2908,2915-2922,2926,2934-2937,2945-2963,3329,4161-4162,4319-4324,4522-4574
+clients/nsh/verification/style-budget.json
+  s_2708e988118e29::t_8926c7a8c11ec3 4-59,65-66
+  s_2708e988118e29::t_a7906ac7a7195d 60-64
+clients/nsh/features/trajectory/TrajectoryInspector.tsx
+  s_2708e988118e29::t_ac63f1cf29285c 15
+schemas/architecture-manifest.json
+  s_2708e988118e29::t_8926c7a8c11ec3 104-106,112,117
+clients/nsh/features/side/SidePane.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 2
+clients/nsh/features/surfaces/ManageWindow.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 9
+clients/nsh/shared/domainTransport.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 1-1054
+clients/nsh/features/sidebar/index.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 2
+clients/nsh/scripts/smoke.sh
+  s_2708e988118e29::t_8926c7a8c11ec3 195-197
+clients/nsh/nsh.json
+  s_2708e988118e29::t_8926c7a8c11ec3 60
+clients/nsh/features/settings/NativeSettingsWindow.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 8,21-23,119-138,144,151-152,172,183-190,193-226,230-235,237,241,300-310,388-419,421-425,428-491,534-536,539-557,581-601,770-771
+clients/nsh/shared/slotRegistry.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 1-505
+clients/nsh/transports/localHostTransport.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 10-15,289-290,293,478-480,512-517,535,766-767,880,904,1136-1160,1163,1508,2906
+clients/nsh/verification/style.mjs
+  s_2708e988118e29::t_8926c7a8c11ec3 96-98,132-192,194-196,200-225,227-232,239-240,246,302-314,316-322,326-328
+clients/nsh/features/chat/workflows.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 2
+clients/nsh/scripts/dev-with-isolated-host.mjs
+  s_2708e988118e29::t_8926c7a8c11ec3 16-39,42-139,176-180,182,185-198,201-212,215-216,218-252,254-287,289,291-295,297-309,311-350,354-451,453-480,482-483,486,488-491
+clients/nsh/shared/i18n.ts
+  s_2708e988118e29::t_34802ede4b099d 2330
+  s_2708e988118e29::t_8926c7a8c11ec3 2331-2337
+clients/nsh/app-shell/RightWorkbenchTabBar.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 11,19-29,61-64,83-89,100,107,267-275
+  s_2708e988118e29::t_2d202801c32ace 276
+clients/nsh/features/chat/ForkActionAndInheritedHeader.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 2
+clients/nsh/features/chat/ToolEventCard.tsx
+  s_2708e988118e29::t_8926c7a8c11ec3 4
+clients/nsh/shared/featureI18n.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 1-73
+clients/nsh/shared/slotContext.ts
+  s_2708e988118e29::t_8926c7a8c11ec3 1-341
+clients/nsh/oxlint-plugin-nsh/index.mjs
+  s_2708e988118e29::t_8926c7a8c11ec3 227-294,299
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e2fa6c8b7cd0c452fb82748dcf42d1dae91e44a1",
+  "prompts": {},
+  "sessions": {
+    "s_2708e988118e29": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "281807ed-b64e-4cb8-b250-ab7274e242d3",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_34802ede4b099d": 1,
+    "t_5469fb7458df23": 1,
+    "t_5bec30f6ec0e09": 1,
+    "t_8926c7a8c11ec3": 1,
+    "t_a7906ac7a7195d": 1,
+    "t_ac63f1cf29285c": 1
+  }
+}

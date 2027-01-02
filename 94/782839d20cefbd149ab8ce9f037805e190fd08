@@ -1,0 +1,35 @@
+scripts/tests/test_ci_contracts.py
+  s_3b834466751175::t_6fea0070cd828d 61-66,853-870,3116-3120
+  s_3b834466751175::t_23b0262deeb4db 851-852
+.github/workflows/ci.yml
+  s_3b834466751175::t_a06882bbef63c3 27,29-30
+.github/workflows/gui.yml
+  s_3b834466751175::t_86d3732b91c919 41,43-44
+docs/development/guardrails.en.md
+  s_3b834466751175::t_b88a196e703b12 10
+docs/development/guardrails.md
+  s_3b834466751175::t_f0798e58f4472a 10
+docs/development/testing.en.md
+  s_3b834466751175::t_52514332419c10 101-103,445
+docs/development/testing.md
+  s_3b834466751175::t_c9d7c6ec6e08e3 99-101,463
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "94782839d20cefbd149ab8ce9f037805e190fd08",
+  "prompts": {},
+  "sessions": {
+    "s_3b834466751175": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a279a9-686a-78c2-be74-a2b2ce1a9dba",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6fea0070cd828d": 2
+  }
+}

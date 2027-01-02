@@ -1,0 +1,24 @@
+core/host/src/host_db.rs
+  s_de21b96c3a3c99::t_7edd126dae2e13 54-71
+clients/cli/tests/host_lifecycle.rs
+  s_de21b96c3a3c99::t_0b58b0cfe3aa32 2,727-732,755-757,760-762,816,820,822-830,840-847,879-885,952-959
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "69d288d9b446f53fc26a152d5765e55b4446086c",
+  "prompts": {},
+  "sessions": {
+    "s_de21b96c3a3c99": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca9a-bee8-7fb0-87a8-eed872b600c5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_68564897ac824d": 2
+  }
+}

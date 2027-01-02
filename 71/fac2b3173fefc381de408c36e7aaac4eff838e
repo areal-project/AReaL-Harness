@@ -1,0 +1,198 @@
+core/host/src/server.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 123-124,328-331,694-702,704,708-711,800-816,819,860,903-910,938,998,1001-1002,1022-1028,1037-1041,1059,1061,1073,1075,1078,1131,1151,1164,1191-1195,1490,1519-1521,1730,1753,2029,2663-2671,2871-2878,3445,3828,4219-4223,4549-4559,4720-4721,4841-4843,4922,4928,4970-4985,5006-5008,5185-5190,5243-5251
+clients/cli/tests/os_lifecycle.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 1-614
+core/host/src/staged_runtime/tests.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 11,51,56,59,61-65,85,110,172,258,319,428,446,453-454,456,502-544
+docs/design/backend-lifecycle.en.md
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 21-36,51-52,60,72,74,78-80,82
+core/host/src/staged_runtime/mod.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 1,21-26,67-144,163-168,173-179,282-293,296,298-304,314-338,340,344-345,359-360,362-364,402-403,409-413,434-441,454-456,458-459,461-464,471,484-487,500-501,509,519-522,524-549
+core/host/src/convergence/tests.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 385-392
+core/host/src/schedule_admission.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 749,751,753-758,764,2394-2397,2464-2465,2467-2468
+core/host/src/lifecycle/tests.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 375-376,405-409,414-416,419,424-428,430,433-437,444-460
+clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/task-center.css
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 1-35,38-40,45-50,52,54-60,77-92,96-98,101-104,129-558,645-648,650,652,655-658,660,663-666,668-669,671,675,677,680,687-689,693,695,698-699,702,704,707,709-712,714,717-718,720,723,725-726,746-752,802,808-809,812-819
+docs/design/backend-lifecycle.md
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 21-36,51-52,60,72,74,78-80,82
+core/local-service/src/client.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 150-152,301-320,324-335,346-349,352
+core/host/src/activity.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 34-48
+schemas/areal-host-protocol-v1.json
+  s_a9ce508d83c2ca::t_a79cedf2646d5c 1639
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 395-444,1846-1895,13105-13154,49468-49517
+core/host/src/upgrade_handoff.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 1-640
+core/host/src/server_tests.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 489-491,494-495,501-502,510,529,1177-1178,1184,2241,2279,2449
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 2-12,14-17,23,26,37,40,43,60-96,112,134-135,139,176-181,183-186,191-213,229-358,360-365,368,372,375,377-390,392-403,405,408-410,412,414-442,445-497,500-503,505,507-512,514-516,534,542
+core/host/src/idle.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 17,23,25-28,80,86,89,97-102,122,126,137,181-184,246-247
+core/host/src/web_http.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 61-69,78,110,290,427,432
+clients/gui/renderer/src/task-center/taskPresentation.test.ts
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 7,11,146-166
+  s_a9ce508d83c2ca::t_4ce96a28347124 167
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 76-77
+core/host/src/browser_service/runtime_store.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 27-29,228-231,284-286,290-291,299-300
+core/host/src/loopback.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 172-173,184,192
+core/host/src/service_run.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 1,28-30,48-52,66-67,69-77,79,97-99,103-106,207,218,220,224-229,234,316-340,344,358,394-396,407-428,431,549-555,558,561-562,564-566,568-569,571,573-589,591
+core/host/src/staged_runtime/update.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 11,15,56,81,121-122,124-125,129,142-143
+docs/development/releasing.en.md
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 146
+core/host/src/browser_service/bundled.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 1,11,18,59-66
+core/host/src/staged_runtime/bundle.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 7,9-10,12-13,60-62,149,157,165,171-175,199,203,217,219-234,245-251,253,261,294,320,336-367
+clients/gui/scripts/package-users.test.cjs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 296-373
+clients/gui/renderer/src/TaskCenter.layout.css
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 17-20,39,86-103,108-112
+clients/gui/scripts/history-copy-smoke.mjs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 12,155-157,159-167,169-179
+  s_a9ce508d83c2ca::t_a79cedf2646d5c 154,168
+clients/gui/renderer/src/task-center/RunHistory.tsx
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 2,8-13,48,53,85-86,92-100,106,109-116,118-133
+core/host/src/activation_recovery.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 259-262,529-535
+clients/gui/renderer/src/ScheduledTaskEditDialog.tsx
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 9-13,30,58,71,79,88-89,96,102-110,113,129,156-158,162,166-194,196-204,227,229,266,271,298,302,318,322,330-437,439,447-448,490-497,504
+core/host/src/convergence/archive.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 45-47
+core/host/src/loopback_tests.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 29
+core/host/src/staged_runtime/signature.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 61,78,85-107
+clients/gui/app/src/update/controller.cjs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 3-13,21,24,48-49,158-162,248-263,272-273
+core/local-service/src/distribution.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 1-34
+clients/cli/tests/host_lifecycle.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 529-534,699-703
+clients/gui/renderer/src/task-center/taskPresentation.ts
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 205-240
+core/local-service/src/native_process.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 105-114
+clients/gui/scripts/support/composer-transitions.mjs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 877
+clients/gui/packages/client/generated/host-protocol.d.ts
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 155-156,221,238
+  s_a9ce508d83c2ca::t_a79cedf2646d5c 2
+core/host/src/browser_service/runtime_store/tests.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 411,413,417,555-566,574-584,992,996,1054-1085
+  s_a9ce508d83c2ca::t_6e170c46cc996e 1086
+clients/cli/src/main.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 224-275,277,279-286,441-454
+  s_a9ce508d83c2ca::t_0155c1770260f9 455
+core/host/src/updates.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 50-51,184,237-288,290-296,966-970,1137,1156-1159,1292-1295,1333-1336,1385,1387-1389,1436-1438,1440-1441,1493,1521-1540,1542-1552,1557,1742
+core/host/src/local_relay/takeover.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 168-178,182
+core/host/src/lifecycle_v2/mod.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 1-453
+docs/development/releasing.md
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 149
+core/host/src/browser_service/lifecycle.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 80,316,332,349,354-370,407-409
+core/local-service/src/inventory.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 1-549
+core/host/src/client.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 22,33-37,123,236-238,366,369-388
+core/host/src/browser_service/runtime_store/media.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 74-85,88,99-101,110,174,188-203,205,214-215,217-243,246-257,263-266,376-392
+core/protocol/generated/host_protocol.rs
+  s_a9ce508d83c2ca::t_a79cedf2646d5c 2
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 5583-5645,5662-5695,5699-5761,5808-5819,5835-5846,5854-5863,9925-9987,9996-10029,10276-10338,10347-10379
+  s_a9ce508d83c2ca::t_d1246cf7a95f13 10380
+core/host/src/recovery_index.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 113,195-197,253-277,311-325,342,421,440-441,449-455
+clients/gui/scripts/history-source-core.test.mjs
+  s_a9ce508d83c2ca::t_a79cedf2646d5c 41
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 2,8,35-36,86-97
+clients/gui/scripts/desktop-owner.test.cjs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 134,194,196-197,206,212,214,218-219
+core/host/src/lib.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 47,53-54,67,282
+core/host/src/browser_service/runtime_store/descriptor.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 18,258,262-264
+core/host/src/schedule_admission/tests/exclusive_creation.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 91-93,211-249
+  s_a9ce508d83c2ca::t_3986fa9d560220 250
+core/host/src/retirement.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 61
+clients/gui/renderer/src/task-center/TaskCenterRedesign.browser.test.tsx
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 10,20,59-61,78,95,106-107,114,132,138,144,150,157,164-169,172-175,178-185,189,220-228,230-234,240-271,292,295-301,309-311,313-314,317,322,325,328-331,334-346,352,356-357,359,361-461,463-464
+clients/cli/src/host.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 214-224,226-227,563-573,575,682
+core/host/src/lifecycle/anchor.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 100-102,116-128,149,166,172-174,179-182,195-221,225-231,244-246,254-256
+core/host/src/credential_io.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 75-76
+core/host/src/lifecycle_v2/offline.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 1-215
+core/host/src/convergence.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 164-169,339
+core/host/src/lifecycle_v2/tombstone.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 1-41
+core/host/src/local_relay.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 143,159,164,639,641,647
+core/host/src/updates_recovery_tests.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 58,64,130-131,134,333,341-397
+  s_a9ce508d83c2ca::t_6ce1bcc4e33b80 398-399
+clients/gui/renderer/src/i18n/messages/operations.ts
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 758-796
+core/host/src/resource_inspections.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 319
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 4-8,20-22,28,32,36,39-40,54-55,81,95-97,104,108,130-146,148-151,153-154,158-195,198-250,252-294,296-307,309,353-375,378,380-382,384-442,452,458,463-471
+core/host/src/lifecycle/mod.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 75-79,198-202,215-216,240-242,379-404,737-743,760-765
+core/host/src/schedule_store.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 126-150,153-159,173-213,228,232,234,253,255
+core/host/examples/package-host-runtime.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 1-19
+core/local-service/src/lib.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 2,5,8
+core/service-host/src/lib.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 114-126,473
+core/host/src/lifecycle/receipt.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 37-44,251
+core/host/src/schedule_store/tests.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 819-844
+clients/gui/scripts/update.test.cjs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 872-973
+clients/gui/app/src/update/package-users.cjs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 355-472,474-476
+core/local-service/src/native_process/tests.rs
+  s_a9ce508d83c2ca::t_5c4d47e4a571b7 366-417
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "71fac2b3173fefc381de408c36e7aaac4eff838e",
+  "prompts": {},
+  "sessions": {
+    "s_a9ce508d83c2ca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b1a2-8acd-73b0-926e-da9a35e28309",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5c4d47e4a571b7": 1,
+    "t_a79cedf2646d5c": 1
+  }
+}

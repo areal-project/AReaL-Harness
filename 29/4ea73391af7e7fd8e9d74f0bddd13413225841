@@ -1,0 +1,100 @@
+clients/gui/renderer/src/host-services.test.ts
+  s_ebfc81c676ce11::t_b0e334856bafb9 6761-6815
+clients/gui/renderer/src/composer/useComposerDraft.ts
+  s_ebfc81c676ce11::t_2ece69b0514089 23,38,49-62,65,79-82,93-97,134-139,141-144,147,158-162,183,228,242-243,260-263
+clients/gui/packages/client/src/command.ts
+  s_ebfc81c676ce11::t_fe622156e455db 54-69,77,82
+clients/gui/renderer/src/DraftComposer.tsx
+  s_ebfc81c676ce11::t_bd66eaa729096b 1123
+  s_ebfc81c676ce11::t_7d54f4dbbd4341 34,122,126,129,132-133,136-143,178-236,250,258-269,469-470,474-477,483,492-505,509-512,532-552,562-567,585,628-629,658-666,712,716,719,721-723,731-732,746,807-809,811-820,823-869,875-895,898-913,941-943,966-975,977-979,1004-1007,1042-1046,1053-1056,1101-1112,1124-1127,1129-1134,1141-1143,1149-1151,1218-1239,1245,1252-1253,1266-1280,1285-1323,1369-1371
+  s_ebfc81c676ce11::t_ce8d4e3bac9f40 506-508,1258-1260
+  s_ebfc81c676ce11::t_87a464f2ee51b8 1281-1284
+core/engine/src/turns.rs
+  s_ebfc81c676ce11::t_f7ed2b5bed6e57 528-529,536
+clients/gui/renderer/src/snapshots/drafts.ts
+  s_ebfc81c676ce11::t_87a464f2ee51b8 120,128-130
+  s_ebfc81c676ce11::t_42279f4c3b9bcc 119,121-122,144-147
+clients/gui/renderer/src/pendingMessage.ts
+  s_ebfc81c676ce11::t_8fb09a878ae9de 98-103,105-113
+clients/gui/renderer/src/host-services.ts
+  s_ebfc81c676ce11::t_957a1f77077842 2099-2104,2113-2114
+  s_ebfc81c676ce11::t_745ed3ac103f6e 1624-1625,1629-1631,1638-1642
+  s_ebfc81c676ce11::t_2d45f0567768f6 2105
+clients/gui/renderer/src/draftComposerState.ts
+  s_ebfc81c676ce11::t_44a8153e93210a 5,58-65
+  s_ebfc81c676ce11::t_5c6b1cb6f7e3bb 69-71
+clients/gui/packages/workbench/client/desktop-contract/conversation.ts
+  s_ebfc81c676ce11::t_60b73c6375f9c8 533-535
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_ebfc81c676ce11::t_87a464f2ee51b8 1530,1960,1969
+  s_ebfc81c676ce11::t_83ec04fb60dc0d 1415-1416,1933-1942,1966-1968
+  s_ebfc81c676ce11::t_41cd82f81edee5 11-12,1399-1401,1408-1414,1417-1423,1450-1451,1464,1466-1469,1472-1473,1482-1489,1498-1502,1505,1515-1529,1531-1582,1753-1833,1844,1852-1855,1858,1860-1861,1864-1866,1870,1930-1932,1943-1959,1961-1965,1970-1994
+  s_ebfc81c676ce11::t_042bf270fc8a26 1834-1843,1845-1851,1856-1857,1859,1862-1863,1867-1869,1871-1929
+clients/gui/renderer/src/pendingMessage.test.ts
+  s_ebfc81c676ce11::t_87a464f2ee51b8 63-68
+  s_ebfc81c676ce11::t_38bee0692d1022 48-62,69-83,91
+clients/gui/renderer/src/draft-composer/DraftComposerSurface.tsx
+  s_ebfc81c676ce11::t_28a18a56d48de5 76,95,541,549
+clients/gui/renderer/src/recoveryPresentation.test.ts
+  s_ebfc81c676ce11::t_278b5f18ba31d9 20-110
+clients/gui/renderer/src/recoveryPresentation.ts
+  s_ebfc81c676ce11::t_a7eff72691fbc3 113-124,128,132-135
+clients/gui/renderer/src/composer/outbox.ts
+  s_ebfc81c676ce11::t_8a76701dcdda3b 15-16,204,255,318,328
+  s_ebfc81c676ce11::t_1aad6f864747fc 145-150,152-153,155,161
+clients/gui/renderer/src/Composer.tsx
+  s_ebfc81c676ce11::t_87a464f2ee51b8 205
+  s_ebfc81c676ce11::t_46565fa6f408c4 210-212,350-355,395,521-522,558
+  s_ebfc81c676ce11::t_585a2ca8fb9868 12,202-204,206-207,209,222,287-294,462
+clients/gui/renderer/src/composer/useComposerSession.ts
+  s_ebfc81c676ce11::t_37e9b9ad996c38 78
+clients/gui/renderer/src/snapshots/drafts.test.ts
+  s_ebfc81c676ce11::t_c3900dfd52cbff 144-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "294ea73391af7e7fd8e9d74f0bddd13413225841",
+  "prompts": {},
+  "sessions": {
+    "s_ebfc81c676ce11": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "be1eef45-6c26-4a20-af8a-67646bb2698d",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_042bf270fc8a26": 1,
+    "t_1aad6f864747fc": 1,
+    "t_278b5f18ba31d9": 1,
+    "t_28a18a56d48de5": 1,
+    "t_2d45f0567768f6": 1,
+    "t_2ece69b0514089": 1,
+    "t_37e9b9ad996c38": 1,
+    "t_38bee0692d1022": 1,
+    "t_41cd82f81edee5": 1,
+    "t_42279f4c3b9bcc": 1,
+    "t_44a8153e93210a": 1,
+    "t_46565fa6f408c4": 1,
+    "t_585a2ca8fb9868": 1,
+    "t_5c6b1cb6f7e3bb": 1,
+    "t_60b73c6375f9c8": 1,
+    "t_745ed3ac103f6e": 1,
+    "t_7d54f4dbbd4341": 1,
+    "t_83ec04fb60dc0d": 1,
+    "t_87a464f2ee51b8": 1,
+    "t_8a76701dcdda3b": 1,
+    "t_8fb09a878ae9de": 1,
+    "t_957a1f77077842": 1,
+    "t_a7eff72691fbc3": 1,
+    "t_b0e334856bafb9": 1,
+    "t_bd66eaa729096b": 1,
+    "t_c3900dfd52cbff": 1,
+    "t_ce8d4e3bac9f40": 1,
+    "t_f7ed2b5bed6e57": 1,
+    "t_fe622156e455db": 1
+  }
+}

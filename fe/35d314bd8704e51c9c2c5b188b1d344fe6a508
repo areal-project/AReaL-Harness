@@ -1,0 +1,57 @@
+scripts/macos-async-sweep.py
+  s_76a24e63e83ee0::t_d84352339d613a 47,49-51,53,55-82
+  s_76a24e63e83ee0::t_d093074fde342c 384,557
+  s_76a24e63e83ee0::t_482639d82bfd60 1-46,48,52,54,83-383,385-556,558-655
+clients/gui/scripts/packaging-dependencies.test.cjs
+  s_76a24e63e83ee0::t_5c0a0d97d5506d 809-819,822,824,829
+  s_76a24e63e83ee0::t_7ead850c8f341f 820-821,823,825-828
+scripts/tests/test_macos_async_sweep.py
+  s_76a24e63e83ee0::t_c2fcdc0f5514c1 1-235,237-238,240-257,259-340
+  s_76a24e63e83ee0::t_b2c867568a41ef 236,239,258
+scripts/local-cargo.py
+  s_76a24e63e83ee0::t_afd30a9996764d 295-307
+  s_76a24e63e83ee0::t_c026c2151c8a5e 6,36-40,294,308-321,328-329,333-335,337,340,344,352-356,406-442,468-752,828-831,833,835-864,868-886,918,927-928,930-934,945-946,982-989,1019-1022,1035-1036,1048,1052-1053,1061-1083,1168,1197-1198,1258-1263,1268,1274-1284,1291,1304-1312,1320-1325,1327,1334-1339,1341
+scripts/tests/test_local_cargo.py
+  s_76a24e63e83ee0::t_7e13b5f67219d3 462,1599
+  s_76a24e63e83ee0::t_d093074fde342c 1480-1487,1496-1498,1564-1571,1639-1647
+  s_76a24e63e83ee0::t_1b6738000643c0 98-120,201-204,302-328,455,457-461,463-469,509,511,517,726-730,1466-1479,1488-1495,1499-1563,1572-1598,1600-1638,1648-1667
+  s_76a24e63e83ee0::t_5854aa92303adf 1668
+clients/gui/scripts/test-manifest.test.mjs
+  s_76a24e63e83ee0::t_26fc77746ee7e7 914-916
+clients/gui/scripts/package.mjs
+  s_76a24e63e83ee0::t_12c3751d2ee824 240-243,249-252
+clients/gui/package.json
+  s_76a24e63e83ee0::t_c9f5505b7ab7c7 8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fe35d314bd8704e51c9c2c5b188b1d344fe6a508",
+  "prompts": {},
+  "sessions": {
+    "s_76a24e63e83ee0": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "fb8a79ee-dd7b-495c-aaa5-456ae3b64d5d",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_12c3751d2ee824": 2,
+    "t_1b6738000643c0": 2,
+    "t_26fc77746ee7e7": 2,
+    "t_482639d82bfd60": 2,
+    "t_5c0a0d97d5506d": 2,
+    "t_7e13b5f67219d3": 2,
+    "t_7ead850c8f341f": 2,
+    "t_afd30a9996764d": 2,
+    "t_b2c867568a41ef": 2,
+    "t_c026c2151c8a5e": 2,
+    "t_c2fcdc0f5514c1": 2,
+    "t_c9f5505b7ab7c7": 2,
+    "t_d093074fde342c": 2,
+    "t_d84352339d613a": 2
+  }
+}

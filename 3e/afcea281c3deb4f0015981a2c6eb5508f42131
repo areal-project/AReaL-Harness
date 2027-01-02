@@ -1,0 +1,25 @@
+clients/nsh/features/worktree/WorktreeBar.tsx
+  s_50c2e2cd04fe31::t_ee417e66c25bf2 1-105
+clients/nsh/app-shell/AppShell.tsx
+  s_50c2e2cd04fe31::t_12e5a14ec1fb88 1-2,906,1057,1102,2047-2058,2736,3560,3661-3662,4200-4204
+clients/nsh/features/chat/ChatFeature.tsx
+  s_50c2e2cd04fe31::t_92b0c1082de8c5 1-3,155-156,1872-1875,1877,2939-2940,3440
+clients/nsh/shared/i18n.ts
+  s_50c2e2cd04fe31::t_faa06c8a08c77d 7-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "3eafcea281c3deb4f0015981a2c6eb5508f42131",
+  "prompts": {},
+  "sessions": {
+    "s_50c2e2cd04fe31": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc5c-3b79-7062-ad26-7f3ba5b9bd52",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+clients/nsh/features/chat/ProjectlessEmptyComposer.tsx
+  s_1926e1113613ef::t_c376c74419c246 29-31,33-34,52-55,58,60-72,74-84,88,169-180,182-186,323-327,330-337,364
+  s_1926e1113613ef::t_0aa083f1a9c393 181
+clients/nsh/transports/localHostTransport.ts
+  s_1926e1113613ef::t_c376c74419c246 1802-1803,1863-1864
+clients/nsh/shared/i18n.ts
+  s_1926e1113613ef::t_c376c74419c246 1704-1705
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f2d49b29db72396528fbed69772d21135d0cedfd",
+  "prompts": {},
+  "sessions": {
+    "s_1926e1113613ef": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd43-9bc5-7c00-9ef7-6d6fc3d81ed5",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0aa083f1a9c393": 1,
+    "t_c376c74419c246": 1
+  }
+}

@@ -1,0 +1,19 @@
+clients/nsh/nsh.json
+  s_ddef92027ed315::t_5324d31be9e200 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "35988485078641373301920a16074eb41d4ceffa",
+  "prompts": {},
+  "sessions": {
+    "s_ddef92027ed315": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c0bf-6938-7f33-a401-691e968e8225",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

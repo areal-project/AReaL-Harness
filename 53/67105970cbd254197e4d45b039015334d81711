@@ -1,0 +1,54 @@
+core/host/src/gateway/adapter_commands.rs
+  s_cd0bccabedeb62::t_684e73397dd23d 409-412
+  s_cd0bccabedeb62::t_00d94a3f4d7e8c 213,215,392-394,404-408,413-414
+core/host/src/gateway/create.rs
+  s_cd0bccabedeb62::t_684e73397dd23d 513-515,517-519,521-524
+  s_cd0bccabedeb62::t_d50337a1196326 511-512,520,525-527,530,743-750,794,799
+core/host/src/gateway/session.rs
+  s_cd0bccabedeb62::t_68fba32477e00a 29-31,162-164,170,198,200,1006,1111,1194-1223,1845-1849
+  s_cd0bccabedeb62::t_00d94a3f4d7e8c 2363-2365
+  s_cd0bccabedeb62::t_684e73397dd23d 2368-2369
+core/host/src/loopback.rs
+  s_cd0bccabedeb62::t_d095b09dfc026f 5,1410,1452,1584,2070-2082,2135-2139,2761-2775
+core/host/src/gateway/composer_envelope.rs
+  s_cd0bccabedeb62::t_684e73397dd23d 91-106,117-123,128-129,215-219
+  s_cd0bccabedeb62::t_d50337a1196326 214,220-221
+  s_cd0bccabedeb62::t_d095b09dfc026f 5-10,61-66,69,75,144-145,158,164,176,197-200,204-205,227,242-245,247-248,259,262-264,281,283-288,291-293
+  s_cd0bccabedeb62::t_68fba32477e00a 1-4,11-60,67-68,70-74,76-77,79-87,135-143,156-157,159-163,165-168,170-175,177-185,194-196,201-203,206-207,210-213,222-226,232-237,241,246,249-258,260-261,265-277,289,294-319
+  s_cd0bccabedeb62::t_00d94a3f4d7e8c 78,88-90,107-116,124-127,130-134,146-155,186-193,208-209,228-231,238-240,278-280,282
+  s_cd0bccabedeb62::t_743f195534f446 169,290
+core/host/src/gateway/controls.rs
+  s_cd0bccabedeb62::t_6e22f731a07afd 668-672,695,699
+core/host/src/gateway/native.rs
+  s_cd0bccabedeb62::t_4caee82aa3775c 44-48
+core/host/src/gateway/send.rs
+  s_cd0bccabedeb62::t_685bdbb55be54e 614-621,645,650
+core/host/src/schedule_connection.rs
+  s_cd0bccabedeb62::t_ffa8e021ab2085 434,440
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5367105970cbd254197e4d45b039015334d81711",
+  "prompts": {},
+  "sessions": {
+    "s_cd0bccabedeb62": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d3c6-bc61-7ab0-9563-435532e4522b",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00d94a3f4d7e8c": 2,
+    "t_684e73397dd23d": 2,
+    "t_68fba32477e00a": 2,
+    "t_743f195534f446": 2,
+    "t_a56867d5b81576": 2,
+    "t_d095b09dfc026f": 2,
+    "t_d50337a1196326": 2,
+    "t_fa3ab4a43b5f34": 2
+  }
+}

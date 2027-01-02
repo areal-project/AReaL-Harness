@@ -1,0 +1,22 @@
+core/host/src/lifecycle/mod.rs
+  s_68a0df9be62811::t_2cca6ee170da19 600,605-608,647,655
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "0c929318dabb49e1ab751d27597cade214349c12",
+  "prompts": {},
+  "sessions": {
+    "s_68a0df9be62811": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c6df-cc72-7712-90b0-9ba6f34ce104",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2cca6ee170da19": 4
+  }
+}

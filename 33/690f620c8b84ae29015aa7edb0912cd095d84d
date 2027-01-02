@@ -1,0 +1,51 @@
+clients/gui/renderer/src/services.ts
+  s_e1fcb90ed89de5::t_a1f3ce9aad9b7b 186
+  s_e1fcb90ed89de5::t_b033850cc1ee7a 187
+clients/gui/renderer/src/host-services.ts
+  s_e1fcb90ed89de5::t_b033850cc1ee7a 685
+  s_e1fcb90ed89de5::t_52835db7f1bc60 1198,1200-1211,1213
+  s_e1fcb90ed89de5::t_a1f3ce9aad9b7b 684,1182,1191-1197,1199,1212,1214-1218,1222
+clients/gui/renderer/src/state/useSessionNavigation.test.tsx
+  s_e1fcb90ed89de5::t_9712bf099620c2 589-609
+clients/gui/renderer/src/host-services.test.ts
+  s_e1fcb90ed89de5::t_c09e060aae2c46 645-648
+  s_e1fcb90ed89de5::t_1e1ccfac14a1ff 525,537,540-542,544,568,642-643,666-672,674,677-679,681-689
+  s_e1fcb90ed89de5::t_4317dcf21181fe 644,649-665,680
+  s_e1fcb90ed89de5::t_9712bf099620c2 586-612
+  s_e1fcb90ed89de5::t_29c8e904ef970d 1,507-524,526-536,538-539,545-567,569-585,613-625,627,630-641,691-716,718-730,732
+  s_e1fcb90ed89de5::t_c15c3b105c883c 543,626,628-629,673,675-676,690,717,731,733-734
+clients/gui/renderer/src/state/useSessionNavigation.ts
+  s_e1fcb90ed89de5::t_b033850cc1ee7a 634-638
+  s_e1fcb90ed89de5::t_a1f3ce9aad9b7b 831,879
+clients/gui/packages/client/src/index.ts
+  s_e1fcb90ed89de5::t_c09e060aae2c46 1199-1200
+  s_e1fcb90ed89de5::t_a1f3ce9aad9b7b 285,314,463,520,623-639,1063-1065,1069-1070,1072-1073,1117,1183,1208,1244-1245,1263-1270,1371,1460,1463-1466,1470-1477,1479,1482-1484,1486-1492,1496-1499,1502,1814
+  s_e1fcb90ed89de5::t_52835db7f1bc60 1493-1495
+  s_e1fcb90ed89de5::t_17feeb10afa148 248,1066-1068,1071,1461-1462,1467-1469,1478,1480-1481,1485
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "33690f620c8b84ae29015aa7edb0912cd095d84d",
+  "prompts": {},
+  "sessions": {
+    "s_e1fcb90ed89de5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bc08-6033-7e43-ab19-7d7d47c7c50c",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1e1ccfac14a1ff": 1,
+    "t_29c8e904ef970d": 1,
+    "t_4317dcf21181fe": 1,
+    "t_52835db7f1bc60": 1,
+    "t_9712bf099620c2": 1,
+    "t_a1f3ce9aad9b7b": 1,
+    "t_b033850cc1ee7a": 1,
+    "t_c09e060aae2c46": 1
+  }
+}

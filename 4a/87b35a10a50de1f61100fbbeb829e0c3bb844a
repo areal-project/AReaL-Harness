@@ -1,0 +1,77 @@
+clients/nsh/tests/SettingsWorkbenchUI.test.tsx
+  s_46999148efff4a::t_ffd9dbb4825e85 688,691-692,694,754,756,761,769-770,807,809-811
+  s_46999148efff4a::t_6a8354bd4bba5b 785-787
+clients/nsh/tests/Stage2VisualContracts.test.tsx
+  s_46999148efff4a::t_2dd0a8bb10806e 145,149,159
+clients/nsh/tests/TasksParityUI.test.tsx
+  s_46999148efff4a::t_b9dd983df64f04 52
+clients/nsh/tests/ModelsWorkbenchOptionA.test.tsx
+  s_46999148efff4a::t_57e85bfb90ae9f 78,80-83
+clients/nsh/features/settings/pages/PluginsMcpWorkbench.tsx
+  s_46999148efff4a::t_a91ec04d27a9e6 1520,1615,1640,1685,1698
+  s_46999148efff4a::t_5c0ea53d1a630d 75,1627-1630,1634,1636
+  s_46999148efff4a::t_8ca6d1bca60cd7 10,60,1548-1549,1605,1608-1614,1616-1619,1639,1677-1684,1686-1695,1697,1700-1703,1749,1752,1754-1776,1778-1787,1789,1796
+clients/nsh/tests/ProviderLifecycleProbe.tsx
+  s_46999148efff4a::t_753f5c17df7fc0 14,25
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_46999148efff4a::t_67df2040740a0e 796,798-799,996-997
+clients/nsh/tests/visual/ModelsOptionAVisual.test.tsx
+  s_46999148efff4a::t_77e1f3e1b9cbcb 16
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_46999148efff4a::t_03ef01cab56905 2001,2003-2004,2006,2008-2010,2014-2015,2017-2019,2021-2023
+  s_46999148efff4a::t_9307ab8ba7c41d 65,1652,1656,1659,1661-1663,1666-1668,1670-1675,1677-1680,1683-1685,1688,1720,1722,1724,1726,1731,1810,1825-1826,1901-1902,2071,2075,2125,2203,2209,2338-2339,2342-2344,2346-2353,2355-2358,2433,2438,2440,2461
+  s_46999148efff4a::t_e0dcf4fa8bb93b 1943,1987,1997,2016,2020,2033,2072,2076,2359
+  s_46999148efff4a::t_5d7ff6aa2df66a 1126,1669,1681-1682,1698,1999,2077,2180,2345,2354,2360
+clients/nsh/features/settings/pages/McpAndSkillsSections.tsx
+  s_46999148efff4a::t_62f00464c095c8 736
+  s_46999148efff4a::t_451e90c02064da 564,670,675,715,727,757,1004,1332,1336,1341,1354,1360,1389
+  s_46999148efff4a::t_3ec4cfa82bba21 9-11,13,658,663-669,672-674,676,678,712-714,716-723,725-726,728-732,734-735,737-756,758,760-762,1324,1329-1331,1333-1335,1338-1340,1342,1344,1346-1353,1355-1359,1361-1374,1376-1388,1390-1398
+  s_46999148efff4a::t_b2b94f512aea69 81
+clients/nsh/features/tasks/NativeTasksWorkspace.tsx
+  s_46999148efff4a::t_f02c4b9ac778f9 1053,1402
+  s_46999148efff4a::t_40b0a24c54fe96 1055,1059-1064,1404-1408,1410-1412,1416-1431,1433-1435
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "4a87b35a10a50de1f61100fbbeb829e0c3bb844a",
+  "prompts": {},
+  "sessions": {
+    "s_46999148efff4a": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "4e7e5912-019d-4b3b-8107-e31eed81add0",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03ef01cab56905": 2,
+    "t_108483f1ee5591": 1,
+    "t_2dd0a8bb10806e": 2,
+    "t_3403ffc9dcc89e": 1,
+    "t_3ec4cfa82bba21": 1,
+    "t_3f25e62a3c4ed8": 1,
+    "t_40b0a24c54fe96": 1,
+    "t_451e90c02064da": 2,
+    "t_57e85bfb90ae9f": 2,
+    "t_5c0ea53d1a630d": 2,
+    "t_5d7ff6aa2df66a": 2,
+    "t_62f00464c095c8": 2,
+    "t_67df2040740a0e": 2,
+    "t_6a8354bd4bba5b": 2,
+    "t_753f5c17df7fc0": 2,
+    "t_77e1f3e1b9cbcb": 2,
+    "t_825ba9a3c4dc03": 1,
+    "t_8ca6d1bca60cd7": 1,
+    "t_9307ab8ba7c41d": 1,
+    "t_a91ec04d27a9e6": 2,
+    "t_b2b94f512aea69": 2,
+    "t_b9dd983df64f04": 2,
+    "t_dfa0c39facdb65": 1,
+    "t_e0dcf4fa8bb93b": 2,
+    "t_f02c4b9ac778f9": 2,
+    "t_ffd9dbb4825e85": 2
+  }
+}

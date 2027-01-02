@@ -1,0 +1,90 @@
+clients/nsh/features/terminal/session.ts
+  s_f0468ee3aa2460::t_a8ac39ba127714 200
+  s_f0468ee3aa2460::t_3a7a9db026b904 295,304,306
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_f0468ee3aa2460::t_3ca2cdd0169be8 976,980-983,991-993
+  s_f0468ee3aa2460::t_91f6e25fd152f5 990
+  s_f0468ee3aa2460::t_a667523671ff56 987-989
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_f0468ee3aa2460::t_a8ac39ba127714 694-707,731,735-739,1036-1040
+  s_f0468ee3aa2460::t_f92fe06419449f 40,689-693
+clients/nsh/app-shell/AppShell.tsx
+  s_f0468ee3aa2460::t_a8ac39ba127714 786,2359-2400,2444-2447
+  s_f0468ee3aa2460::t_9c60a3eb88fb56 695,720,777-778,2471-2472,2793,2873,3018,3027,3060,3240,3256,3266,3443,3458
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_f0468ee3aa2460::t_a8ac39ba127714 317
+  s_f0468ee3aa2460::t_9c0a2da7d078e7 2,25,60,82-83,112-116,120,131-133,221-234,308-316,318-319
+clients/nsh/tests/ModeA.test.tsx
+  s_f0468ee3aa2460::t_a8ac39ba127714 2965
+clients/nsh/features/chat/ComposerControls.tsx
+  s_f0468ee3aa2460::t_a8ac39ba127714 438-442,455,470,681-682
+  s_f0468ee3aa2460::t_6a0ee01fffd65a 660-680,683
+clients/nsh/features/chat/ChatFeature.tsx
+  s_f0468ee3aa2460::t_91f6e25fd152f5 3094
+  s_f0468ee3aa2460::t_2c69928d874cf8 155,278,565,610
+clients/nsh/tests/StandaloneShellProbe.tsx
+  s_f0468ee3aa2460::t_a2c53c6baf5ca1 30
+  s_f0468ee3aa2460::t_91f6e25fd152f5 56
+  s_f0468ee3aa2460::t_6edf869a08a187 1-2,8,12,24-29,31-45,63-65
+clients/nsh/tests/ComposerUI.test.tsx
+  s_f0468ee3aa2460::t_a8ac39ba127714 165,257,264
+  s_f0468ee3aa2460::t_4c4847e4ac6682 275-282,431-432,512,514-519
+clients/nsh/features/chat/WorktreeStarterPopover.tsx
+  s_f0468ee3aa2460::t_91f6e25fd152f5 42
+clients/nsh/features/browser/BrowserPane.tsx
+  s_f0468ee3aa2460::t_cd535b3aa21f2b 688-698
+clients/nsh/features/chat/ComposerTriggerMenu.tsx
+  s_f0468ee3aa2460::t_d943fac4596d37 129-133,151-159
+clients/nsh/features/chat/Transcript.tsx
+  s_f0468ee3aa2460::t_48e307358fe08b 1706,1721
+clients/nsh/features/chat/UserFeedbackBar.tsx
+  s_f0468ee3aa2460::t_e4f16fc86bdf95 44,79
+clients/nsh/features/chat/advancedController.ts
+  s_f0468ee3aa2460::t_d55a67a2e8f864 178,375,481-482,484-485
+clients/nsh/features/chat/advancedFixtures.ts
+  s_f0468ee3aa2460::t_4438c1bf8a9249 139
+clients/nsh/features/chat/composer/catalog.ts
+  s_f0468ee3aa2460::t_f53ff5a9a33456 226-231
+clients/nsh/features/chat/composer/controller.ts
+  s_f0468ee3aa2460::t_0e5c99ec4a5848 720,791
+clients/nsh/features/diff/Review.tsx
+  s_f0468ee3aa2460::t_ec3431ab9767d9 504-508
+clients/nsh/features/settings/pages/MobileAndLabsPages.tsx
+  s_f0468ee3aa2460::t_40ce15c19652c8 456
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_f0468ee3aa2460::t_de99fe107c3e0f 700-728
+clients/nsh/tests/Composer.test.ts
+  s_f0468ee3aa2460::t_7e137433b83dea 327
+clients/nsh/tests/ComposerUIProbe.tsx
+  s_f0468ee3aa2460::t_67a0c66035524d 245,359
+clients/nsh/tests/NativeSettingsTasksProbe.tsx
+  s_f0468ee3aa2460::t_c6825ec3f53395 122,210,217,229,237,276,322-323
+clients/nsh/tests/Standalone.test.tsx
+  s_f0468ee3aa2460::t_e23f84940a3bf9 68-73,75,82-84,87-122
+clients/nsh/tests/visual/ComposerVisual.test.tsx
+  s_f0468ee3aa2460::t_784f7d4986968b 78-80
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_f0468ee3aa2460::t_d2ad6bdc38e5ca 662
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "0d63a8e41fb3bd69fe80a053c469cc4c7bea01ba",
+  "prompts": {},
+  "sessions": {
+    "s_f0468ee3aa2460": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bc53-dd8f-7d70-a835-550723ab2277",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3ca2cdd0169be8": 1,
+    "t_91f6e25fd152f5": 1,
+    "t_a2c53c6baf5ca1": 1,
+    "t_a8ac39ba127714": 1
+  }
+}

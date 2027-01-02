@@ -1,0 +1,41 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_c8eb7cd4dde034::t_0e6e123e2ffa59 11,14,68,1943-1949,1951,2134-2136,2183,2237,3359
+clients/nsh/app-shell/desktopChrome.ts
+  s_c8eb7cd4dde034::t_8ae584d197bf1c 1-79
+clients/nsh/app-shell/windowLifecycle.ts
+  s_c8eb7cd4dde034::t_aab4d924547956 60-61
+clients/nsh/features/settings/NativeSettingsWindow.tsx
+  s_c8eb7cd4dde034::t_3a0fef366dd807 76-77,687
+clients/nsh/nsh.json
+  s_c8eb7cd4dde034::t_6665d2e4b114d9 6
+clients/nsh/tests/DesktopChrome.test.ts
+  s_c8eb7cd4dde034::t_bc09976b043e6d 1-91
+clients/nsh/tests/WakeProbe.tsx
+  s_c8eb7cd4dde034::t_fc00829bbfd3a8 1-17
+clients/nsh/tests/WindowNotices.test.tsx
+  s_c8eb7cd4dde034::t_2c305b84813698 1-60
+clients/nsh/tests/WindowNoticesProbe.tsx
+  s_c8eb7cd4dde034::t_e5cf04c9f2891f 1-25
+clients/nsh/tests/visual/ProductionMatrixApp.tsx
+  s_c8eb7cd4dde034::t_15a30b70ed725f 91
+clients/nsh/ui-kit/Workbench.tsx
+  s_c8eb7cd4dde034::t_4db4d3bb590cfc 2-5,76-77,79-114,125
+clients/nsh/ui-kit/windowToastRouter.ts
+  s_c8eb7cd4dde034::t_e0fe0038f20f15 1-17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "dcad5513f61f654832098d08e567a60758b90993",
+  "prompts": {},
+  "sessions": {
+    "s_c8eb7cd4dde034": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b8e4-2350-7790-b898-8a8d9178cafb",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,84 @@
+clients/gui/renderer/src/SideChat.layout.css
+  s_63a8408525c738::t_2fa6e5a5d481d2 62-64
+clients/gui/renderer/src/composer/useComposerCatalog.tsx
+  s_63a8408525c738::t_a0f371906f0bd7 42-43,45
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_63a8408525c738::t_df14ee3174adad 1326-1345
+clients/gui/renderer/src/ExecutableSideChatPane.tsx
+  s_63a8408525c738::t_9dfa14bfbea507 2-4,47-51,68-72,88-92,95-113,141,240,247,262-284,561,601-677,682-704,769-789,792
+  s_63a8408525c738::t_8e91d97a350c6c 790-791,793-800
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_63a8408525c738::t_bcba43846dd3d9 943-954,956,960
+clients/gui/renderer/src/useSideChatTabs.test.ts
+  s_63a8408525c738::t_37da8f1e23761e 375-377
+  s_63a8408525c738::t_d7324610bf2b20 284-374,378-429
+clients/gui/renderer/src/useSideChatTabs.ts
+  s_63a8408525c738::t_7942b9cfd13676 4,20-48,58,81-87,89-94,101-102,104,111-113,117,127,133-144,150,152,158-240,290-307,309-322,330,348-353,355,360-367,379-391,394,397-400,410-418,420-433,438-449,463-468,470-479,483-496,498-499,504-510,516-522,524
+  s_63a8408525c738::t_0e0e46155b8ff9 523,584,588
+clients/gui/renderer/src/views/WorkspacePanels.tsx
+  s_63a8408525c738::t_2b1dd6bf949dac 190-201,262-266
+clients/gui/renderer/src/SideChatOptimistic.browser.test.tsx
+  s_63a8408525c738::t_d38f869457280b 306-311,326,343,361,396,504,510-512,514,523,534-536,545
+  s_63a8408525c738::t_075a8ef6e2c1a3 9,36,47,315,410,469
+  s_63a8408525c738::t_15d6d65b053a9c 213
+  s_63a8408525c738::t_b7ccae7c38417d 1-2,4-8,10-35,37-46,48-51,57,59-212,214-219,236-294,296-305,312-314,316-325,327-342,344-360,362-395,397-409,411-468,470-503,505-509,513,515-522,524-533,537-544,546-549,591,596
+  s_63a8408525c738::t_4e7f9324bfc90c 3,52-56,58,220-235,295,550-590,592-595,597-684
+  s_63a8408525c738::t_046a6ef55e0a62 685-695
+clients/gui/renderer/src/state/useWorkspacePanels.ts
+  s_63a8408525c738::t_eb3466f0d677e8 75-91
+  s_63a8408525c738::t_40e953c959185e 170
+clients/gui/renderer/src/state/useSideConversations.ts
+  s_63a8408525c738::t_b66bbc0e830c90 4,15,34-36,65-92,96-110,112-131
+  s_63a8408525c738::t_9da1db06360d68 295-299
+  s_63a8408525c738::t_dff2fa038133f9 93-95,111,148,190-191,276-277
+clients/gui/vite.ui-browser.config.mts
+  s_63a8408525c738::t_ff34c035c416c9 17
+clients/gui/renderer/src/Composer.tsx
+  s_63a8408525c738::t_d043fc58363d02 185-200
+clients/gui/renderer/src/state/useSideConversations.test.ts
+  s_63a8408525c738::t_210d484e2a199f 4-29,32-34,43-65
+  s_63a8408525c738::t_982a54aa3feb79 66,137-194
+  s_63a8408525c738::t_1e8ee1ae93c818 67-72,195-201
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "03734f2ab6c73066a5b35c7642755f6f03c862e5",
+  "prompts": {},
+  "sessions": {
+    "s_63a8408525c738": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3a96c51f-8be1-4e3d-9001-467666401d9a",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_075a8ef6e2c1a3": 1,
+    "t_15d6d65b053a9c": 1,
+    "t_210d484e2a199f": 1,
+    "t_2b1dd6bf949dac": 1,
+    "t_2fa6e5a5d481d2": 1,
+    "t_37da8f1e23761e": 1,
+    "t_4e7f9324bfc90c": 1,
+    "t_5f962ab01c2fd5": 1,
+    "t_7942b9cfd13676": 1,
+    "t_982a54aa3feb79": 1,
+    "t_9da1db06360d68": 1,
+    "t_9dfa14bfbea507": 1,
+    "t_a0f371906f0bd7": 1,
+    "t_b66bbc0e830c90": 1,
+    "t_b7ccae7c38417d": 1,
+    "t_bcba43846dd3d9": 1,
+    "t_cf5473cfc38fcb": 1,
+    "t_d043fc58363d02": 1,
+    "t_d38f869457280b": 1,
+    "t_d7324610bf2b20": 1,
+    "t_df14ee3174adad": 1,
+    "t_dff2fa038133f9": 1,
+    "t_eb3466f0d677e8": 1,
+    "t_ff34c035c416c9": 1
+  }
+}

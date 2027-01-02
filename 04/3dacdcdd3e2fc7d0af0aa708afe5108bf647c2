@@ -1,0 +1,157 @@
+design/archive/d5/experiment-protocol.md
+  s_1f133861cd9be1::t_4ddc653996a1ec 3,15
+clients/gui/README.md
+  s_1f133861cd9be1::t_e741b4f4a4b93c 160,262,268,282,292
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  s_1f133861cd9be1::t_7dee25d5bb528c 826
+docs/api/local-service.en.md
+  s_1f133861cd9be1::t_392cc2c70a50df 205
+scripts/tests/test_ci_contracts.py
+  s_1f133861cd9be1::t_bdb6fede7fdefc 1826
+examples/plugin-marketplace/README.md
+  s_1f133861cd9be1::t_371ae9ef9d19df 23,26,29
+examples/plugin-marketplace/README.zh-CN.md
+  s_1f133861cd9be1::t_ef3959d3b10b90 23,26,29
+docs/development/testing.md
+  s_1f133861cd9be1::t_d61c6eb5953c5c 259
+docs/development/guardrails.md
+  s_1f133861cd9be1::t_648a095a3b1ea9 41
+docs/development/testing.en.md
+  s_1f133861cd9be1::t_d61c6eb5953c5c 244
+clients/gui/scripts/support/layout-shift-probe.test.mjs
+  s_1f133861cd9be1::t_fd043197ddaf15 187,202
+docs/guides/plugins.en.md
+  s_1f133861cd9be1::t_f4a0890882448b 51
+docs/api/local-service.md
+  s_1f133861cd9be1::t_173a53a72abeae 205
+docs/development/README.md
+  s_1f133861cd9be1::t_c8b8130dc96370 74
+docs/api/desktop.en.md
+  s_1f133861cd9be1::t_42a4382bc93552 518
+docs/development/releasing.en.md
+  s_1f133861cd9be1::t_94f04500c3af08 64
+clients/gui/package.json
+  s_1f133861cd9be1::t_a2a472ad0971d8 19,105,110,114,146
+clients/gui/scripts/test-manifest.json
+  s_1f133861cd9be1::t_5d8face64b6405 586,831
+  s_1f133861cd9be1::t_a2a472ad0971d8 785,788,1266
+docs/development/guardrails.en.md
+  s_1f133861cd9be1::t_1ea2721a28d6b7 41
+clients/gui/README.en.md
+  s_1f133861cd9be1::t_55bcafa9f5939a 162,262,268,282,292
+docs/api/desktop.md
+  s_1f133861cd9be1::t_992ef4cf4224e6 516
+package.json
+  s_1f133861cd9be1::t_59bb68ef45fcf2 18
+scripts/check-references.py
+  s_1f133861cd9be1::t_14ea96c9e3d004 74-75,77-78
+  s_1f133861cd9be1::t_62a473b73bfb9f 4,6-9,26-27,37-41,53,56,58-59,102-104,108,110-120,132,134,190-194,205
+tests/guides/core.md
+  s_1f133861cd9be1::t_3ed95c6d90e718 21
+clients/gui/renderer/src/Messages.md
+  s_1f133861cd9be1::t_b85acb132b41da 65
+scripts/check-transitional-baseline.json
+  s_1f133861cd9be1::t_984771209bc1b5 11
+docs/development/releasing.md
+  s_1f133861cd9be1::t_778ec667d4b61c 64
+scripts/check-references-baseline.json
+  s_1f133861cd9be1::t_984771209bc1b5 2-12
+docs/development/browser-testing.en.md
+  s_1f133861cd9be1::t_c2b37b82d22b3c 15,17,149,170
+clients/gui/scripts/browser-host-loading.mjs
+  s_1f133861cd9be1::t_0a056fa888d90d 2-3,111-113
+  s_70929aaac1fb17::t_75aa88929ba2f6 114
+docs/development/browser-testing.md
+  s_1f133861cd9be1::t_cfe57cc8ad5c73 15,17,149,170
+clients/gui/design-system/content-system.md
+  s_1f133861cd9be1::t_3f46d1950f42e1 46
+tests/guides/cli.md
+  s_1f133861cd9be1::t_330fb5a0ddefb6 10
+REVIEW.md
+  s_1f133861cd9be1::t_00208a9286fcf2 53
+docs/development/README.en.md
+  s_1f133861cd9be1::t_262cf0e0de6c8c 74
+clients/gui/packages/ui-web/skills/areal-ui-critique/SKILL.md
+  s_1f133861cd9be1::t_45551c4b4eb373 21,23,67
+docs/guides/plugins.md
+  s_1f133861cd9be1::t_72dd40c7776c89 51
+clients/gui/scripts/browser-host-journey.mjs
+  s_1f133861cd9be1::t_6d33d170004bdd 3-4,185-187
+  s_70929aaac1fb17::t_08c06bebae712c 188
+scripts/tests/test_check_references.py
+  s_1f133861cd9be1::t_e92e361ace833c 1,4,27-32,34-35,39-104
+  s_70929aaac1fb17::t_f4891353c53c49 105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "043dacdcdd3e2fc7d0af0aa708afe5108bf647c2",
+  "prompts": {},
+  "sessions": {
+    "s_1f133861cd9be1": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "b380ff0f-8ebe-4d89-93cd-1aef8b463954",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_70929aaac1fb17": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c28825a3-d3f4-463f-abc0-9bd338d492bc",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00208a9286fcf2": 1,
+    "t_0a056fa888d90d": 1,
+    "t_14ea96c9e3d004": 1,
+    "t_173a53a72abeae": 1,
+    "t_195482f67b356c": 1,
+    "t_1ea2721a28d6b7": 1,
+    "t_2495b92175e2b5": 1,
+    "t_262cf0e0de6c8c": 1,
+    "t_330fb5a0ddefb6": 1,
+    "t_371ae9ef9d19df": 1,
+    "t_37c379201f4f7f": 1,
+    "t_392cc2c70a50df": 1,
+    "t_3ed95c6d90e718": 1,
+    "t_3f46d1950f42e1": 1,
+    "t_42a4382bc93552": 1,
+    "t_45551c4b4eb373": 1,
+    "t_45860a17edf104": 1,
+    "t_4ddc653996a1ec": 1,
+    "t_55bcafa9f5939a": 1,
+    "t_59bb68ef45fcf2": 1,
+    "t_5d8face64b6405": 1,
+    "t_62a473b73bfb9f": 1,
+    "t_648a095a3b1ea9": 1,
+    "t_6d33d170004bdd": 1,
+    "t_72dd40c7776c89": 1,
+    "t_778ec667d4b61c": 1,
+    "t_7dee25d5bb528c": 1,
+    "t_809f53c469e690": 1,
+    "t_89d84df95b745d": 1,
+    "t_8bc28d81fd04a0": 1,
+    "t_8f07c4766ab999": 1,
+    "t_94f04500c3af08": 1,
+    "t_984771209bc1b5": 1,
+    "t_992ef4cf4224e6": 1,
+    "t_a2a472ad0971d8": 1,
+    "t_a9eb94150163a6": 1,
+    "t_b85acb132b41da": 1,
+    "t_bdb6fede7fdefc": 1,
+    "t_c2b37b82d22b3c": 1,
+    "t_c8b8130dc96370": 1,
+    "t_cfe57cc8ad5c73": 1,
+    "t_d61c6eb5953c5c": 1,
+    "t_e741b4f4a4b93c": 1,
+    "t_e92e361ace833c": 1,
+    "t_ef3959d3b10b90": 1,
+    "t_f4a0890882448b": 1,
+    "t_fd043197ddaf15": 1
+  }
+}

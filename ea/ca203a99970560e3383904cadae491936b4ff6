@@ -1,0 +1,90 @@
+realtime/src/wire/unique.rs
+  s_da520d041b19e7::t_37a894da17d142 1-86
+realtime/src/turn_transport.rs
+  s_da520d041b19e7::t_a02f42af57b0e5 1-2,5-12,16-21,23-26,28,31-32,41-47,51-53,58-61,63,78-80,82,93-101,104-106,108,110,112-116,118-120,127,130,136,138-139,148,155-156,172-175,180-181,186-194,199-201,204,210,212,218-219,230-231,233,238,249,251-253,263-264,267,269-274,315-317
+  s_da520d041b19e7::t_8c71a23f354383 3-4,13-15,22,27,29-30,33-40,48-50,54-57,62,64-77,81,83-92,102-103,107,109,111,117,121-126,128,176-179,182-185,195-198,202-203,211,213-217,220-229,232,234-237,239-248,250,254-262,265-266,268
+  s_da520d041b19e7::t_5bd9bee5894bdf 129,131-135,137,140-145,149-154,157-171,205-209,275-286,288-314
+  s_da520d041b19e7::t_a44f62cd6fd996 146-147,287
+realtime/src/main.rs
+  s_da520d041b19e7::t_14ef1203baf91a 3,73-74
+  s_da520d041b19e7::t_4af83ab8a1b58a 1-2,4-72,75-87,92-115
+  s_da520d041b19e7::t_5bd9bee5894bdf 88-90
+  s_da520d041b19e7::t_df0ad44d063a9b 91
+realtime/src/wire.rs
+  s_da520d041b19e7::t_943d909eb87356 164-168,174-189,260-273
+  s_da520d041b19e7::t_6f096710249b61 1-10,12-148,150-160,194-257,276-292
+  s_da520d041b19e7::t_aa8a46ea0d749c 11,149,161-163,169-173,190-193,258-259,274-275
+realtime/tests/transport.rs
+  s_da520d041b19e7::t_14ef1203baf91a 14-15
+  s_da520d041b19e7::t_faec8fdb59df72 1-13,16-343
+realtime/src/turn/tests.rs
+  s_da520d041b19e7::t_4af83ab8a1b58a 1-456
+realtime/src/turn/settings.rs
+  s_da520d041b19e7::t_4af83ab8a1b58a 1-150
+docs/guides/realtime.en.md
+  s_da520d041b19e7::t_5b107dcaa4bf98 16,41,47,50-61
+  s_da520d041b19e7::t_6e70274729943e 1-15,17-40,42-46,48-49
+realtime/tests/transport/managed.rs
+  s_da520d041b19e7::t_8c71a23f354383 27-35,38-41,47,56-61,71-73,76,83-100,103,106-109,111-112,119,122,126-127,131-134,137-144,146,152-153,156-161,168,176-181,183-190,197,199,205,209,211,213,216-231
+  s_da520d041b19e7::t_358f99bde01e0e 1-26,36-37,42-46,48-55,62-70,74-75,77-82,101-102,104-105,110,113-118,120-121,123-125,128-130,135-136,145,147-151,154-155,162-167,169-175,182,191-192,198,200-204,206-208,210,212,214-215,232-234
+  s_da520d041b19e7::t_5bd9bee5894bdf 193-196
+docs/guides/realtime.md
+  s_da520d041b19e7::t_5b107dcaa4bf98 16,41,47,50-61
+  s_da520d041b19e7::t_6e70274729943e 1-15,17-40,42-46,48-49
+realtime/Cargo.toml
+  s_da520d041b19e7::t_4af83ab8a1b58a 1-23
+realtime/src/session.rs
+  s_da520d041b19e7::t_4af83ab8a1b58a 1-44,53-131
+  s_da520d041b19e7::t_30024c7cb88cb0 45-50
+  s_da520d041b19e7::t_14ef1203baf91a 51-52
+realtime/.gitignore
+  s_da520d041b19e7::t_3350a0ce5ee153 1
+realtime/Cargo.lock
+  s_da520d041b19e7::t_907f4681d1a54d 1-1080
+realtime/src/lib.rs
+  s_da520d041b19e7::t_15f5f7866022c1 1-2
+realtime/src/live.rs
+  s_da520d041b19e7::t_629982d6a8f0b3 1-393
+realtime/src/live/response.rs
+  s_da520d041b19e7::t_7b13439d6d423a 1-263
+realtime/src/live/tests.rs
+  s_da520d041b19e7::t_5b960376683e00 1-483
+realtime/src/live_session.rs
+  s_da520d041b19e7::t_98caafbd9610a4 1-189
+realtime/src/turn.rs
+  s_da520d041b19e7::t_2ae098d8027597 1-264
+realtime/tests/transport/live_session.rs
+  s_da520d041b19e7::t_bb1dae78e41e77 1-216
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "eaca203a99970560e3383904cadae491936b4ff6",
+  "prompts": {},
+  "sessions": {
+    "s_da520d041b19e7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ae1b-b325-7d90-9710-e91e14439880",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_14ef1203baf91a": 1,
+    "t_30024c7cb88cb0": 1,
+    "t_358f99bde01e0e": 1,
+    "t_37a894da17d142": 1,
+    "t_4af83ab8a1b58a": 1,
+    "t_5b107dcaa4bf98": 1,
+    "t_5bd9bee5894bdf": 1,
+    "t_6e70274729943e": 1,
+    "t_6f096710249b61": 1,
+    "t_8c71a23f354383": 1,
+    "t_943d909eb87356": 1,
+    "t_a02f42af57b0e5": 1,
+    "t_aa8a46ea0d749c": 1,
+    "t_faec8fdb59df72": 1
+  }
+}

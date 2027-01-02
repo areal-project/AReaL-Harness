@@ -1,0 +1,22 @@
+clients/nsh/tests/NshUx1A3AProbe.tsx
+  s_9ffee7451c97b7::t_ba8e958dc979ef 128-131,134-137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a396ebbc774575139de689539e947ffe54641281",
+  "prompts": {},
+  "sessions": {
+    "s_9ffee7451c97b7": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "e654943f-3743-4c3d-8fc7-5326bc4db661",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ba8e958dc979ef": 4
+  }
+}

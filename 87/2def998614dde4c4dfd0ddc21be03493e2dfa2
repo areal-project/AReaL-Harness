@@ -1,0 +1,31 @@
+clients/nsh/DESIGN.md
+  s_cba48c642078e8::t_61b26622a9814d 119-124
+clients/nsh/features/trajectory/controller.ts
+  s_cba48c642078e8::t_61b26622a9814d 3-211
+  s_cba48c642078e8::t_d554eecec502eb 1-2,212-386
+clients/nsh/shared/i18n.ts
+  s_cba48c642078e8::t_61b26622a9814d 2090-2342
+clients/nsh/features/trajectory/TrajectoryTimeline.tsx
+  s_cba48c642078e8::t_38d3e1195b577f 1-244
+clients/nsh/features/trajectory/TrajectoryToolbar.tsx
+  s_cba48c642078e8::t_8e094acc62bd9a 1-271
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "872def998614dde4c4dfd0ddc21be03493e2dfa2",
+  "prompts": {},
+  "sessions": {
+    "s_cba48c642078e8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c685-a771-7442-9023-79e1fd7f0f37",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_61b26622a9814d": 1
+  }
+}

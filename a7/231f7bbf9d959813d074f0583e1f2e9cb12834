@@ -1,0 +1,16 @@
+clients/gui/pnpm-lock.yaml
+  h_6273be3493c652 34-36,5426-5427,5430-5431,5434-5435,6278,6296,6623,8701,9298,10770,10774,10789,11484,11486,11488,11586,11717
+clients/gui/pnpm-workspace.yaml
+  h_6273be3493c652 60-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a7231f7bbf9d959813d074f0583e1f2e9cb12834",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

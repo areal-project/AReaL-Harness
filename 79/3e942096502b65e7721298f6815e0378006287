@@ -1,0 +1,29 @@
+clients/nsh/generated/domains/worktree.ts
+  s_50c2e2cd04fe31::t_51822a2a34b151 23-27,29-34,102
+core/host/src/domains/worktree/mod.rs
+  s_50c2e2cd04fe31::t_db65c8a658c6f4 24-28,30-35,103,153
+core/host/src/domains/worktree/service.rs
+  s_50c2e2cd04fe31::t_76abdae654a5c3 254-267,310,394,546-553
+core/host/src/idle.rs
+  s_50c2e2cd04fe31::t_cc7c8ade7ad9e4 221-222,337-339
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "793e942096502b65e7721298f6815e0378006287",
+  "prompts": {},
+  "sessions": {
+    "s_50c2e2cd04fe31": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc5c-3b79-7062-ad26-7f3ba5b9bd52",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_379dbba0f6d42f": 1,
+    "t_51822a2a34b151": 1
+  }
+}

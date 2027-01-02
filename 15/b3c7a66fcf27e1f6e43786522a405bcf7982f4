@@ -1,0 +1,31 @@
+.agents/skills/empirical-research/SKILL.md
+  s_7d3848d2c3ba45::t_5fd5ae51f706b8 3
+.agents/skills/create-skill/SKILL.md
+  s_7d3848d2c3ba45::t_19ef080400bd34 3
+.agents/skills/project-goals/SKILL.md
+  s_7d3848d2c3ba45::t_58b32b69b2a5f5 3
+clients/gui/AGENTS.md
+  s_7d3848d2c3ba45::t_c080e42492e229 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "15b3c7a66fcf27e1f6e43786522a405bcf7982f4",
+  "prompts": {},
+  "sessions": {
+    "s_7d3848d2c3ba45": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c006934a-750d-41a9-9246-edd015dd9940",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_19ef080400bd34": 1,
+    "t_58b32b69b2a5f5": 1,
+    "t_5fd5ae51f706b8": 1,
+    "t_c080e42492e229": 1
+  }
+}

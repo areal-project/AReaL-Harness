@@ -1,0 +1,124 @@
+clients/nsh/features/chat/ComposerControls.tsx
+  s_32b9b1f3b07720::t_e96a599633a6e2 153,176,178,187
+clients/nsh/features/tasks/ScheduledTasksWorkspace.tsx
+  s_cb3a71b539e57e::t_1cb54c6989ef49 426,448
+  s_32b9b1f3b07720::t_18c436cf48169a 313-314,372,374-380,392,421
+  s_32b9b1f3b07720::t_d78fccad80e8e4 422
+clients/nsh/features/chat/ChatFeature.tsx
+  s_cb3a71b539e57e::t_db41c86a3a9189 1743-1748
+  s_cb3a71b539e57e::t_5490db0017d9c4 3330-3332
+  s_32b9b1f3b07720::t_e96a599633a6e2 85,417,579-580,585-593,1457,1478,1586-1592,1594,1945,3174,3180,3474-3475,3698,3779,3801,3827
+  s_32b9b1f3b07720::t_d78fccad80e8e4 3328
+  s_cb3a71b539e57e::t_1cb54c6989ef49 1749
+  s_32b9b1f3b07720::t_8ae4a1c1f52cca 3774
+clients/nsh/features/chat/ComposerQueueBar.tsx
+  s_32b9b1f3b07720::t_8e1a9b30560b43 1-2,17,35-36,62-64,70-71,79-80,82-112,192,222,233,258,336
+clients/nsh/features/tasks/ScheduleInspectorPane.tsx
+  s_32b9b1f3b07720::t_8e1a9b30560b43 201,322
+clients/nsh/shared/i18n.ts
+  s_32b9b1f3b07720::t_8e1a9b30560b43 804-815,2131-2133
+clients/client-ts/src/composer-session/index.ts
+  s_32b9b1f3b07720::t_cdbaaa5164393f 8
+clients/nsh/features/tasks/schedulesStore.ts
+  s_cb3a71b539e57e::t_1cb54c6989ef49 25,103
+  s_32b9b1f3b07720::t_18c436cf48169a 43-50,52,64,104,277-281,489-492,505,559,574
+  s_32b9b1f3b07720::t_d78fccad80e8e4 1,106,376
+clients/client-ts/src/composer-session/chaos.test.ts
+  s_32b9b1f3b07720::t_ad2c667e34e50c 3,54,96-101,125
+  s_32b9b1f3b07720::t_c752dbab709f89 1-2,4-29,31-32,38-46,50,53,55-71,75,78-84,86-95,102-124,126-127,129,132-139,146-147,152-153
+  s_cb3a71b539e57e::t_ab3d29c2edc6ff 30,33-37,47-49,51-52,72-74,76-77,85,128,130-131,140-145,148-151
+clients/nsh/features/chat/chatFormat.ts
+  s_32b9b1f3b07720::t_1a75626551a8ef 6
+  s_32b9b1f3b07720::t_ad2c667e34e50c 1
+clients/nsh/features/tasks/scheduleDomain.ts
+  s_32b9b1f3b07720::t_8e1a9b30560b43 18-21
+  s_32b9b1f3b07720::t_d78fccad80e8e4 10-15,133
+clients/nsh/tests/ComposerLifecycle.test.tsx
+  s_32b9b1f3b07720::t_8bffa7e7eb13b0 25-27,34,42,48-50,55,64,165,169-170,253-255,262,265,267
+clients/nsh/features/tasks/ScheduleListPane.tsx
+  s_32b9b1f3b07720::t_d78fccad80e8e4 83,392
+  s_cb3a71b539e57e::t_1cb54c6989ef49 383
+clients/nsh/tests/ComposerUI.test.tsx
+  s_cb3a71b539e57e::t_1cb54c6989ef49 163,195
+  s_32b9b1f3b07720::t_8bffa7e7eb13b0 173,175-179,237-238,240,243-244,246,383-384
+clients/client-ts/src/composer-session/outbox.ts
+  s_32b9b1f3b07720::t_cdbaaa5164393f 233-254
+clients/nsh/scripts/check-ui-copy.mjs
+  s_32b9b1f3b07720::t_8ae4a1c1f52cca 30-33,719,725-728,756-757,834-835
+  s_32b9b1f3b07720::t_f7526b6b6a75d1 29
+clients/nsh/scripts/check-ui-copy.test.mjs
+  s_32b9b1f3b07720::t_e5c853584ef31f 168-183
+clients/nsh/tests/localHostTransport.test.mjs
+  s_32b9b1f3b07720::t_d5a608812998a9 17,1572,1574,1593
+  s_32b9b1f3b07720::t_1a75626551a8ef 1573
+  s_cb3a71b539e57e::t_8a5a48dbbd8e7e 1611
+  s_cb3a71b539e57e::t_ff35df6df30ca9 34,1580-1581,1606-1610,1612-1634
+  s_cb3a71b539e57e::t_d6086681da5d0e 1568-1571,1575-1579,1582-1592,1594-1605
+clients/nsh/tests/Composer.test.ts
+  s_cb3a71b539e57e::t_ab3d29c2edc6ff 1354-1355
+  s_cb3a71b539e57e::t_67dd0df8bc5ba1 1731-1766
+clients/nsh/features/chat/types.ts
+  s_32b9b1f3b07720::t_b51b1c607d28f9 21,24-31,59-60,513
+clients/nsh/features/chat/TurnActivityLine.tsx
+  s_32b9b1f3b07720::t_e96a599633a6e2 1,44
+clients/client-ts/src/composer-session/controls.ts
+  s_32b9b1f3b07720::t_ad2c667e34e50c 12-31
+  s_cb3a71b539e57e::t_db41c86a3a9189 78-81
+  s_32b9b1f3b07720::t_cdbaaa5164393f 1-11,32-77,82-83
+  s_32b9b1f3b07720::t_59e18ec7f1ae28 84-120
+clients/nsh/transports/localHostTransport.ts
+  s_32b9b1f3b07720::t_e96a599633a6e2 13,147-161,241,400,825,875-878,973-974,1064-1069
+clients/nsh/features/chat/composer/controller.ts
+  s_32b9b1f3b07720::t_ad2c667e34e50c 5,477
+  s_32b9b1f3b07720::t_b51b1c607d28f9 17,54,71,126,135,143,154,161,163-168,199,208,212,221,224,229,259,371,427,476
+  s_32b9b1f3b07720::t_8ae4a1c1f52cca 162
+clients/nsh/features/tasks/schedulesCopy.ts
+  s_cb3a71b539e57e::t_1cb54c6989ef49 341
+  s_32b9b1f3b07720::t_8e1a9b30560b43 35-36,179-180,342
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "13fa9cfe461f89c7081ac5e7aad80b2ce64ee283",
+  "prompts": {},
+  "sessions": {
+    "s_32b9b1f3b07720": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d077-c656-7140-ada9-5f10593c2aa7",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_cb3a71b539e57e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d08f-6517-7590-8ed7-e152cb1170cb",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_18c436cf48169a": 2,
+    "t_1a75626551a8ef": 2,
+    "t_1cb54c6989ef49": 2,
+    "t_5490db0017d9c4": 2,
+    "t_59e18ec7f1ae28": 1,
+    "t_8a5a48dbbd8e7e": 2,
+    "t_8ae4a1c1f52cca": 2,
+    "t_8bffa7e7eb13b0": 2,
+    "t_8e1a9b30560b43": 2,
+    "t_ab3d29c2edc6ff": 2,
+    "t_ad2c667e34e50c": 2,
+    "t_b51b1c607d28f9": 2,
+    "t_c752dbab709f89": 2,
+    "t_cdbaaa5164393f": 1,
+    "t_d5a608812998a9": 2,
+    "t_d78fccad80e8e4": 2,
+    "t_db41c86a3a9189": 2,
+    "t_e5c853584ef31f": 2,
+    "t_e96a599633a6e2": 2,
+    "t_ff35df6df30ca9": 2
+  }
+}

@@ -1,0 +1,83 @@
+core/host/src/lifecycle_v2/mod.rs
+  s_193ea0f78c82d7::t_134ce4105d35b3 495-513
+core/local-service/src/retirement.rs
+  s_193ea0f78c82d7::t_d32c81a00a47f3 198-200
+core/host/src/lifecycle/install.rs
+  s_193ea0f78c82d7::t_134ce4105d35b3 55-56
+  s_193ea0f78c82d7::t_8b5badb866fdaf 51-54,57-62
+core/host/src/native_desktop.rs
+  s_193ea0f78c82d7::t_134ce4105d35b3 15-37,163-173,175
+  s_193ea0f78c82d7::t_e263bcd5fcf7b7 3
+core/host/tests/native_desktop.rs
+  s_193ea0f78c82d7::t_682b1cb3fac082 69,71-72,84-90,543-555,558-569,580-582,584
+  s_193ea0f78c82d7::t_134ce4105d35b3 21-33,504-517,519,556-557,570-579,583
+  s_193ea0f78c82d7::t_e263bcd5fcf7b7 518
+clients/gui/renderer/src/task-center/TaskCenterRedesign.browser.test.tsx
+  s_193ea0f78c82d7::t_8ba8a6e0ba6498 194-197,202,472-508
+  s_193ea0f78c82d7::t_ead7bfca162861 509-513
+core/host/src/workbench_cutover/tests.rs
+  s_193ea0f78c82d7::t_134ce4105d35b3 1108,1117-1119,1122-1125
+  s_193ea0f78c82d7::t_682b1cb3fac082 1103-1107,1109-1116,1120-1121
+  s_193ea0f78c82d7::t_e263bcd5fcf7b7 1027-1028
+  s_193ea0f78c82d7::t_e95b57e58d7f10 1126-1128
+core/host/src/workbench_cutover/mod.rs
+  s_193ea0f78c82d7::t_d32c81a00a47f3 316
+  s_193ea0f78c82d7::t_8b5badb866fdaf 306-307,326,335,338
+core/host/src/lifecycle_v2/offline.rs
+  s_193ea0f78c82d7::t_134ce4105d35b3 247
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_193ea0f78c82d7::t_b612b7652faf53 127-135,140-148,238,242,244
+core/local-service/src/inventory.rs
+  s_193ea0f78c82d7::t_d32c81a00a47f3 378,393-401,423,438-445,486-506,553
+  s_193ea0f78c82d7::t_682b1cb3fac082 675-687
+clients/gui/renderer/src/task-center/useTaskDetails.ts
+  s_193ea0f78c82d7::t_b612b7652faf53 13,37-41,92
+clients/gui/scripts/desktop-ipc-contract.test.cjs
+  s_193ea0f78c82d7::t_8ba8a6e0ba6498 609-624
+  s_193ea0f78c82d7::t_00bf67a0ce53d4 625-632
+core/host/src/lifecycle_v2/recovery.rs
+  s_193ea0f78c82d7::t_8b5badb866fdaf 16-32,37-39,45,59-61,71,73,77-91,96-97,130
+  s_193ea0f78c82d7::t_134ce4105d35b3 3-6,33-36,40-44,93-95
+clients/cli/tests/os_lifecycle.rs
+  s_193ea0f78c82d7::t_e4d233c7953649 213-218,223-224
+  s_193ea0f78c82d7::t_1fea9560024038 193-209,211,226-227,250-251
+  s_193ea0f78c82d7::t_6f315cc5efd7db 219-222
+core/host/src/workbench_cutover/inventory.rs
+  s_193ea0f78c82d7::t_134ce4105d35b3 291-296
+core/host/src/schedule_store.rs
+  s_193ea0f78c82d7::t_d32c81a00a47f3 140-156
+clients/gui/packages/workbench/node/native-notifications.cjs
+  s_193ea0f78c82d7::t_b612b7652faf53 10,17,29,31,35,37
+  s_193ea0f78c82d7::t_42a2ff31be9dd5 38-46,91
+core/host/src/server.rs
+  s_193ea0f78c82d7::t_134ce4105d35b3 1609-1611
+  s_193ea0f78c82d7::t_8b5badb866fdaf 706-707,853,1037,4991-4992
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "020a07c26e01cfc7b62cb3668a9100ada339903c",
+  "prompts": {},
+  "sessions": {
+    "s_193ea0f78c82d7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b22b-0646-7972-be9c-6f607a270eb1",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_134ce4105d35b3": 1,
+    "t_1fea9560024038": 2,
+    "t_682b1cb3fac082": 1,
+    "t_6f315cc5efd7db": 2,
+    "t_8b5badb866fdaf": 1,
+    "t_8ba8a6e0ba6498": 1,
+    "t_b612b7652faf53": 1,
+    "t_d32c81a00a47f3": 1,
+    "t_e263bcd5fcf7b7": 1,
+    "t_e4d233c7953649": 2
+  }
+}

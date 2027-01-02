@@ -1,0 +1,154 @@
+clients/gui/packages/ui-web/README.md
+  s_ae932f882288eb::t_e36569f5c29c97 9,19
+clients/gui/scripts/theme-evidence.mjs
+  s_ae932f882288eb::t_e36569f5c29c97 8,19,21,77
+  s_ae932f882288eb::t_a49da1c31c1ec1 16-18
+clients/gui/scripts/ui-assets.test.mjs
+  s_ae932f882288eb::t_e36569f5c29c97 13,169,189,191
+  s_ae932f882288eb::t_a49da1c31c1ec1 6-9,150-151
+design/foundations/README.md
+  s_ae932f882288eb::t_e36569f5c29c97 6
+clients/gui/scripts/design-system-accessibility.mjs
+  s_ae932f882288eb::t_e36569f5c29c97 173
+  s_ae932f882288eb::t_a49da1c31c1ec1 377-379
+DESIGN.md
+  s_ae932f882288eb::t_e36569f5c29c97 62,79,85
+scripts/pre-review.py
+  s_ae932f882288eb::t_e36569f5c29c97 42,377
+  s_ae932f882288eb::t_c8c164b56bba90 326-340,345-346
+  s_ae932f882288eb::t_b32a2c0347a731 341-344,347
+  s_ae932f882288eb::t_bb7162f312c976 191
+scripts/tests/test_ci_contracts.py
+  s_ae932f882288eb::t_1c0dc81fe942b1 3591-3596
+  s_ae932f882288eb::t_08c1962c0a5b0b 3661
+  s_ae932f882288eb::t_e36569f5c29c97 3722
+clients/gui/scripts/layers-lint.mjs
+  s_ae932f882288eb::t_a49da1c31c1ec1 162-165
+  s_ae932f882288eb::t_e36569f5c29c97 159
+scripts/tests/test_ci_scope.py
+  s_ae932f882288eb::t_1c0dc81fe942b1 102,106-108,111-115
+  s_ae932f882288eb::t_e36569f5c29c97 122
+scripts/tests/test_pre_review.py
+  s_ae932f882288eb::t_c8c164b56bba90 158-166
+  s_ae932f882288eb::t_e36569f5c29c97 268,367
+clients/nsh/README.md
+  s_ae932f882288eb::t_e36569f5c29c97 17
+scripts/ci-preflight.py
+  s_ae932f882288eb::t_1c0dc81fe942b1 749-754
+  s_ae932f882288eb::t_e36569f5c29c97 37
+design/foundations/tokens.md
+  s_ae932f882288eb::t_e36569f5c29c97 3,9
+clients/gui/scripts/ui-documents.mts
+  s_ae932f882288eb::t_e36569f5c29c97 6,9
+clients/gui/scripts/verify-ui-tarballs.mjs
+  s_ae932f882288eb::t_a49da1c31c1ec1 26-31
+clients/gui/vite.config.mts
+  s_ae932f882288eb::t_e36569f5c29c97 9-10,71-72,79-80,89-90,94-95,171-172,194-195,210-211
+  s_ae932f882288eb::t_ed998b2125b98e 259-260
+clients/gui/scripts/package.mjs
+  s_ae932f882288eb::t_e36569f5c29c97 225
+clients/gui/packages/ui-web/skills/areal-ui-guide/SKILL.md
+  s_ae932f882288eb::t_e36569f5c29c97 13
+scripts/tests/test_check_architecture.py
+  s_ae932f882288eb::t_e36569f5c29c97 394
+clients/gui/specs/D4-accessibility-gate.md
+  s_ae932f882288eb::t_e36569f5c29c97 5
+clients/gui/packages/ui-web/README.en.md
+  s_ae932f882288eb::t_e36569f5c29c97 9,19,36
+.gitignore
+  s_ae932f882288eb::t_ce5fc738840f38 33-35
+clients/gui/scripts/design-rules.mjs
+  s_ae932f882288eb::t_e36569f5c29c97 306
+  s_ae932f882288eb::t_a49da1c31c1ec1 316
+design/spec/README.md
+  s_ae932f882288eb::t_e36569f5c29c97 25
+clients/gui/scripts/gui-health.mjs
+  s_ae932f882288eb::t_a49da1c31c1ec1 126-134,156-157,171-178
+  s_ae932f882288eb::t_989dffe2347cf5 483-484
+clients/gui/scripts/journey-manifest.json
+  s_ae932f882288eb::t_e36569f5c29c97 245,266,278,283,311,314
+clients/gui/scripts/design-system-audit.mjs
+  s_ae932f882288eb::t_e36569f5c29c97 62,103
+clients/nsh/DESIGN.md
+  s_ae932f882288eb::t_e36569f5c29c97 3
+scripts/ci-scope.py
+  s_ae932f882288eb::t_e36569f5c29c97 435
+  s_ae932f882288eb::t_1c0dc81fe942b1 1310-1311
+  s_ae932f882288eb::t_08c1962c0a5b0b 1568
+  s_ae932f882288eb::t_39fc8387173143 26,54,1333
+clients/gui/scripts/check.mjs
+  s_ae932f882288eb::t_e5b07e95411599 8-9,17,39,41,48,50-58
+clients/gui/scripts/design-system-catalog.test.mjs
+  s_ae932f882288eb::t_e36569f5c29c97 12-14
+clients/gui/oxlint-plugin-areal/rules/no-renderer-desktop-bridge.ts
+  s_ae932f882288eb::t_e36569f5c29c97 5,48-49
+clients/gui/packages/ui-web/agent-guide.md
+  s_ae932f882288eb::t_e36569f5c29c97 3
+clients/gui/specs/D3-semantic-tokens-and-literal-debt.md
+  s_ae932f882288eb::t_e36569f5c29c97 5-6,41
+clients/gui/scripts/design-health-report.mjs
+  s_ae932f882288eb::t_e36569f5c29c97 52
+clients/gui/design-system/document-inventory.json
+  s_ae932f882288eb::t_e36569f5c29c97 473,583
+clients/gui/scripts/gui-health.test.mjs
+  s_ae932f882288eb::t_e36569f5c29c97 59,64
+clients/gui/design-system/rule-registry.json
+  s_ae932f882288eb::t_a49da1c31c1ec1 2185
+  s_ae932f882288eb::t_e36569f5c29c97 5
+clients/gui/renderer/src/design-system/DesignDocument.tsx
+  s_ae932f882288eb::t_e36569f5c29c97 50-51
+clients/gui/renderer/vite.config.ts
+  s_ae932f882288eb::t_e36569f5c29c97 95,103,128-129,132
+  s_ae932f882288eb::t_a49da1c31c1ec1 96-99
+clients/gui/scripts/design-system-catalog.mjs
+  s_ae932f882288eb::t_a49da1c31c1ec1 108-114
+  s_ae932f882288eb::t_9a6aab5514d32c 107
+clients/nsh/features/settings/controls/preferences.ts
+  s_ae932f882288eb::t_e36569f5c29c97 1
+clients/gui/scripts/package-build.mjs
+  s_ae932f882288eb::t_a49da1c31c1ec1 181
+clients/gui/design-system/registry.json
+  s_ae932f882288eb::t_f045d347f7be94 7-10
+clients/gui/pnpm-lock.yaml
+  s_ae932f882288eb::t_bbb092f418e3df 74,112-123,262,343,444
+clients/gui/pnpm-workspace.yaml
+  s_ae932f882288eb::t_fe7b88876de9af 4
+packages/ui-tokens/package.json
+  s_ae932f882288eb::t_798a592f6fd61c 46
+packages/ui-tokens/scripts/token-reference.mts
+  s_ae932f882288eb::t_2eeb281cd8e03f 105
+packages/ui-tokens/token-reference.md
+  s_ae932f882288eb::t_e207d6ecef1d34 80
+scripts/check-changed.py
+  s_ae932f882288eb::t_4bc53cf54931f3 185,594,646
+scripts/tests/test_verification.py
+  s_ae932f882288eb::t_5bae0da8a2d9bc 1022-1029
+scripts/verification.py
+  s_ae932f882288eb::t_ac80bca6633ff9 453
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "17b7188a8f75bc8e500dd419353d0548d00a83d5",
+  "prompts": {},
+  "sessions": {
+    "s_ae932f882288eb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b8cc-9b1f-7633-93fe-ba47c667add6",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_08c1962c0a5b0b": 1,
+    "t_1c0dc81fe942b1": 1,
+    "t_a49da1c31c1ec1": 1,
+    "t_b32a2c0347a731": 1,
+    "t_c8c164b56bba90": 1,
+    "t_ce5fc738840f38": 1,
+    "t_e36569f5c29c97": 1,
+    "t_e5b07e95411599": 1
+  }
+}

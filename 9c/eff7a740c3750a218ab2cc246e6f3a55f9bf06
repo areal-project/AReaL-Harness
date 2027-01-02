@@ -1,0 +1,59 @@
+core/host/src/convergence/tests.rs
+  s_92de80a8368e67::t_c14a1648615ab4 236-238,240-241,254
+  s_92de80a8368e67::t_dc700d5c767a2e 231-234,248,393-394
+  s_92de80a8368e67::t_07ceda80a8f447 239,242,247,249,306-312,333,338
+  s_92de80a8368e67::t_1cdad615e8f7fb 351-392,395-398
+  s_92de80a8368e67::t_b341ceb3f093f6 185-190,205-220,250-253,255-258,260,263,278,285,297-299,304,313-318,320-323,326,329,331,334-337,339-346,348
+  s_92de80a8368e67::t_01acab406f9bce 165-184,191-204,221-230,235,243-246,259,261-262,264-277,279-284,286-296,300-303,305,319,324-325,327-328,330,332,347,349-350
+core/host/src/lifecycle/mod.rs
+  s_92de80a8368e67::t_c14a1648615ab4 750,758,761-770
+  s_92de80a8368e67::t_07ceda80a8f447 751-757,759-760
+core/host/src/activation_recovery.rs
+  s_92de80a8368e67::t_b341ceb3f093f6 566-573,575-577
+core/host/src/retirement.rs
+  s_92de80a8368e67::t_b341ceb3f093f6 194-265
+core/host/src/convergence.rs
+  s_92de80a8368e67::t_b341ceb3f093f6 3,144,156-158,165-169,177,180,182,425
+  s_92de80a8368e67::t_db3b5a76d6be8a 181
+core/host/src/activation_recovery_tests.rs
+  s_92de80a8368e67::t_01acab406f9bce 1829-1836,1842-1843,1846-1847,1849,1851,1856-1857,1859,1867
+  s_92de80a8368e67::t_b341ceb3f093f6 1837-1841,1844-1845,1848,1850,1852-1855,1858,1860-1866
+core/host/src/convergence/archive.rs
+  s_92de80a8368e67::t_b341ceb3f093f6 1,4-7,23-65,87-94,96,101-114,121-123,125-126,129,131,134,136-137,152,176,187,190,194-195
+  s_92de80a8368e67::t_db3b5a76d6be8a 66-86,95,97-100,124,135,180
+docs/design/backend-lifecycle.md
+  s_92de80a8368e67::t_fa52e02e8c66ad 15-20
+docs/design/backend-lifecycle.en.md
+  s_92de80a8368e67::t_fa52e02e8c66ad 15-20
+core/host/src/convergence/offline.rs
+  s_92de80a8368e67::t_b341ceb3f093f6 1-3,5-48,63,65-94,96-97,99,111-112,115-121,123-124,126-130
+  s_92de80a8368e67::t_c14a1648615ab4 95,98
+  s_92de80a8368e67::t_db3b5a76d6be8a 4,49-62,64,100,110,113-114,122,125
+  s_92de80a8368e67::t_07ceda80a8f447 101-109
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9ceff7a740c3750a218ab2cc246e6f3a55f9bf06",
+  "prompts": {},
+  "sessions": {
+    "s_92de80a8368e67": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2aff4-e6cc-7702-af90-b809be5cb814",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01acab406f9bce": 1,
+    "t_07ceda80a8f447": 1,
+    "t_1cdad615e8f7fb": 1,
+    "t_b341ceb3f093f6": 1,
+    "t_c14a1648615ab4": 1,
+    "t_db3b5a76d6be8a": 1,
+    "t_dc700d5c767a2e": 1,
+    "t_fa52e02e8c66ad": 1
+  }
+}

@@ -1,0 +1,22 @@
+core/host/src/worktree_catalog.rs
+  s_8705607b4a9540::t_2ed4d7d54f728a 864-870
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "430a6f01de47fcec9b951c633101781b71c522c5",
+  "prompts": {},
+  "sessions": {
+    "s_8705607b4a9540": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbec-7376-70f0-a971-75d475f7202e",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2ed4d7d54f728a": 1
+  }
+}

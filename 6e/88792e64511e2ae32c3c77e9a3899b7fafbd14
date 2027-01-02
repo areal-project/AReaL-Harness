@@ -1,0 +1,65 @@
+clients/nsh/transports/localHostTransport.ts
+  s_c0091c78dce068::t_dad3242ed715a7 1,364,414-416,425,445,870,2539-2540,2542-2554,2556-2560,2843-2844
+  s_c0091c78dce068::t_433b98ee41e1ab 2555
+  s_c0091c78dce068::t_b5ae0f13ba6c8d 699,2241-2247
+clients/nsh/tests/localHostTransport.test.mjs
+  s_c0091c78dce068::t_b519d497c75484 604-606
+  s_c0091c78dce068::t_c1adbc32fe1f6d 621
+  s_c0091c78dce068::t_d964ce6badc9c4 636-639
+  s_c0091c78dce068::t_53d8a9dfc20776 607-620,640-695
+clients/nsh/transports/deferred.ts
+  s_c0091c78dce068::t_4180c2b5f11cae 208,233
+  s_c0091c78dce068::t_89b7937780170b 87-88,151-157,171-207,234-237,245-258,267-269,303
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6e88792e64511e2ae32c3c77e9a3899b7fafbd14",
+  "prompts": {},
+  "sessions": {
+    "s_c0091c78dce068": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2be88-16c8-7d00-b969-f8d9f2c328e1",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0f95afcd22b1cf": 1,
+    "t_1814242e8cbe42": 1,
+    "t_1f7e2cba8ca759": 1,
+    "t_2636f0bbc1d836": 1,
+    "t_4180c2b5f11cae": 1,
+    "t_42c278f32ca34b": 1,
+    "t_433b98ee41e1ab": 1,
+    "t_44639bbd5d55dd": 1,
+    "t_53fd0d9d423798": 1,
+    "t_61ccdaa4a55db3": 1,
+    "t_650dd67b799bd9": 1,
+    "t_705680ab5f64c8": 1,
+    "t_7255b56b05e6d6": 1,
+    "t_8243baccaec801": 1,
+    "t_83cb5274d106b8": 1,
+    "t_872b84ffb8ec62": 1,
+    "t_88fbf0bf9bbe39": 1,
+    "t_89b7937780170b": 1,
+    "t_9d8b510d8056e3": 1,
+    "t_9ffe800bd02a4c": 1,
+    "t_a01e67656c1a72": 1,
+    "t_a5885f19ef8c32": 1,
+    "t_b519d497c75484": 1,
+    "t_b5ae0f13ba6c8d": 1,
+    "t_b9c05918da0167": 1,
+    "t_bb869176d66e54": 1,
+    "t_c1adbc32fe1f6d": 1,
+    "t_c30df327a5291f": 1,
+    "t_c5a217f03ab486": 1,
+    "t_cc867c74634d3e": 1,
+    "t_d07f153c17e7c3": 1,
+    "t_d964ce6badc9c4": 1,
+    "t_dad3242ed715a7": 1,
+    "t_ef9db2d5f6fb45": 1
+  }
+}

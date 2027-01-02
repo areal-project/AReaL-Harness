@@ -1,0 +1,22 @@
+services/execution-handoff/tests/test_container_frames.py
+  s_3c65d7e52c635a::t_4a911ac899db80 1-75
+  s_3c65d7e52c635a::t_ccf98ec25a2c9d 76-78
+services/execution-handoff/container_entry.py
+  s_3c65d7e52c635a::t_90be035880aa2b 18-20,24-25,40-41,99-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "6584bac7eda080776500709b5afc131f85596f6c",
+  "prompts": {},
+  "sessions": {
+    "s_3c65d7e52c635a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210d8-fa65-7550-a4b2-60912747932f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

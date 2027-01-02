@@ -1,0 +1,27 @@
+clients/gui/scripts/host-client.test.mjs
+  s_47b4773980f23b::t_4207388279ab2e 1734-1752,1754-1779,1783,1785-1798,1800-1824
+  s_47b4773980f23b::t_a3f481ce53e4e0 1780-1781
+  s_47b4773980f23b::t_af624b6ab86455 1650,1729-1733,1753,1782,1784,1799,1825-1827
+  s_47b4773980f23b::t_c73a60e289b78b 1828
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fde8139bf3ae9a7494e5f5acdbb240aa493388f7",
+  "prompts": {},
+  "sessions": {
+    "s_47b4773980f23b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2be14-8943-7d22-a8e9-e90b53cd10b1",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4207388279ab2e": 1,
+    "t_a3f481ce53e4e0": 1,
+    "t_af624b6ab86455": 1
+  }
+}

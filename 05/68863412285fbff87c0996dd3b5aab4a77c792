@@ -1,0 +1,63 @@
+clients/gui/packages/client/src/node/host-client.ts
+  s_d7fa0783942e44::t_cdaf6a31096ec1 220,253-255,291,304,685
+  s_d7fa0783942e44::t_cfe070351abb21 292,314
+docs/development/guardrails.en.md
+  s_d7fa0783942e44::t_91c1931982b033 44
+clients/gui/package.json
+  s_d7fa0783942e44::t_aa16d5050c467a 51,86
+docs/development/testing.en.md
+  s_d7fa0783942e44::t_b2842afcbfa7d0 309
+clients/gui/scripts/test-manifest.json
+  s_d7fa0783942e44::t_aa16d5050c467a 140,1226
+clients/gui/app/src/core/service-client.cjs
+  s_d7fa0783942e44::t_cdaf6a31096ec1 102-103,194-195,210,212,239,609,1088
+docs/development/guardrails.md
+  s_d7fa0783942e44::t_91c1931982b033 44
+clients/gui/scripts/host-quit.test.cjs
+  s_d7fa0783942e44::t_aa16d5050c467a 8
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_d7fa0783942e44::t_677401af90e317 894-895,939-943,953-956,966-970
+  s_d7fa0783942e44::t_c87332df89f43e 890-893,896-938,944-952,957-958
+clients/gui/scripts/support/lifecycle-fault-matrix.mts
+  s_d7fa0783942e44::t_c87332df89f43e 33,36,42-43
+clients/gui/scripts/desktop-owner.test.cjs
+  s_d7fa0783942e44::t_cfe070351abb21 15-16,437-440,451
+  s_d7fa0783942e44::t_677401af90e317 55-56,448-450,452,503-507,515-526,529-534,547-552,558-564
+  s_d7fa0783942e44::t_aa16d5050c467a 424,426-428,432,434-436,441-447,461-473,575
+  s_d7fa0783942e44::t_f6d5c3e99b1ab2 425,429-431,433,453-460,474-502,508-514,527-528,535-546,553-557,565-574
+clients/gui/scripts/support/quit-fixture.cjs
+  s_d7fa0783942e44::t_aa16d5050c467a 1-199
+clients/gui/app/src/core/native-host-transport.ts
+  s_d7fa0783942e44::t_cdaf6a31096ec1 37,49,58,61,63-78,81-84,88-89,91,141,160-161
+docs/development/testing.md
+  s_d7fa0783942e44::t_b2842afcbfa7d0 325
+clients/gui/app/tsconfig.json
+  s_d7fa0783942e44::t_677401af90e317 14-19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "0568863412285fbff87c0996dd3b5aab4a77c792",
+  "prompts": {},
+  "sessions": {
+    "s_d7fa0783942e44": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a582-b7de-7231-b977-29bf5dffad5e",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_677401af90e317": 1,
+    "t_67c92f685b38ce": 1,
+    "t_91c1931982b033": 1,
+    "t_aa16d5050c467a": 1,
+    "t_b2842afcbfa7d0": 1,
+    "t_c87332df89f43e": 1,
+    "t_cdaf6a31096ec1": 1,
+    "t_cfe070351abb21": 1,
+    "t_f6d5c3e99b1ab2": 1
+  }
+}

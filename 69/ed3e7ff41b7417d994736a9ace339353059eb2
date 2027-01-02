@@ -1,0 +1,112 @@
+core/engine/src/lib.rs
+  s_02590fe481f691::t_70e8cbee203d87 38-39
+core/engine/src/task_mode/catalog.rs
+  s_847b8efd0b8027::t_41a2983564e52e 40-41,95-154
+core/engine/src/task_mode/channel.rs
+  s_847b8efd0b8027::t_e595ef02801093 367,455-489
+core/engine/src/task_mode/ledger.rs
+  s_847b8efd0b8027::t_300f6d6cef21de 399,453-456,477,481-510,1735-1755,1789,1829,1832-1833,1836
+  s_6b525baa420ca6::t_6960d4e39a65e6 461-462,470-475
+core/engine/src/task_mode/mod.rs
+  s_847b8efd0b8027::t_b78f9545fb2bec 8-9
+core/engine/tests/task_ledger.rs
+  s_02590fe481f691::t_3f78960cbb6ee5 961-1040,1085-1090
+  s_6b525baa420ca6::t_91296364307bfb 1041-1084,1091-1103
+  s_6b525baa420ca6::t_b99e2015eeeff1 1104
+core/host/src/gateway/control.rs
+  s_02590fe481f691::t_a4afd967a47884 1185
+core/host/src/idle.rs
+  s_847b8efd0b8027::t_c227192321b398 127
+  s_6b525baa420ca6::t_fe0237fa0b7d4e 326,580-587,589-592,610-613,616-617,626-630
+  s_6b525baa420ca6::t_2e360848dc3611 588,593-609,614-615,618-625,631-632
+core/local-service/src/catalog.rs
+  s_02590fe481f691::t_cf607f43d82491 21-29,36-40
+  s_6b525baa420ca6::t_fe0237fa0b7d4e 15-16,34-35,51
+core/local-service/src/lib.rs
+  s_02590fe481f691::t_5d41d04eeaca2c 4
+docs/api/local-service.en.md
+  s_02590fe481f691::t_ee3f30d7eab610 80-82
+  s_6b525baa420ca6::t_ac6e292957ff17 79
+docs/api/local-service.md
+  s_02590fe481f691::t_3578b7f708e169 80-82
+  s_6b525baa420ca6::t_ac6e292957ff17 79
+clients/gui/renderer/src/host-snapshot.ts
+  s_02590fe481f691::t_ac86e5acd4d7c5 776
+  s_02590fe481f691::t_61ec24d5985818 737
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_02590fe481f691::t_ac86e5acd4d7c5 2,76-80,99-102,160-166,174-181,191
+clients/gui/renderer/src/TaskCenter.test.tsx
+  s_02590fe481f691::t_ac86e5acd4d7c5 95,137-138,140,162,168-170,204,210,231,234-236
+  s_6b525baa420ca6::t_90b06665718d3f 239-316
+clients/gui/renderer/src/i18n/messages/operations.ts
+  s_02590fe481f691::t_ac86e5acd4d7c5 2-4
+clients/gui/renderer/src/TaskCenter.tsx
+  s_02590fe481f691::t_ac86e5acd4d7c5 4,243
+clients/gui/renderer/src/task-center/RunHistory.tsx
+  s_02590fe481f691::t_2663dd272f5c60 141,167,311
+  s_6b525baa420ca6::t_80707029e45e48 75,99
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_02590fe481f691::t_4baee7f3edc4a2 1,75,187,191-192,194,210-211,233
+  s_6b525baa420ca6::t_80707029e45e48 123-136
+clients/gui/renderer/src/task-center/useTaskDetails.ts
+  s_02590fe481f691::t_4df35d3f1de82d 55-56,71-75,77,89-90,98-99,105-106,108-111,202,212-215,221-222,228-230,254,265,285,290-298
+  s_6b525baa420ca6::t_80707029e45e48 49,87-88,107,274,306-309
+core/host/src/task_catalog.rs
+  s_02590fe481f691::t_708ebc896ed54f 1496-1499,1508-1509
+  s_6b525baa420ca6::t_fe0237fa0b7d4e 268,922,926,936
+  s_6b525baa420ca6::t_91296364307bfb 1522,1533-1555,1557-1558
+  s_6b525baa420ca6::t_fbf8bb9aac1cbc 1559-1564
+core/host/src/schedules.rs
+  s_02590fe481f691::t_708ebc896ed54f 723-729,738
+  s_02590fe481f691::t_b886d90891d9a3 730-737
+  s_6b525baa420ca6::t_fe0237fa0b7d4e 2,391-393,400-401,403,408,411-420,432-433,436,438,449,575,582-585,592,601,603,607,609-611,615,618,621,628-629,640,643,647,881
+clients/gui/renderer/src/ScheduledTasks.tsx
+  s_6b525baa420ca6::t_80707029e45e48 85-88,175-194,248-252,293-309
+clients/gui/renderer/src/scheduleText.ts
+  s_6b525baa420ca6::t_80707029e45e48 154-155
+clients/gui/renderer/src/ScheduledTaskConversation.tsx
+  s_6b525baa420ca6::t_80707029e45e48 125-127
+  s_6b525baa420ca6::t_b443197e6041b2 6-10
+clients/gui/renderer/src/ScheduledTaskEditDialog.test.tsx
+  s_6b525baa420ca6::t_965ec7b2320849 72,85-90
+clients/gui/renderer/src/ScheduledTaskEditDialog.tsx
+  s_6b525baa420ca6::t_1184732256d704 503-507,510,521
+clients/gui/renderer/src/ScheduledTasks.test.tsx
+  s_6b525baa420ca6::t_d0273645a39127 300-349
+clients/gui/renderer/test-fixtures/scheduled-workspace.tsx
+  s_6b525baa420ca6::t_34432274190d1e 73-76
+clients/gui/scripts/scheduled-workspace-ui-smoke.mjs
+  s_6b525baa420ca6::t_3c82e41f7023e4 123-149
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "69ed3e7ff41b7417d994736a9ace339353059eb2",
+  "prompts": {},
+  "sessions": {
+    "s_02590fe481f691": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab0d-d9ca-70a1-a6b4-227046245454",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_6b525baa420ca6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab58-489e-71d1-bcc2-302d69cf2b23",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_847b8efd0b8027": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab09-118e-7913-840c-f581d8c10598",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,51 @@
+scripts/ci-gate.py
+  s_80498c838eac50::t_e8786d5f40e563 90-92,116
+scripts/ci-scope.py
+  s_80498c838eac50::t_071f4c2f4573b0 56,81,523-537,551-552,571-595,1313,1326-1343,1798,3342-3346
+  s_80498c838eac50::t_3ed94c504cd1b6 598-604,1296-1301
+scripts/tests/test_ci_contracts.py
+  s_80498c838eac50::t_ff3e86f2f9e177 603,606-612,6226-6228,6248,6251,6255,6368-6387,7463-7497,7499-7701
+  s_80498c838eac50::t_ee82576ca9209b 7498
+  s_80498c838eac50::t_aa80c602816909 7702
+scripts/tests/test_ci_scope.py
+  s_80498c838eac50::t_ce76988ee24525 660,662-663,788-814,816
+  s_80498c838eac50::t_f6bbbe31c937dd 678-680,787,815
+  s_80498c838eac50::t_88387bdd3fdb19 676-677,681
+  s_80498c838eac50::t_78c6f096f16aaa 627-659,661,664-675,682-786,817
+docs/development/testing.md
+  s_80498c838eac50::t_357215571383e8 129-130
+docs/development/testing.en.md
+  s_80498c838eac50::t_71bc8c706fe1f3 131-132
+.github/workflows/ci.yml
+  s_80498c838eac50::t_42f5cb9cb29cd4 258-259,263-264,317-325,380,2003,2007,2316
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8da3a389aa1a6dcc420571f116f88d31ed877483",
+  "prompts": {},
+  "sessions": {
+    "s_80498c838eac50": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "1570f73a-186f-4c53-b588-cf6c3f41bb86",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_071f4c2f4573b0": 1,
+    "t_357215571383e8": 1,
+    "t_3ed94c504cd1b6": 2,
+    "t_42f5cb9cb29cd4": 1,
+    "t_71bc8c706fe1f3": 1,
+    "t_78c6f096f16aaa": 1,
+    "t_88387bdd3fdb19": 2,
+    "t_ce76988ee24525": 2,
+    "t_e8786d5f40e563": 1,
+    "t_ee82576ca9209b": 2,
+    "t_f6bbbe31c937dd": 2,
+    "t_ff3e86f2f9e177": 1
+  }
+}

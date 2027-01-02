@@ -1,0 +1,33 @@
+clients/nsh/tests/DogfoodUiPolishProbe.tsx
+  s_6f91d97a0499a2::t_9fb3ea827da408 61
+  s_6f91d97a0499a2::t_08b05980e04f14 57-60
+  s_6f91d97a0499a2::t_d5aa915c0e85c9 3,37-44,52-56,62-63,100-107
+clients/nsh/features/chat/rows.ts
+  s_6f91d97a0499a2::t_0e0d804b1c62fc 123-125
+clients/nsh/tests/DogfoodUiPolish.test.tsx
+  s_6f91d97a0499a2::t_0e0d804b1c62fc 25
+  s_6f91d97a0499a2::t_8f10d1857e989e 7-24,26-28
+clients/nsh/features/chat/Transcript.tsx
+  s_6f91d97a0499a2::t_0e0d804b1c62fc 1647,1997,2053,2061
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "3bdbb5471436c9de708c92ff53b827a12fa55694",
+  "prompts": {},
+  "sessions": {
+    "s_6f91d97a0499a2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cb25-0202-7121-a1a4-86b5cf414bcc",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_08b05980e04f14": 1,
+    "t_0e0d804b1c62fc": 1,
+    "t_9fb3ea827da408": 1
+  }
+}

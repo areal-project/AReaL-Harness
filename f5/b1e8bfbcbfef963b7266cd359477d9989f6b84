@@ -1,0 +1,75 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_47aeef009a6fa1::t_2c9950c9417330 1,250,353,368,370,1217,1816-1818,1822,1828,2052-2077,2135,2138,2148-2151,2341,3537,3571-3575
+  s_47aeef009a6fa1::t_8d91d0aea0d64c 3576
+clients/nsh/features/trajectory/TrajectoryToolbar.tsx
+  s_47aeef009a6fa1::t_2c9950c9417330 1-272
+clients/nsh/transports/localHostTransport.ts
+  s_47aeef009a6fa1::t_2c9950c9417330 1-2,340-341,390-391,404,425,873,1486-1506,1510-1546,2913
+clients/nsh/tests/visual/TrajectoryVisual.test.tsx
+  s_47aeef009a6fa1::t_2c9950c9417330 1-29
+clients/nsh/DESIGN.md
+  s_47aeef009a6fa1::t_2c9950c9417330 119-124
+clients/nsh/shared/i18n.ts
+  s_47aeef009a6fa1::t_2c9950c9417330 2090-2342
+clients/nsh/features/chat/detailReads.ts
+  s_47aeef009a6fa1::t_2c9950c9417330 66-68,97,106,162-172,271
+clients/nsh/features/chat/types.ts
+  s_47aeef009a6fa1::t_2c9950c9417330 1,17-18,523-532
+clients/nsh/features/trajectory/controller.ts
+  s_47aeef009a6fa1::t_2c9950c9417330 1-397
+clients/nsh/features/trajectory/NativeTrajectoryWorkspace.tsx
+  s_47aeef009a6fa1::t_2c9950c9417330 1-164
+clients/nsh/tests/TrajectoryProbe.tsx
+  s_47aeef009a6fa1::t_2c9950c9417330 1-239
+clients/nsh/tests/Trajectory.test.tsx
+  s_47aeef009a6fa1::t_2c9950c9417330 1-244
+clients/client-ts/src/trajectory/helpers.ts
+  s_47aeef009a6fa1::t_2c9950c9417330 1-227
+clients/client-ts/src/index.ts
+  s_47aeef009a6fa1::t_2c9950c9417330 17-20
+clients/client-ts/src/trajectory/entries.ts
+  s_47aeef009a6fa1::t_2c9950c9417330 1-231
+clients/client-ts/src/trajectory/inspection.ts
+  s_47aeef009a6fa1::t_2c9950c9417330 1-331
+clients/client-ts/src/trajectory/ledger-model.ts
+  s_47aeef009a6fa1::t_2c9950c9417330 1-1550
+clients/client-ts/src/trajectory/trajectory.test.ts
+  s_47aeef009a6fa1::t_2c9950c9417330 1-262
+clients/nsh/features/trajectory/TrajectoryLedger.tsx
+  s_47aeef009a6fa1::t_2c9950c9417330 1-501
+clients/nsh/features/trajectory/TrajectoryJsonTree.tsx
+  s_47aeef009a6fa1::t_2c9950c9417330 1-112
+clients/nsh/tests/localHostTransport.test.mjs
+  s_47aeef009a6fa1::t_807e7b1cdbfa65 1332
+  s_47aeef009a6fa1::t_2c9950c9417330 1333-1415
+clients/nsh/features/trajectory/TrajectoryInspector.tsx
+  s_47aeef009a6fa1::t_2c9950c9417330 1-565
+clients/nsh/features/trajectory/TrajectoryTimeline.tsx
+  s_47aeef009a6fa1::t_2c9950c9417330 1-245
+clients/nsh/tests/ModeAR1AppShellProbe.tsx
+  s_47aeef009a6fa1::t_2c9950c9417330 51,540-547,671,725,785-786,807,814-815,847,851,862-863,873,876,892,1075
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_47aeef009a6fa1::t_2c9950c9417330 514,517
+clients/nsh/verification/style-budget.json
+  s_47aeef009a6fa1::t_2c9950c9417330 60-64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f5b1e8bfbcbfef963b7266cd359477d9989f6b84",
+  "prompts": {},
+  "sessions": {
+    "s_47aeef009a6fa1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c76d-c51e-7272-9bd0-1c388d8ad1f7",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2c9950c9417330": 1,
+    "t_807e7b1cdbfa65": 1
+  }
+}

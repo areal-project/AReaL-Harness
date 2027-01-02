@@ -1,0 +1,154 @@
+scripts/local-cargo.py
+  s_641c8aa622ebd7::t_127afc8d5dc87c 6,8,11-12,15,18,31-34,37-58,90-462,483-489,491-497,515-519,529,531,534-568,570-574,576-577,579-621,625,633-643,645-648,651-660,664-665,667,669,671-693,695-696,698-830,840,845,850,854
+clients/nsh/features/swarm/Sidecar.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1,9,43,72-73,78-103,261-295,300,305,348,353,417-419,448,452,455,661,734,737-738,769-770
+clients/client-ts/src/swarm/graph.test.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-91
+clients/nsh/tests/ParityLoop2.test.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 136,138,244,247,373,377-378,399-400
+clients/nsh/features/chat/composer/suggestions.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 18,48,54,60,64,103-104
+clients/nsh/tests/visual/SwarmApp.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 4,7,83-92,94-105,145-165,168,177-178,180,198,215-222
+  s_641c8aa622ebd7::t_35c7600d12baa7 223
+clients/nsh/features/chat/projection.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 487-490,511
+clients/nsh/tests/ScheduledTasksRewrite.test.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-340
+clients/nsh/tests/Composer.test.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1417-1467
+clients/nsh/features/chat/RichComposer.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 24,113-114
+clients/nsh/features/swarm/desktop.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 74,76-77,80,111,127-154,213-214
+clients/nsh/features/tasks/schedulesCopy.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-618
+clients/nsh/features/tasks/catalog.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 167,176-208
+  s_641c8aa622ebd7::t_4e7478ed27441a 209
+scripts/tests/test_local_cargo.py
+  s_641c8aa622ebd7::t_127afc8d5dc87c 5,7,16,145-153,155,162-163,280-1404
+  s_641c8aa622ebd7::t_cd5bfc68e08229 1405
+clients/nsh/features/tasks/tasksController.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 7,438-457,754,771-773,944,950,963,969-976,978-990
+clients/nsh/tests/visual/ScheduledTasksParityVisual.test.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-44
+clients/nsh/tests/visual/SwarmVisual.test.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 75-104
+clients/nsh/features/tasks/ScheduleInspectorPane.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-520
+clients/nsh/tests/ScheduledTasksTranscript.test.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-31
+clients/nsh/tests/visual/ScheduledTasksParityVisualProbe.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-189
+clients/client-ts/src/swarm/graph.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-152
+clients/nsh/tests/ScheduledTasksTranscriptProbe.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-57
+clients/client-ts/src/schedules/index.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-4
+clients/nsh/features/tasks/ScheduleListPane.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-636
+clients/nsh/features/chat/composer/catalog.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 12,25,263-267,273,276,278,327,353,382-424,431-446
+clients/nsh/tests/ScheduledTasksRewriteProbe.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-443
+clients/nsh/features/tasks/index.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 3-49
+clients/nsh/tests/localHostTransport.test.mjs
+  s_641c8aa622ebd7::t_127afc8d5dc87c 16,33-34,1256-1331
+  s_641c8aa622ebd7::t_293d3ab6e59abd 1332
+clients/client-ts/src/index.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 15
+clients/nsh/tests/NativeSettingsTasksProbe.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 5-6,10,31-136,233,307-323,331-378,874,936,939,953,968,971,984,998,1001-1007,1009-1016,1033-1034
+clients/nsh/features/chat/ComposerTriggerMenu.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 15,49,258
+clients/nsh/features/swarm/Graph.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-119
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 896,900-902,912,921-925,928,940-943,945,962,964-966
+clients/nsh/features/tasks/ScheduleRunHistory.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-231
+clients/nsh/features/chat/composer/draft.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1,3,33,299,821-825,843-850,853,894-904
+clients/client-ts/package.json
+  s_641c8aa622ebd7::t_127afc8d5dc87c 18
+clients/client-ts/src/schedules/normalize.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-178
+clients/client-ts/src/schedules/types.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-174
+clients/nsh/tests/ComposerUI.test.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 569-576,718-747
+  s_641c8aa622ebd7::t_a0774e4b1c1848 748
+clients/nsh/features/tasks/ScheduleWarningsNotice.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-93
+clients/client-ts/src/schedules/index.test.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-514
+clients/nsh/shared/i18n.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 15-32,853,855-856,1974
+clients/nsh/tests/Stage2VisualContracts.test.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 273-278,281-282,284
+clients/nsh/tests/visual/ProdTasksEmptyApp.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-4,6-27
+clients/nsh/tests/scheduledTasksAuditFixture.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-179
+clients/nsh/tests/ComposerLifecycleProbe.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 43,56-59,89
+clients/nsh/features/chat/types.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 331,335,357
+clients/client-ts/src/schedules/form.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-169
+clients/nsh/verification/L1Paused.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 3,9-23
+clients/client-ts/src/schedules/presentation.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-444
+clients/nsh/features/chat/ComposerControls.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 35,1109-1110,1133,1135,1142,1266,1268,1283-1284,1288,1293,1383,1390,1392-1400,1413-1422,1461-1462,1694-1709,1720
+clients/nsh/features/tasks/schedulesStore.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-512
+clients/nsh/app-shell/AppShell.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 190-191,835,1958,1977,3202,3580,3860,3881,3892,3938-3942,3960-3967,3975
+clients/nsh/features/chat/ChatFeature.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1,42,89,153,183-186,404-409,595-602,606,617,621-640,642-643,648-651,655-681,684-702,850-853,855-871,1352-1358,1360,1754,1953-1955,1961-2012,2641,2986,2995-2996,3279,3281-3317,3461-3462,3660,3684-3685
+clients/nsh/features/chat/workflows.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 60,397
+clients/nsh/features/tasks/ScheduledTaskModal.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-558
+clients/nsh/features/chat/Transcript.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1,3,105-110,139,1485-1504,1783-1789,1792-1797
+clients/nsh/features/tasks/hostSchedules.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 2-5,21-44,47-52,65,95-98,106-110,119-120,137,147-151
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 6,54,85,96,267,449-452,491-492,589-590,599,1307-1308
+clients/nsh/features/chat/rows.ts
+  s_641c8aa622ebd7::t_127afc8d5dc87c 188,202
+clients/nsh/features/tasks/ScheduledTasksWorkspace.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-496
+clients/nsh/tests/Swarm.test.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 13-15,214-311
+clients/nsh/features/chat/ScheduledTriggerNotice.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 1-237
+clients/nsh/tests/ComposerLifecycle.test.tsx
+  s_641c8aa622ebd7::t_127afc8d5dc87c 240-257
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "3cce933d8da8f8887d244c623ae8aa4bff47506a",
+  "prompts": {},
+  "sessions": {
+    "s_641c8aa622ebd7": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "d23a1560-e605-4778-bb7a-233814e877eb",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_127afc8d5dc87c": 1,
+    "t_5915dfa3d54d50": 1
+  }
+}

@@ -1,0 +1,66 @@
+clients/nsh/tests/BrowserR1FixesProbe.tsx
+  s_fdd5088d084504::t_1481dedf74b312 244,775
+clients/nsh/tests/RightPaneWorkbenchProbe.tsx
+  s_fdd5088d084504::t_1481dedf74b312 1-158
+clients/nsh/app-shell/RightWorkbenchTabBar.tsx
+  s_fdd5088d084504::t_1481dedf74b312 1-245
+clients/nsh/tests/Standalone.test.tsx
+  s_fdd5088d084504::t_1481dedf74b312 75,83-84
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_fdd5088d084504::t_1481dedf74b312 154,391-392,401,410,412-413,415-417,521-522,543-544,565-566,586-587,645-646,682-683,745-746,767-768,799-800
+clients/nsh/verification/L1Journeys.test.tsx
+  s_fdd5088d084504::t_1481dedf74b312 322-323
+clients/nsh/tests/visual/WorkbenchVisual.test.tsx
+  s_fdd5088d084504::t_1481dedf74b312 9,30-66
+clients/nsh/app-shell/AppShell.tsx
+  s_fdd5088d084504::t_1481dedf74b312 40,150-156,296,525-527,875,879-880,2462,2464,2525-2623,2639-2647,3315-3332,3507-3510,3514-3516,3899-3906,3921-3922,3924-3937,3939-4132
+clients/nsh/tests/Swarm.test.tsx
+  s_fdd5088d084504::t_1481dedf74b312 10-12,22-25,70-73,189-204
+  s_fdd5088d084504::t_3e1af289b2cefd 205
+clients/nsh/shared/i18n.ts
+  s_fdd5088d084504::t_1481dedf74b312 514-519
+clients/nsh/tests/ReviewPane.test.tsx
+  s_fdd5088d084504::t_1481dedf74b312 74-75,101-102
+clients/nsh/tests/StandaloneShellProbe.tsx
+  s_fdd5088d084504::t_1481dedf74b312 70-74
+clients/nsh/verification/style-budget.json
+  s_fdd5088d084504::t_1481dedf74b312 2-3
+clients/nsh/tests/SideChatProbe.tsx
+  s_fdd5088d084504::t_1481dedf74b312 132
+clients/nsh/tests/ParityLoop2.test.tsx
+  s_fdd5088d084504::t_1481dedf74b312 72-73
+clients/nsh/features/browser/BrowserPane.tsx
+  s_fdd5088d084504::t_1481dedf74b312 14,16,70,378,400-401,429,501,550,572,581,728,755-756,763-764,768-813,819,822,828,1458,1461,1463,1504,1554
+clients/nsh/tests/DesktopPolish.test.tsx
+  s_fdd5088d084504::t_1481dedf74b312 622-623,691,696,699
+clients/nsh/tests/Files.test.tsx
+  s_fdd5088d084504::t_1481dedf74b312 27,55,72,77
+clients/nsh/tests/Browser.test.tsx
+  s_fdd5088d084504::t_1481dedf74b312 219-220,222,1746-1747,1760-1761,1765,1781-1782,1811-1812,1880-1881,1920-1921,2016-2017,2036-2037,2045-2046,2051-2052,2125-2126,2200-2201,2203-2204,2554-2603
+  s_fdd5088d084504::t_a8f0c3dc738b46 221
+clients/nsh/tests/RightPaneWorkbench.test.tsx
+  s_fdd5088d084504::t_1481dedf74b312 1-233
+clients/nsh/tests/SideChat.test.tsx
+  s_fdd5088d084504::t_1481dedf74b312 1020-1021,1087-1088,1743-1744,3817-3818,4171-4206
+clients/nsh/tests/visual/SwarmVisual.test.tsx
+  s_fdd5088d084504::t_1481dedf74b312 8-11,19-20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f48d9441439b414b58455134fb0ff78d0755b41a",
+  "prompts": {},
+  "sessions": {
+    "s_fdd5088d084504": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c34d-6ad3-7681-bfa2-09f29fda40cf",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1481dedf74b312": 1
+  }
+}

@@ -1,0 +1,38 @@
+clients/client-ts/src/composer-session/creation-outbox.test.ts
+  s_c0fec9bb52318a::t_c64d936cb006d0 17-19,21,26
+clients/nsh/features/chat/composer/draft.ts
+  s_c0fec9bb52318a::t_6235e42f92ae4c 472,648
+clients/nsh/tests/FirstMessage.test.tsx
+  s_c0fec9bb52318a::t_b82fc51c29edf6 231
+  s_c0fec9bb52318a::t_de625392b62a9a 194-230,232-241
+clients/client-ts/src/composer-session/outbox.ts
+  s_c0fec9bb52318a::t_6235e42f92ae4c 215-216
+clients/nsh/tests/FirstMessageProbe.tsx
+  s_c0fec9bb52318a::t_de625392b62a9a 35-66,83,119,161,171
+clients/nsh/features/chat/composer/outgoing.ts
+  s_c0fec9bb52318a::t_6235e42f92ae4c 10,34,39
+clients/nsh/features/chat/ChatFeature.tsx
+  s_c0fec9bb52318a::t_6235e42f92ae4c 1714,1751-1752,1824
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f990e212f3513a603c189771f5d98b120ddc63f2",
+  "prompts": {},
+  "sessions": {
+    "s_c0fec9bb52318a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c783-9a5c-71a1-87de-55242bbc726d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6235e42f92ae4c": 1,
+    "t_b82fc51c29edf6": 1,
+    "t_c64d936cb006d0": 1,
+    "t_de625392b62a9a": 1
+  }
+}

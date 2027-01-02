@@ -1,0 +1,27 @@
+core/host/src/domains/watch.rs
+  s_68a0df9be62811::t_bf01e888f49af8 153-161,272-276,606-608,610-612,618-619
+  s_68a0df9be62811::t_8eb176681e3b45 62,68-69,104,152,162-167,169-178,181-183,264-271,277-278,382-390,537,543-544,603-605,609,613-617
+core/host/src/domains/tests.rs
+  s_68a0df9be62811::t_6d96d82de5c158 469-549
+  s_68a0df9be62811::t_76363e6d7948dd 362-363,434
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "16d256579c1baab9a99d8f81da1e5c65963eb60a",
+  "prompts": {},
+  "sessions": {
+    "s_68a0df9be62811": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c6df-cc72-7712-90b0-9ba6f34ce104",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6d96d82de5c158": 4,
+    "t_76363e6d7948dd": 4
+  }
+}

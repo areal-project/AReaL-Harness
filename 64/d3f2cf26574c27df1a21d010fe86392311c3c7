@@ -1,0 +1,63 @@
+clients/nsh/tests/visual/TaskDialogVisual.test.tsx
+  s_b9f8ff6c680c5b::t_5d82daedfe6d13 13-14
+  s_b9f8ff6c680c5b::t_d948c3be107240 1-12,15-16
+clients/nsh/tests/StandaloneShellProbe.tsx
+  s_b9f8ff6c680c5b::t_428ab4f29d7ae9 62
+  s_b9f8ff6c680c5b::t_4cb46b0fa44653 1,14-31,33-61,63-69,147,152,174-179,188-194
+clients/nsh/features/settings/pages/ChatGPTSubscriptionSection.tsx
+  s_b9f8ff6c680c5b::t_f59f1d14c92582 38
+clients/nsh/tests/ScheduledTasksRewrite.test.tsx
+  s_b9f8ff6c680c5b::t_5d82daedfe6d13 350
+  s_b9f8ff6c680c5b::t_ad84d7a5cbc257 341-349,351-352
+clients/nsh/shared/i18n.ts
+  s_b9f8ff6c680c5b::t_f59f1d14c92582 39
+clients/nsh/features/tasks/ScheduleRunHistory.tsx
+  s_b9f8ff6c680c5b::t_5d82daedfe6d13 135-138,150-160
+clients/nsh/features/swarm/Sidecar.tsx
+  s_b9f8ff6c680c5b::t_f59f1d14c92582 65,75
+clients/nsh/app-shell/AppShell.tsx
+  s_b9f8ff6c680c5b::t_4f3b6ea8cb1a4b 754,1676-1684,1686,2978,2988,2998,3024-3025,3030-3035,3128,3133
+clients/nsh/features/chat/ChatFeature.tsx
+  s_b9f8ff6c680c5b::t_aff96367a471fa 398,3286-3287,3371-3374
+clients/nsh/features/chat/ComposerControls.tsx
+  s_b9f8ff6c680c5b::t_dfacc99b108cb0 1461,1479,1503,1723
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_b9f8ff6c680c5b::t_2cbbbdce05f240 88,337-338,385-387,390-398
+clients/nsh/features/sidebar/index.ts
+  s_b9f8ff6c680c5b::t_9783ca836d6a14 28
+clients/nsh/tests/ComposerUI.test.tsx
+  s_b9f8ff6c680c5b::t_30baa5c88a6e35 745
+clients/nsh/tests/ScheduledTasksRewriteProbe.tsx
+  s_b9f8ff6c680c5b::t_e25c3bc5b8b707 357
+clients/nsh/tests/Standalone.test.tsx
+  s_b9f8ff6c680c5b::t_babd4191e8f8e3 177-236
+clients/nsh/tests/Swarm.test.tsx
+  s_b9f8ff6c680c5b::t_7bda6482e3351b 57,90-99
+clients/nsh/tests/visual/ScheduledTasksParityVisualProbe.tsx
+  s_b9f8ff6c680c5b::t_d0bb9e219e9012 138,151
+clients/nsh/theme.json
+  s_b9f8ff6c680c5b::t_71fe77145b66e7 4,15-16,47-48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "64d3f2cf26574c27df1a21d010fe86392311c3c7",
+  "prompts": {},
+  "sessions": {
+    "s_b9f8ff6c680c5b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c88c-f825-7433-85d9-ed60fc4ffcf2",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_428ab4f29d7ae9": 1,
+    "t_4db2c87e1461bc": 1,
+    "t_5d82daedfe6d13": 1,
+    "t_be60d52ff0a14f": 1,
+    "t_f59f1d14c92582": 1
+  }
+}

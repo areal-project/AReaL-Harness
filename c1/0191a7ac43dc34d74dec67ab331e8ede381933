@@ -1,0 +1,25 @@
+clients/nsh/features/chat/detailReads.ts
+  s_cba48c642078e8::t_8334d956d443b7 66-68,97,106,162-172,271
+clients/nsh/features/chat/types.ts
+  s_cba48c642078e8::t_6888cd170bf131 1,17-18,523-532
+clients/nsh/tests/localHostTransport.test.mjs
+  s_cba48c642078e8::t_65697ef71296cf 1253-1300
+clients/nsh/transports/localHostTransport.ts
+  s_cba48c642078e8::t_7f61636d356d1b 1-2,1430-1439,1442-1479
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c10191a7ac43dc34d74dec67ab331e8ede381933",
+  "prompts": {},
+  "sessions": {
+    "s_cba48c642078e8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c685-a771-7442-9023-79e1fd7f0f37",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

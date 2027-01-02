@@ -1,0 +1,118 @@
+clients/gui/scripts/host-activation-smoke.mjs
+  s_70929aaac1fb17::t_b8a023f3f0764c 10
+clients/gui/scripts/remote-network-settings.test.mjs
+  s_70929aaac1fb17::t_0a47cece40d793 290
+  s_70929aaac1fb17::t_0e5673a251cd46 291
+docs/api/remote-control.md
+  s_70929aaac1fb17::t_0104dfc478a196 105,107,109,117
+clients/gui/scripts/remote-gui-quit-e2e.mjs
+  s_70929aaac1fb17::t_3a52c4c536f35b 111,118,124,300,588-612,614-616,618-633,635-640,642-648,650-662,664-671,679,750-756,775-791,793-810,812-835,852,963,968-987
+  s_70929aaac1fb17::t_e02162567880f7 399,402-405,407-416,418,938
+  s_70929aaac1fb17::t_c9187415a97e3e 113,641
+clients/gui/scripts/migration-smoke.mjs
+  s_70929aaac1fb17::t_b8a023f3f0764c 27
+docs/guides/remote-control.en.md
+  s_70929aaac1fb17::t_101b04e5fc0bc2 109,111,113,115,125,142,148,166
+docs/api/host.en.md
+  s_70929aaac1fb17::t_9d8a534bad1525 373
+scripts/ci-scope.py
+  s_70929aaac1fb17::t_80d9c3cec58b95 231-238
+clients/gui/scripts/gui-host-lifecycle-smoke.mjs
+  s_70929aaac1fb17::t_b8a023f3f0764c 9
+docs/api/remote-control.en.md
+  s_70929aaac1fb17::t_57bbd6945ef239 105,107,109,117
+docs/guides/remote-control.md
+  s_70929aaac1fb17::t_2297a5b30c2eac 109,111,113,117,125,142,148,166
+tests/guides/web.md
+  s_70929aaac1fb17::t_0d16a7c4ffc92b 15-16
+clients/gui/renderer/src/i18n/messages/remote.ts
+  s_70929aaac1fb17::t_bf090552745739 254-255,1935-1936
+  s_70929aaac1fb17::t_09735839af678b 290-291,322-323,326-327,2064,2067-2068
+  s_70929aaac1fb17::t_6898ff41591451 390-391,2063
+clients/gui/scripts/gui-toolhost-connection-smoke.mjs
+  s_70929aaac1fb17::t_b8a023f3f0764c 10
+clients/gui/scripts/remote-native-host-fixture.mjs
+  s_70929aaac1fb17::t_b8a023f3f0764c 662
+docs/api/host.md
+  s_70929aaac1fb17::t_fcc3409b149ef0 373
+docs/development/testing.en.md
+  s_70929aaac1fb17::t_ab9e1e929b9248 60,514,630
+scripts/tests/test_ci_contracts.py
+  s_70929aaac1fb17::t_e972f32d3eaa4a 5469,5473,5476-5477
+clients/gui/scripts/host-scheduled-hibernation-smoke.mjs
+  s_70929aaac1fb17::t_b8a023f3f0764c 7
+clients/gui/scripts/service-reopen-smoke.mjs
+  s_70929aaac1fb17::t_b8a023f3f0764c 24
+clients/gui/scripts/remote-native-crash-recovery-smoke.mjs
+  s_70929aaac1fb17::t_b8a023f3f0764c 9
+Makefile
+  s_70929aaac1fb17::t_3265bd02bf1806 378
+  s_70929aaac1fb17::t_2ec41743e6caa5 319,326,372,376-377
+clients/nsh/features/browser/viewport.ts
+  s_70929aaac1fb17::t_c495a1df72d82a 14
+clients/gui/scripts/support/core-observation-core.test.mjs
+  s_70929aaac1fb17::t_b8a023f3f0764c 51
+clients/gui/scripts/support/cockpit/scenario.mts
+  s_70929aaac1fb17::t_b8a023f3f0764c 2
+clients/gui/scripts/gui-terminal-connection-smoke.mjs
+  s_70929aaac1fb17::t_b8a023f3f0764c 8
+docs/development/testing.md
+  s_70929aaac1fb17::t_a6993313dbead5 58,532,648
+scripts/packaged-workgroup-smoke.mjs
+  s_70929aaac1fb17::t_b665a59c4312d6 1-36,61,65,71-72,79-80,83-280
+  s_70929aaac1fb17::t_165ad4900f3ea3 281-282
+  s_70929aaac1fb17::t_e26cf7cff81bda 37-60,62-64,66-70,73-78,81-82
+clients/gui/scripts/test-manifest.json
+  s_70929aaac1fb17::t_ec603b6781d389 789
+scripts/release-soak.mjs
+  s_70929aaac1fb17::t_ad349633d27b6c 30,35-38
+  s_70929aaac1fb17::t_f10056e680a134 33
+  s_70929aaac1fb17::t_e00a2ddc14d242 39-41
+clients/gui/scripts/shared-host-consumers-smoke.mjs
+  s_70929aaac1fb17::t_b8a023f3f0764c 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e73285a09c93dcbc1d789a8f2191c285fc4df71e",
+  "prompts": {},
+  "sessions": {
+    "s_70929aaac1fb17": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c28825a3-d3f4-463f-abc0-9bd338d492bc",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_0104dfc478a196": 2,
+    "t_09735839af678b": 2,
+    "t_0a47cece40d793": 3,
+    "t_0d16a7c4ffc92b": 2,
+    "t_0e5673a251cd46": 2,
+    "t_101b04e5fc0bc2": 2,
+    "t_2297a5b30c2eac": 2,
+    "t_2ec41743e6caa5": 2,
+    "t_3a52c4c536f35b": 2,
+    "t_57bbd6945ef239": 2,
+    "t_6898ff41591451": 3,
+    "t_80d9c3cec58b95": 2,
+    "t_9d8a534bad1525": 2,
+    "t_a6993313dbead5": 2,
+    "t_ab9e1e929b9248": 2,
+    "t_ad349633d27b6c": 3,
+    "t_b665a59c4312d6": 2,
+    "t_b8a023f3f0764c": 2,
+    "t_bf090552745739": 3,
+    "t_c495a1df72d82a": 2,
+    "t_c9187415a97e3e": 3,
+    "t_e02162567880f7": 3,
+    "t_e26cf7cff81bda": 3,
+    "t_e972f32d3eaa4a": 2,
+    "t_ec603b6781d389": 2,
+    "t_f10056e680a134": 3,
+    "t_fcc3409b149ef0": 2
+  }
+}

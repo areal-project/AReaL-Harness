@@ -1,0 +1,29 @@
+clients/nsh/tests/localHostTransport.test.mjs
+  s_0ab7fa8ee8d162::t_4bb388e2277f8b 443-461
+clients/nsh/app-shell/commands.ts
+  s_0ab7fa8ee8d162::t_c12073f4ef781b 42-43
+clients/nsh/tests/ThreadRenameProbe.tsx
+  s_0ab7fa8ee8d162::t_c12073f4ef781b 1,8
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_0ab7fa8ee8d162::t_c12073f4ef781b 127,148,217,343
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "61f30ba870f59ed3b418202cf345c29c8b8b9657",
+  "prompts": {},
+  "sessions": {
+    "s_0ab7fa8ee8d162": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd80-5775-7de0-a048-07492bcaaa77",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4bb388e2277f8b": 1,
+    "t_c12073f4ef781b": 1
+  }
+}

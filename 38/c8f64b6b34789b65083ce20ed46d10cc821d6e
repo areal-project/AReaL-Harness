@@ -1,0 +1,26 @@
+clients/gui/renderer/test-fixtures/composer-transitions.ts
+  s_4ffc3c27123e3e::t_3a90c8643333bb 346-372,380-438
+clients/gui/scripts/support/composer-transitions.mjs
+  s_4ffc3c27123e3e::t_a26bfa76ac7f01 596-598,604,606,707,870,874,876-882,884-890
+  s_4ffc3c27123e3e::t_d619812ef0e5a0 891-892
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "38c8f64b6b34789b65083ce20ed46d10cc821d6e",
+  "prompts": {},
+  "sessions": {
+    "s_4ffc3c27123e3e": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "450b6866-4ac2-4b29-adcc-101219521701",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3a90c8643333bb": 2,
+    "t_a26bfa76ac7f01": 2
+  }
+}

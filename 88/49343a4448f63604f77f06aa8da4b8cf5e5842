@@ -1,0 +1,18 @@
+core/engine/src/context.rs
+  h_247f0d3940ae9c 1401,1403
+core/engine/src/context/media.rs
+  h_247f0d3940ae9c 5-8
+core/engine/tests/http_model.rs
+  h_247f0d3940ae9c 4055-4057,4072,4093-4102,4104-4177,4180-4182,4184-4186,4188-4193,4195-4199,4201-4208,4211-4229,4232-4250,4252-4253,4255-4276,4280,4287-4288,4291-4293,4295,4302-4303
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "8849343a4448f63604f77f06aa8da4b8cf5e5842",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,54 @@
+clients/nsh/tests/localHostTransport.test.mjs
+  s_91a6407fd152c3::t_291ecc7c154986 99,1636-1637,1639-1708,1710
+  s_91a6407fd152c3::t_a33d4f29ef8ec1 1638
+  s_91a6407fd152c3::t_d5b2d9caa1fc04 1709
+clients/client-ts/src/composer-session/creation-outbox.test.ts
+  s_91a6407fd152c3::t_2fc8e9ae310afd 1,65-78
+clients/client-ts/src/composer-session/deferred.ts
+  s_91a6407fd152c3::t_99ed9f289e6fe5 101-107
+clients/client-ts/src/composer-session/outbox.ts
+  s_91a6407fd152c3::t_a33c96f4022596 102-118
+clients/client-ts/src/composer-session/receipt.ts
+  s_91a6407fd152c3::t_6373df7e2f6870 18-28
+clients/nsh/features/chat/ChatFeature.tsx
+  s_91a6407fd152c3::t_15b292cb075825 1974-1978
+clients/nsh/features/chat/composer/controller.ts
+  s_91a6407fd152c3::t_cd6b8692b0fe17 5,203,206,216-217
+clients/nsh/features/chat/composer/deferredDraft.ts
+  s_91a6407fd152c3::t_cf5432250d9e5a 10,13,36,116-122,147,179-192,215,231-232,245,262,287
+clients/nsh/features/chat/composer/deferredSubmission.ts
+  s_91a6407fd152c3::t_0d55167aed20be 64
+clients/nsh/features/chat/composer/outgoing.ts
+  s_91a6407fd152c3::t_676204b386c1ac 2,208-212
+clients/nsh/features/chat/drafts.ts
+  s_91a6407fd152c3::t_08afff1b6135f7 64-68,84
+clients/nsh/tests/DeferredRace.test.ts
+  s_91a6407fd152c3::t_6e50b93fe5eba5 374-423
+clients/nsh/tests/FirstMessage.test.tsx
+  s_91a6407fd152c3::t_3c9e5d37efd0db 4,429-468
+clients/nsh/tests/FirstMessageProbe.tsx
+  s_91a6407fd152c3::t_9299a520b6d350 20,39-40,57,62-69,171
+clients/nsh/transports/localHostTransport.ts
+  s_91a6407fd152c3::t_3023a9ce60a897 518-530,544-547,550,621,624,626-629,631-648
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "473079929ada418a128e308f730a169e9d6673bb",
+  "prompts": {},
+  "sessions": {
+    "s_91a6407fd152c3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d61b-e8b5-7a10-8970-e20c5980b8d3",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_291ecc7c154986": 1,
+    "t_2b377d12963363": 1,
+    "t_a33d4f29ef8ec1": 1
+  }
+}

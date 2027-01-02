@@ -1,0 +1,28 @@
+core/host/src/credential_io.rs
+  s_3e87d9a2468e5f::t_757a9134585f5e 119-124,130-132,1249-1253,1255-1262
+  s_3e87d9a2468e5f::t_c74f5283191ba3 129,1254
+core/host/src/vault.rs
+  s_3e87d9a2468e5f::t_757a9134585f5e 184-185,1642-1643,1684-1685,1829-1845,1847-1848
+  s_3e87d9a2468e5f::t_11dfa1c3e0bb33 1846,1849
+core/host/src/credential_migration.rs
+  s_3e87d9a2468e5f::t_5408c168f6984d 188-325
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "68035afc83731a587d273f03fa98c6391438f9fd",
+  "prompts": {},
+  "sessions": {
+    "s_3e87d9a2468e5f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d6b1-2f17-7d02-b49c-ad8a487ffc4c",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_757a9134585f5e": 1
+  }
+}

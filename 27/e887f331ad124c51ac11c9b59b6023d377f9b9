@@ -1,0 +1,39 @@
+clients/gui/scripts/queue-smoke.mjs
+  s_152d9507f4802c::t_4b39d8e044e267 526-544,546-549,587,624
+clients/gui/design-system/popup-anchors.json
+  s_152d9507f4802c::t_9cc67d7ef79787 30-38
+clients/gui/scripts/popup-anchor-lint.test.mjs
+  s_152d9507f4802c::t_9cc67d7ef79787 109
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_152d9507f4802c::t_856d96d4505728 583-585
+  s_152d9507f4802c::t_565b20347edd0d 450-463,579-582,586-589
+clients/gui/renderer/src/design-system/package-controls-examples.tsx
+  s_152d9507f4802c::t_856d96d4505728 984-986
+  s_152d9507f4802c::t_9cc67d7ef79787 72,911,977-983,987-997
+clients/gui/packages/harness-ui/src/conversation/composer-surface/queue.css
+  s_152d9507f4802c::t_856d96d4505728 86-87
+clients/gui/renderer/src/Composer.tsx
+  s_152d9507f4802c::t_856d96d4505728 41,482-483,486,493,501-502
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "27e887f331ad124c51ac11c9b59b6023d377f9b9",
+  "prompts": {},
+  "sessions": {
+    "s_152d9507f4802c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a6a0-deb4-7f03-966e-de9d7d374682",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4b39d8e044e267": 1,
+    "t_565b20347edd0d": 1,
+    "t_856d96d4505728": 1,
+    "t_9cc67d7ef79787": 1
+  }
+}

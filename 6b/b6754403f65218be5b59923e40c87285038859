@@ -1,0 +1,71 @@
+core/engine/src/desktop/plugin_mcp.rs
+  s_69ded1ad880f04::t_a2f47641bc6546 199,762
+core/engine/src/sessions.rs
+  s_69ded1ad880f04::t_a2f47641bc6546 406-408
+core/local-service/src/client.rs
+  s_69ded1ad880f04::t_391dee77f34eb9 286
+  s_69ded1ad880f04::t_e7840d6bf76cc4 375-378
+  s_69ded1ad880f04::t_e4f91d487afb62 374,379,391
+  s_69ded1ad880f04::t_51e401cb4474c7 285
+core/server/src/reload.rs
+  s_69ded1ad880f04::t_dff55fa70df1dd 116,121-130,147,156-159,178,186,192-195,316
+core/engine/src/lib.rs
+  s_69ded1ad880f04::t_a2f47641bc6546 480,909
+  s_69ded1ad880f04::t_5c3fa3b8467c0e 10
+core/service-host/src/lib.rs
+  s_69ded1ad880f04::t_e4f91d487afb62 224-225,227,546-547,549,553
+  s_69ded1ad880f04::t_391dee77f34eb9 226,518,548
+  s_69ded1ad880f04::t_39195d3eb4d7fe 94,517
+core/local-service/src/lib.rs
+  s_69ded1ad880f04::t_e4f91d487afb62 27-36
+  s_69ded1ad880f04::t_391dee77f34eb9 37-44
+core/engine/src/desktop/toolset.rs
+  s_69ded1ad880f04::t_a2f47641bc6546 10
+core/engine/src/desktop/plugins.rs
+  s_69ded1ad880f04::t_a2f47641bc6546 353
+core/engine/src/deployment_mcp/tests.rs
+  s_69ded1ad880f04::t_391dee77f34eb9 1-62,73-163,168-178,182,186,192
+  s_69ded1ad880f04::t_e7840d6bf76cc4 63-72,164-167,179-181,183-185,187-191
+core/server/src/lib.rs
+  s_69ded1ad880f04::t_dff55fa70df1dd 570,616,618,630-642,644-646,648-649,681-682,697,701-702,710-714,903,941,944
+  s_69ded1ad880f04::t_c9404c809243f5 227,320-355,424,429-431,443-448,567,720,722,887,901-902,938-940,942-943,946-947,1509-1511
+core/server/src/model_configuration.rs
+  s_69ded1ad880f04::t_a2f47641bc6546 216-217,219,356-358
+  s_69ded1ad880f04::t_dff55fa70df1dd 397
+  s_69ded1ad880f04::t_cf45e71d6658f8 215,218,220
+core/service-host/src/launcher.rs
+  s_69ded1ad880f04::t_391dee77f34eb9 1007
+  s_69ded1ad880f04::t_e4f91d487afb62 944,1004-1006,1008-1009,1150-1151,1178
+core/engine/src/deployment_mcp.rs
+  s_69ded1ad880f04::t_a2f47641bc6546 1-12,18-34,37-47,54-58,66-70,76-79,85-87,95-102,106-113,117-121
+  s_69ded1ad880f04::t_e7840d6bf76cc4 71-75
+  s_69ded1ad880f04::t_391dee77f34eb9 13-17,35-36,48-53,59-65,80-84,88-94,103-105,114-116,122-124
+core/engine/src/turns.rs
+  s_69ded1ad880f04::t_a2f47641bc6546 26-29,925
+core/server/src/startup_tests.rs
+  s_69ded1ad880f04::t_49838a27827125 1-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6bb6754403f65218be5b59923e40c87285038859",
+  "prompts": {},
+  "sessions": {
+    "s_69ded1ad880f04": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b326-8c1e-7c40-8347-4b8967d4834c",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_391dee77f34eb9": 2,
+    "t_a2f47641bc6546": 2,
+    "t_dff55fa70df1dd": 2,
+    "t_e4f91d487afb62": 2,
+    "t_e7840d6bf76cc4": 2,
+    "t_eb85b2f3f06041": 2
+  }
+}

@@ -1,0 +1,19 @@
+clients/gui/packages/harness-ui/src/testing/coexistence.browser.test.tsx
+  s_d5cc66c113bea5::t_9209376439b933 101-105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "213a4e024f90db7d00e144cdefbda71df6c17b64",
+  "prompts": {},
+  "sessions": {
+    "s_d5cc66c113bea5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bf7e-9fb6-7213-bcd4-a6b47e334548",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

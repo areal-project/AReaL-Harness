@@ -1,0 +1,27 @@
+scripts/tests/test_nsh_test_cache.py
+  s_07abdd4f40122d::t_a3d4c65c4685f6 730-800,948-970
+  s_07abdd4f40122d::t_63b2f66e550304 971
+clients/nsh/scripts/nsh_test_cache.py
+  s_07abdd4f40122d::t_ae036a2a79afdc 24-27,455-465,480-482,518,535-536,561,781-789,794,1306,1331
+  s_07abdd4f40122d::t_6ce52f9f19d745 23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "82246f2fb9edafa0f887f50ddfd6e28ce44d195b",
+  "prompts": {},
+  "sessions": {
+    "s_07abdd4f40122d": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "8d07e652-1fc1-4c7e-b971-80eee6685e98",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a3d4c65c4685f6": 1,
+    "t_ae036a2a79afdc": 1
+  }
+}

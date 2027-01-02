@@ -1,0 +1,30 @@
+clients/nsh/features/settings/pages/McpAndSkillsSections.tsx
+  s_07b3699491ef62::t_41ebb93cb6ca4e 1123-1135
+clients/nsh/tests/SettingsWorkbenchUI.test.tsx
+  s_07b3699491ef62::t_200af15434b68d 1140-1202
+clients/nsh/tests/DeferredSkillsCatalogProbe.tsx
+  s_07b3699491ef62::t_8ce71f03b15bc7 1-17,19-50,52-100,102-118
+  s_07b3699491ef62::t_486bee08488a31 18,51,101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e3e73fb291afad6968f3628c1d3dc5a515fc4a1c",
+  "prompts": {},
+  "sessions": {
+    "s_07b3699491ef62": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "e7debf38-4b06-4fe8-8b7f-9a126585eff8",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_200af15434b68d": 1,
+    "t_41ebb93cb6ca4e": 1,
+    "t_486bee08488a31": 1,
+    "t_8ce71f03b15bc7": 1
+  }
+}

@@ -1,0 +1,46 @@
+clients/nsh/tests/Stage2UiP1Fixes.test.tsx
+  s_c02cb391e8c241::t_5957fcea1d3d8c 14,18,20-34,47,49,55,57,77,79,85,87
+clients/nsh/app-shell/RightWorkbenchTabBar.tsx
+  s_c02cb391e8c241::t_257ccb7199ed6c 12-13,90-93,108-109,115,155-157,166,174,177,184,186-187,192-207,233-237,243,257,273-292
+clients/nsh/tests/RightPaneWorkbench.test.tsx
+  s_c02cb391e8c241::t_062d16a509bde3 6,8,328-477
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_c02cb391e8c241::t_491b8cff6b2499 36,89-90,262-268,270-273,275-321
+clients/nsh/ui-kit/AnimatedNavIcon.tsx
+  s_c02cb391e8c241::t_82f59ee3c41bae 1,25
+  s_c02cb391e8c241::t_a9765675beb952 19-24,26-70
+clients/nsh/tests/visual/Stage2UiP1FixesVisual.test.tsx
+  s_c02cb391e8c241::t_f84b76c19c9713 20,23-26,37,39,44-46,65,67,72-74
+clients/nsh/app-shell/AppShell.tsx
+  s_c02cb391e8c241::t_0c3e7af657556c 200,536,784-791,921-922,926-929,1900-1912,1917,3579-3580,3591
+clients/nsh/shared/i18n.ts
+  s_c02cb391e8c241::t_a447f8891df4bf 556-557
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "cad0f0587c3efe54a170c950f754bee052ff4a14",
+  "prompts": {},
+  "sessions": {
+    "s_c02cb391e8c241": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "9336177c-fd7e-4467-ba46-89b027df9de9",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_062d16a509bde3": 1,
+    "t_0c3e7af657556c": 1,
+    "t_257ccb7199ed6c": 1,
+    "t_491b8cff6b2499": 1,
+    "t_5957fcea1d3d8c": 1,
+    "t_82f59ee3c41bae": 1,
+    "t_a447f8891df4bf": 1,
+    "t_a9765675beb952": 1,
+    "t_c2de4d13c77b01": 1,
+    "t_f84b76c19c9713": 1
+  }
+}

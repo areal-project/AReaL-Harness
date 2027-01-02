@@ -1,0 +1,25 @@
+core/host/src/task_catalog.rs
+  s_02590fe481f691::t_708ebc896ed54f 1496-1499,1508-1509
+core/host/src/schedules.rs
+  s_02590fe481f691::t_708ebc896ed54f 714-720,729
+  s_02590fe481f691::t_b886d90891d9a3 721-728
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "9b2ab0467610d3d6af6d57aa7f54798bb42b2581",
+  "prompts": {},
+  "sessions": {
+    "s_02590fe481f691": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab0d-d9ca-70a1-a6b4-227046245454",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_708ebc896ed54f": 1
+  }
+}

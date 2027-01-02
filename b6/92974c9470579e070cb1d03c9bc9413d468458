@@ -1,0 +1,31 @@
+core/app-server/tests/side_executable.rs
+  s_e25c7d7c2d71f5::t_66112d95161d34 484-485
+runtime/exec-native/src/lib.rs
+  s_e25c7d7c2d71f5::t_9e64cd4f0d82ae 406-408,410-411
+runtime/exec-native/src/tests.rs
+  s_e25c7d7c2d71f5::t_92ad03b9e84091 362-363
+scripts/native-tools-smoke.py
+  s_e25c7d7c2d71f5::t_a399c8499c78bf 325-333
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "b692974c9470579e070cb1d03c9bc9413d468458",
+  "prompts": {},
+  "sessions": {
+    "s_e25c7d7c2d71f5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2caf8-d013-73b1-b789-802b24d84370",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_66112d95161d34": 1,
+    "t_92ad03b9e84091": 1,
+    "t_9e64cd4f0d82ae": 1,
+    "t_a399c8499c78bf": 1
+  }
+}

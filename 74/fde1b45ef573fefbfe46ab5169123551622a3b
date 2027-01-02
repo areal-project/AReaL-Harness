@@ -1,0 +1,17 @@
+core/engine/src/task_mode/dispatch.rs
+  h_6273be3493c652 61,78,88,95,103,129,193,272-280
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "74fde1b45ef573fefbfe46ab5169123551622a3b",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_780cbbc52ade3b": 2
+  }
+}

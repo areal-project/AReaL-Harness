@@ -1,0 +1,149 @@
+clients/nsh/features/settings/controls/preferences.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 5
+clients/nsh/oxlint-plugin-nsh/index.mjs
+  s_571c46abf5d0a1::t_d50409a2120096 132
+clients/nsh/app-shell/AppShell.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 11
+clients/nsh/tests/visual/tasksParityFixtures.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 11
+clients/nsh/features/settings/crud/models.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 16
+clients/nsh/tests/DeferredRace.test.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 10
+clients/nsh/features/tasks/schedule.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 8
+clients/nsh/tests/Browser.test.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 32
+clients/nsh/features/settings/crud/session.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 5
+clients/nsh/oxlint-plugin-nsh/rules.test.mjs
+  s_571c46abf5d0a1::t_fe7f3d0feb615b 119,129,144
+clients/nsh/features/chat/composer/deferredSubmission.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 4
+clients/nsh/features/settings/pages/usagePlotSeries.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 1
+clients/nsh/features/settings/crud/skills.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 9
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 59
+clients/nsh/features/tasks/catalog.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 11
+clients/nsh/features/tasks/details.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 6
+clients/nsh/transports/windowTerminal.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 5
+clients/nsh/features/diff/reviewComments.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 3
+clients/nsh/transports/deferred.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 7
+clients/nsh/features/chat/composer/catalog.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 8
+clients/nsh/features/settings/pages/PluginsMcpWorkbench.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 51
+clients/nsh/features/settings/pages/UsageAndHooksPages.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 7
+clients/nsh/features/settings/controls/services.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 9
+clients/nsh/features/settings/crud/plugins.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 12
+clients/nsh/tests/visual/UsageRolloverApp.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 1
+clients/nsh/tests/BrowserR1FixesProbe.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 13
+clients/nsh/features/chat/composer/draft.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 10
+clients/nsh/features/settings/pages/McpAndSkillsSections.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 55
+clients/nsh/features/settings/pages/DiagnosticsAndSnapshotsPages.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 22
+clients/nsh/tests/DeferredComposerProbe.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 11
+clients/nsh/features/chat/composer/controller.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 13
+clients/nsh/features/browser/viewport.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 18
+clients/nsh/features/settings/pages/ModelsAndWorktreePages.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 20
+clients/nsh/tests/visual/composerFixtures.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 8
+clients/nsh/features/settings/controls/editors.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 8
+clients/nsh/features/chat/types.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 17
+clients/nsh/features/tasks/TaskDetailComponents.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 30
+clients/nsh/features/chat/composer/deferredDraft.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 1
+clients/nsh/features/settings/pages/UsageChart.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 6
+clients/nsh/features/settings/controls/wire.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 1
+scripts/tests/test_check_architecture.py
+  s_571c46abf5d0a1::t_6c6ac5163675b1 404,530,542,589-592
+  s_87f210ac62fce2::t_af28c6d96fc318 593
+clients/nsh/features/tasks/NativeTasksWorkspace.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 63
+clients/nsh/features/tasks/tasksController.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 9
+clients/nsh/features/tasks/draft.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 6
+clients/nsh/features/tasks/hostSchedules.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 1
+clients/nsh/transports/nativeDesktop.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 1
+clients/nsh/features/tasks/submissions.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 7
+clients/nsh/tests/ProviderLifecycleProbe.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 4
+clients/nsh/tests/visual/settingsSlice5AFixtures.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 3
+clients/nsh/features/browser/inputAdapter.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 11
+clients/nsh/features/settings/crud/mcp.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 1
+clients/nsh/features/chat/advancedFixtures.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 9
+clients/nsh/features/chat/advancedRpc.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 6
+clients/nsh/tests/ParityLoop2Probe.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 4
+clients/nsh/features/chat/advancedController.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 35
+clients/nsh/features/browser/BrowserPane.tsx
+  s_571c46abf5d0a1::t_06ea9c3df9c728 44
+clients/nsh/features/settings/controls/fixtures.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 6
+clients/nsh/transports/localHostTransport.ts
+  s_571c46abf5d0a1::t_06ea9c3df9c728 30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "153c56b8e8f78770f51784e5976acfe928b6026e",
+  "prompts": {},
+  "sessions": {
+    "s_571c46abf5d0a1": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "800131a5-e7f4-4eb5-b04d-01c6bb7358d8",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_87f210ac62fce2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c237-a1d9-76e2-8313-36f2f51a0a43",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_06ea9c3df9c728": 1,
+    "t_53e9895f1df28e": 1,
+    "t_6c6ac5163675b1": 1,
+    "t_d50409a2120096": 1,
+    "t_fe7f3d0feb615b": 1
+  }
+}

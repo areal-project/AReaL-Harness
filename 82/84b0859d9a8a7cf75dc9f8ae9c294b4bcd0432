@@ -1,0 +1,50 @@
+core/host/src/project_inputs.rs
+  s_14408d1608f54b::t_754a6ebdb8eecd 421
+schemas/areal-host-protocol-v1.json
+  s_14408d1608f54b::t_e4d668f044177f 48438-48449
+core/protocol/generated/host_protocol.rs
+  s_14408d1608f54b::t_e4d668f044177f 2,9637-9650,9665-9674
+  s_14408d1608f54b::t_671aaefab6d8ef 9675-9676
+core/host/src/gateway/models.rs
+  s_14408d1608f54b::t_754a6ebdb8eecd 558
+clients/gui/packages/client/generated/host-protocol.d.ts
+  s_14408d1608f54b::t_e4d668f044177f 2,208
+core/host/src/feedback.rs
+  s_14408d1608f54b::t_754a6ebdb8eecd 92,215
+core/host/src/library_store.rs
+  s_14408d1608f54b::t_754a6ebdb8eecd 18-23
+core/host/src/provider_config.rs
+  s_14408d1608f54b::t_754a6ebdb8eecd 170
+core/host/src/cloud_sessions.rs
+  s_14408d1608f54b::t_754a6ebdb8eecd 217,669
+core/host/src/resources.rs
+  s_14408d1608f54b::t_754a6ebdb8eecd 293-294,468-470
+clients/gui/scripts/host-protocol-conformance.test.mjs
+  s_14408d1608f54b::t_7f194a6169ac30 291-298
+core/host/tests/native_desktop.rs
+  s_14408d1608f54b::t_bf212c8f1c1d11 5-8,65-240,266,453
+docs/api/host.en.md
+  s_14408d1608f54b::t_489bd3ec7d55c5 62-63
+docs/api/host.md
+  s_14408d1608f54b::t_68f9f84f87c9b6 62-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8284b0859d9a8a7cf75dc9f8ae9c294b4bcd0432",
+  "prompts": {},
+  "sessions": {
+    "s_14408d1608f54b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b1fc-703f-7e60-9ead-3c83d2c0cfcf",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_754a6ebdb8eecd": 1,
+    "t_e4d668f044177f": 1
+  }
+}

@@ -1,0 +1,40 @@
+clients/client-ts/src/worktree/index.test.ts
+  s_f02a28d44822af::t_1a35c75d321532 76-106
+clients/nsh/tests/WorktreeProbe.tsx
+  s_f02a28d44822af::t_15537c1ce4a4f6 13-15,21-29,36,40-42,57-61
+clients/client-ts/src/worktree/index.ts
+  s_f02a28d44822af::t_2ab70203d447d5 12,29,31,35-41
+clients/nsh/tests/Worktree.test.tsx
+  s_f02a28d44822af::t_25248775b5952e 81,88-154
+  s_19306756ec3b07::t_4db4b8dae200bc 155-156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9ba81af9e7d90b34e233b669e2618e7a3b429218",
+  "prompts": {},
+  "sessions": {
+    "s_19306756ec3b07": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d05f-a65e-7290-aca6-f67dba546f36",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_f02a28d44822af": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "1af05a72-4645-4a46-a3b4-9745f273b2a3",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_15537c1ce4a4f6": 1,
+    "t_1a35c75d321532": 1,
+    "t_25248775b5952e": 1,
+    "t_2ab70203d447d5": 1
+  }
+}

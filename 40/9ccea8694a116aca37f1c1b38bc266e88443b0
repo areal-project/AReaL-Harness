@@ -1,0 +1,30 @@
+clients/gui/renderer/src/i18n/messages/conversation.ts
+  s_47b4773980f23b::t_ff523b1efe7c0b 186-187,189-192,194
+  s_47b4773980f23b::t_c9aeab706d735a 188,193
+clients/gui/renderer/src/Composer.tsx
+  s_47b4773980f23b::t_0a27b8776a54fe 126-145,216-222,248,295-302,613-621,644,660-662,680-681,692-698,764
+clients/gui/renderer/src/composer/ComposerDock.tsx
+  s_47b4773980f23b::t_354a63c3c0d5b5 86-102
+clients/gui/renderer/src/composer/outbox.ts
+  s_47b4773980f23b::t_824c6247885795 13,109-116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "409ccea8694a116aca37f1c1b38bc266e88443b0",
+  "prompts": {},
+  "sessions": {
+    "s_47b4773980f23b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2be14-8943-7d22-a8e9-e90b53cd10b1",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_d371a1df9a5650": 2,
+    "t_ff523b1efe7c0b": 2
+  }
+}

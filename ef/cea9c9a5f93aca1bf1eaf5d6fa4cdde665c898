@@ -1,0 +1,163 @@
+clients/nsh/features/chat/MermaidBlock.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 1-73
+clients/cli/tests/acp_conformance.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 5,21,23,34-38,138,502-1035
+clients/nsh/verification/style.mjs
+  s_8f502ce008edc9::t_1f1f85d488a200 2,4,8,10-63,65,68-69,73-74
+clients/cli/src/run/recovery/history.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 2,134,136
+core/host/src/loopback_tests.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 2212,2221,2228,2266-2291
+scripts/tests/test_ci_scope.py
+  s_8f502ce008edc9::t_1f1f85d488a200 201-291
+clients/cli/src/acp/tests.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 57-62,114-119,211,219-222,358,377-382,493,499,501-510,1122-1123,1536-1539,3749-3754,3801,4056-4629
+clients/cli/src/acp/server.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 24,26,67,248,276-278,355,377-393,398-408,412-435,437,444,446-448,463-466,488-496,535-541,580,591,626,631,647,734,827-828,913-914,934,939-941,1024,1318,1325,1335,1383,1395,1426,1428-1430,1479-1480,1533-1536,1554-1563,1565-1569,1571-1585,1587-1600,1614,1650-1709,1711,1747-1750,1786,1798-1799,1869,1879,1944,2042-2044,2051-2052,2113,2123-2124,2126,2149,2226,2267,2275,2327,2379-2383
+clients/nsh/features/chat/rows.ts
+  s_8f502ce008edc9::t_1f1f85d488a200 101,105,126,133-138,192-193,200,223
+clients/nsh/tests/mermaidPool.test.ts
+  s_8f502ce008edc9::t_1f1f85d488a200 1-120
+clients/nsh/verification/L1Mounts.test.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 5-9,12,14,24-28,34
+clients/nsh/types/generated/areal-nsh-native.d.ts
+  s_8f502ce008edc9::t_1f1f85d488a200 120
+docs/development/guardrails.md
+  s_8f502ce008edc9::t_1f1f85d488a200 21,55
+clients/nsh/verification/escape-ledger.json
+  s_8f502ce008edc9::t_1f1f85d488a200 113,117,126,139,143,152,156
+clients/cli/src/acp/server/shutdown.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 1-186
+clients/nsh/.gitignore
+  s_8f502ce008edc9::t_1f1f85d488a200 3
+clients/nsh/features/chat/MermaidProvider.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 1-53
+clients/nsh/tests/ChatStream.test.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 976-1005
+scripts/tests/test_check_architecture.py
+  s_8f502ce008edc9::t_1f1f85d488a200 501-624
+clients/cli/src/acp/backend.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 8,16,24,42-44,141-166,173,201-205,207-216,218,229-230,249-250,397-410,579-583,591-603,611-612,618-619,624-630,634-637,640-644,650-656,661-662,667-668,670-690,693-699,701-715,718,721-734,737,739-741,815-849,876-885,888-890,892-893,896-899,901-905,912,915-919,921-956,958,961,963-964,966-973,975,977-1015,1020-1024,1026-1050,1056,1061-1062,1065,1406,1467-1468,2104-2108,2150-2166,2186-2195,2201-2208,2227,2232-2233,2253-2262,2271
+clients/cli/src/acp/mod.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 3
+clients/nsh/tests/DeferredRace.test.ts
+  s_8f502ce008edc9::t_1f1f85d488a200 180-187
+clients/nsh/verification/L1Journeys.test.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 75,157,204,215,238,268,270,300-301
+clients/nsh/nsh.json
+  s_8f502ce008edc9::t_1f1f85d488a200 6
+clients/nsh/verification/l1-real-host.mjs
+  s_8f502ce008edc9::t_1f1f85d488a200 721-726,728-729,731,738
+clients/nsh/features/chat/mermaidHtml.ts
+  s_8f502ce008edc9::t_1f1f85d488a200 1-108
+docs/development/guardrails.en.md
+  s_8f502ce008edc9::t_1f1f85d488a200 21,55
+scripts/check-architecture.py
+  s_8f502ce008edc9::t_1f1f85d488a200 6,14-42,59-74,408-520,1009-1010,1013,1019-1026
+scripts/ci-scope.py
+  s_8f502ce008edc9::t_1f1f85d488a200 32-37,63-65,69-75,681-684
+  s_8f502ce008edc9::t_acdc502e607ff0 685
+clients/cli/src/acp/protocol.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 182,282,284,397-400,412-413
+clients/nsh/DESIGN.md
+  s_8f502ce008edc9::t_1f1f85d488a200 114-118
+clients/nsh/features/chat/ChatFeature.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 213-229,245-246,691,905,1107,1408,1413,2659,2852,2854,2857,2886,2964-2965,2967-2968,3400-3401,3415
+scripts/tests/test_nsh_typecheck.py
+  s_8f502ce008edc9::t_1f1f85d488a200 84-108
+clients/nsh/features/chat/types.ts
+  s_8f502ce008edc9::t_1f1f85d488a200 686,813
+clients/nsh/tests/MermaidBlock.test.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 1-64
+schemas/architecture-manifest.json
+  s_8f502ce008edc9::t_1f1f85d488a200 149-155,159-171,173-181
+clients/nsh/verification/verify.sh
+  s_8f502ce008edc9::t_1f1f85d488a200 11
+clients/cli/src/acp/session_ops.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 36,89,150,156,217-219,251,260,287,305,310,313,352,361,407,411,417-429,431,444,451-455,484,502,509,597-599,703,760,801,810,816,848
+clients/nsh/features/chat/actions.ts
+  s_8f502ce008edc9::t_1f1f85d488a200 188-195
+scripts/tests/nsh_typecheck_negative.py
+  s_8f502ce008edc9::t_1f1f85d488a200 1,31-37,43,68
+clients/nsh/app-shell/AppShell.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 319
+clients/nsh/features/chat/decisions.ts
+  s_8f502ce008edc9::t_1f1f85d488a200 191,204-208,312-322,324,340-343,347
+clients/nsh/tests/ChatReadingProbe.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 1,23-26,32,40,44-50
+clients/nsh/features/chat/mermaidPool.ts
+  s_8f502ce008edc9::t_1f1f85d488a200 1-157
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 7,48-51,55,57-58,63-65,589-603
+clients/nsh/oxlint-plugin-nsh/index.mjs
+  s_8f502ce008edc9::t_1f1f85d488a200 123-226,230
+clients/nsh/features/chat/DecisionCards.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 1,3,5,9,47-48,110,139,144,246,373-383,403,409,432,438,455,464-466,486-488,957-959,971-972,977,997-1007,1009-1039,1043-1063,1065-1069,1071-1116,1118-1121,1124,1126-1142
+clients/nsh/tests/ChatReading.test.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 174-209
+clients/nsh/oxlint-plugin-nsh/rules.test.mjs
+  s_8f502ce008edc9::t_1f1f85d488a200 97-146
+clients/nsh/tests/visual/ProdDecisionCardsApp.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 1,8,20
+scripts/sync-nsh-types.py
+  s_8f502ce008edc9::t_1f1f85d488a200 10,154-176,208,210-216
+clients/nsh/tests/ComposerUI.test.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 134,137-139,551-553,555
+clients/nsh/tests/ChatStreamUI.test.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 391-441
+clients/nsh/tests/MermaidProbe.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 1-59
+clients/nsh/verification/style-budget.json
+  s_8f502ce008edc9::t_066ebe8ef86f26 2-3
+clients/nsh/oxlint.nsh-style.json
+  s_8f502ce008edc9::t_1f1f85d488a200 6
+clients/nsh/verification/run-mutation-benchmark.mjs
+  s_8f502ce008edc9::t_1f1f85d488a200 73-79,84,87-100,105,155,157-158,232
+core/host/src/workspace_media.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 33-37,41,47,58-63,80
+clients/nsh/README.md
+  s_8f502ce008edc9::t_1f1f85d488a200 161-173
+clients/nsh/shared/i18n.ts
+  s_8f502ce008edc9::t_1f1f85d488a200 80-86,896-899
+clients/cli/src/main.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 276-286
+clients/cli/src/acp/history.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 1-310
+clients/nsh/ext/areal-nsh-native/src/uploads.rs
+  s_8f502ce008edc9::t_1f1f85d488a200 5-7,10,20-22,26,31-32,34-37,45,51-142
+clients/nsh/features/chat/MermaidModal.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 1-48
+clients/nsh/features/chat/SessionControls.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 41-42,200-201
+clients/nsh/App.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 5,83
+clients/nsh/assets/mermaid/LICENSE
+  s_8f502ce008edc9::t_1f1f85d488a200 1-21
+clients/nsh/package.json
+  s_8f502ce008edc9::t_1f1f85d488a200 5-10
+clients/nsh/features/chat/Transcript.tsx
+  s_8f502ce008edc9::t_1f1f85d488a200 55,157,159-178,180-182,226-233,265,538-539,553-555,931,986-989,1198,1298,1340,1486-1487,1517,1525,1529,1590-1591,1618-1619,1621-1622,1626,1636,1675
+clients/nsh/package-lock.json
+  s_8f502ce008edc9::t_f14612d7b8ac86 1-423
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "efcea9c9a5f93aca1bf1eaf5d6fa4cdde665c898",
+  "prompts": {},
+  "sessions": {
+    "s_8f502ce008edc9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c190-63f4-7260-a985-d7f77c62e88f",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_066ebe8ef86f26": 1,
+    "t_1109b6574e173f": 1,
+    "t_1f1f85d488a200": 1
+  }
+}

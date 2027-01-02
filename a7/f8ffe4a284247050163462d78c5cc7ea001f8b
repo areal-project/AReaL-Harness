@@ -1,0 +1,39 @@
+docs/development/guardrails.en.md
+  s_70929aaac1fb17::t_e99d55f5ef243c 19
+docs/development/guardrails.md
+  s_70929aaac1fb17::t_713ca75bc374db 19
+docs/development/testing.en.md
+  s_70929aaac1fb17::t_b92ca76cb0a566 149
+docs/development/testing.md
+  s_70929aaac1fb17::t_f92f997931755d 147
+scripts/check-changed.py
+  s_1f133861cd9be1::t_782091cbc5074c 270,272-280,282,358-365,372-393,447
+scripts/tests/test_check_changed.py
+  s_70929aaac1fb17::t_d31af176113e19 1027,1057-1135,1152-1162
+scripts/tests/test_ci_contracts.py
+  s_1f133861cd9be1::t_7cca4d96c83f5e 522-524,526-534
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a7f8ffe4a284247050163462d78c5cc7ea001f8b",
+  "prompts": {},
+  "sessions": {
+    "s_1f133861cd9be1": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "b380ff0f-8ebe-4d89-93cd-1aef8b463954",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_70929aaac1fb17": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c28825a3-d3f4-463f-abc0-9bd338d492bc",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

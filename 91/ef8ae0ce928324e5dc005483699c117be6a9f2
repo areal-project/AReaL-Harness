@@ -1,0 +1,78 @@
+clients/nsh/app-shell/RightWorkbenchTabBar.tsx
+  s_8a1f791ef6430b::t_dd47288aa1af73 40-41,45-51,63,75-79,81,187
+clients/nsh/app-shell/AppShell.tsx
+  s_8a1f791ef6430b::t_d10bfe5575f7f0 2446,2466,4160-4174,4208-4210
+clients/nsh/tests/RightPaneWorkbenchProbe.tsx
+  s_8a1f791ef6430b::t_1960b6f0dac888 146
+clients/nsh/transports/windowTerminal.ts
+  s_8a1f791ef6430b::t_157da21915e236 163-165,167-173,192-198,206-223
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_8a1f791ef6430b::t_2535fc898eb081 10-17,234-237,248-251,254-255,260,264,267,272,278-282,307-311,328,373-377,427-453,575-596
+clients/nsh/transports/localHostTransport.ts
+  s_8a1f791ef6430b::t_a1f2212614bb91 2131-2134
+clients/nsh/tests/localHostTransport.test.mjs
+  s_8a1f791ef6430b::t_1fee7cbbb6306b 666-683
+clients/nsh/tests/visual/WorkbenchVisual.test.tsx
+  s_8a1f791ef6430b::t_363df5e765e75b 71,73,76,79-80
+clients/nsh/tests/TerminalTabsProbe.tsx
+  s_8a1f791ef6430b::t_4875c88c0c2246 113
+  s_8a1f791ef6430b::t_d89a67a14f2e3b 7,40-55,79-87
+clients/nsh/tests/Terminal.test.tsx
+  s_8a1f791ef6430b::t_3d9c047d5c8ff6 916-985
+clients/nsh/shared/i18n.ts
+  s_8a1f791ef6430b::t_c4101296719f7f 1966
+clients/nsh/features/terminal/windowChannel.ts
+  s_8a1f791ef6430b::t_e102a4a0735be4 2,4,155-158,165-166
+clients/nsh/features/files/FilesPane.tsx
+  s_8a1f791ef6430b::t_9642f9dd379e83 111,633
+clients/nsh/tests/RightPaneWorkbench.test.tsx
+  s_8a1f791ef6430b::t_7fc5e3eb387374 10-17,19-35,73,94,103,114,581-637
+  s_fa522767f58831::t_fe9a4ca6a2406d 638
+clients/nsh/tests/Swarm.test.tsx
+  s_8a1f791ef6430b::t_f5888b6c0429fc 303,310
+clients/nsh/features/terminal/session.ts
+  s_8a1f791ef6430b::t_b5f4eff94697e7 1-2,168-178,223-234,271-284,413-432
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "91ef8ae0ce928324e5dc005483699c117be6a9f2",
+  "prompts": {},
+  "sessions": {
+    "s_8a1f791ef6430b": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "074f5930-25b8-4870-91f0-b1a92868bb61",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_fa522767f58831": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d63a-b5cf-7b10-b758-195842cd57c1",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_157da21915e236": 1,
+    "t_1960b6f0dac888": 1,
+    "t_1fee7cbbb6306b": 1,
+    "t_2535fc898eb081": 1,
+    "t_363df5e765e75b": 1,
+    "t_3d9c047d5c8ff6": 1,
+    "t_4875c88c0c2246": 1,
+    "t_7fc5e3eb387374": 1,
+    "t_9642f9dd379e83": 1,
+    "t_a1f2212614bb91": 1,
+    "t_b5f4eff94697e7": 1,
+    "t_c4101296719f7f": 1,
+    "t_d10bfe5575f7f0": 1,
+    "t_d89a67a14f2e3b": 1,
+    "t_dd47288aa1af73": 1,
+    "t_e102a4a0735be4": 1,
+    "t_f5888b6c0429fc": 1
+  }
+}

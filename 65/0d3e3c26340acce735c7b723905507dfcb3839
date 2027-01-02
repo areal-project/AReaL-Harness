@@ -1,0 +1,74 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_123153e45aadac::t_8f1d2448883dd9 2-3,65
+clients/nsh/features/chat/ChatFeature.tsx
+  s_123153e45aadac::t_8f1d2448883dd9 87
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_123153e45aadac::t_8f1d2448883dd9 1,756
+clients/nsh/tests/SideChat.test.tsx
+  s_123153e45aadac::t_8f1d2448883dd9 3,5
+clients/nsh/tests/Stage3SecondarySurfacesProbe.tsx
+  s_123153e45aadac::t_8f1d2448883dd9 11
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_123153e45aadac::t_13af1c61335a7f 340-342
+clients/nsh/features/side/command.ts
+  s_123153e45aadac::t_8f1d2448883dd9 1-81
+clients/nsh/transports/localHostTransport.ts
+  s_123153e45aadac::t_8f1d2448883dd9 1-2,5-6
+clients/nsh/features/side/SidePane.tsx
+  s_123153e45aadac::t_8f1d2448883dd9 38
+clients/nsh/tests/ModeA.test.tsx
+  s_123153e45aadac::t_8f1d2448883dd9 2,40
+clients/nsh/transports/nativeDesktop.ts
+  s_123153e45aadac::t_8f1d2448883dd9 2
+clients/nsh/features/chat/types.ts
+  s_123153e45aadac::t_8f1d2448883dd9 3,486-491
+clients/nsh/features/terminal/windowChannel.ts
+  s_123153e45aadac::t_8f1d2448883dd9 2,14
+clients/nsh/shared/terminalDrain.ts
+  s_123153e45aadac::t_8f1d2448883dd9 1-12
+clients/nsh/app-shell/quitCoordinator.ts
+  s_123153e45aadac::t_8f1d2448883dd9 2-3,214
+clients/nsh/features/chat/ComposerControls.tsx
+  s_123153e45aadac::t_13af1c61335a7f 763
+clients/nsh/transports/windowTerminal.ts
+  s_123153e45aadac::t_8f1d2448883dd9 7
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_123153e45aadac::t_8f1d2448883dd9 7
+clients/nsh/app-shell/hostRestart.ts
+  s_123153e45aadac::t_8f1d2448883dd9 1
+clients/nsh/tests/DesktopPolish.test.tsx
+  s_123153e45aadac::t_8f1d2448883dd9 5
+clients/nsh/features/side/sideController.ts
+  s_123153e45aadac::t_8f1d2448883dd9 4-5
+clients/nsh/shared/commandIdentity.ts
+  s_123153e45aadac::t_8f1d2448883dd9 1-19
+clients/nsh/tests/RestartNoticeProbe.tsx
+  s_123153e45aadac::t_8f1d2448883dd9 4
+clients/nsh/app-shell/actions.ts
+  s_123153e45aadac::t_8f1d2448883dd9 4
+clients/nsh/shared/stopDiagnostic.ts
+  s_123153e45aadac::t_8f1d2448883dd9 1-44
+clients/nsh/tests/Terminal.test.tsx
+  s_123153e45aadac::t_8f1d2448883dd9 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "650d3e3c26340acce735c7b723905507dfcb3839",
+  "prompts": {},
+  "sessions": {
+    "s_123153e45aadac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b2ec-513f-7f62-b454-02cd87a44c8b",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_13af1c61335a7f": 2,
+    "t_8f1d2448883dd9": 2,
+    "t_b57b4ae49d4e81": 1
+  }
+}

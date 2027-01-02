@@ -1,0 +1,23 @@
+clients/nsh/components/settings-kit/SPEC.md
+  s_dd9badb1cc8599::t_de81918470ae4f 64-77
+clients/nsh/components/settings-kit/SettingsControls.tsx
+  s_dd9badb1cc8599::t_373003efac39de 18-23,33-38
+clients/nsh/tests/Shell.test.tsx
+  s_dd9badb1cc8599::t_ac0bb17a0dee91 229-230
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "567b120af1bd479fad7181c7bc8303fe6ad7638a",
+  "prompts": {},
+  "sessions": {
+    "s_dd9badb1cc8599": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c776-f81e-7900-954c-a3dd02ffc31d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

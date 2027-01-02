@@ -1,0 +1,78 @@
+clients/nsh/scripts/smoke.sh
+  s_351ce601077be9::t_cd51ba9ba5067b 55
+clients/nsh/design/taste.html
+  s_351ce601077be9::t_519789f870e7d1 1-494
+clients/nsh/theme.json
+  s_351ce601077be9::t_616c556fe48f1f 14-21,31-217,221,223,228,232,235-236,238,240-241,244-252,254,256-257,260,262-265,272,274,279-280,284,287,289-308,311-313,322,327-336,338,340-342,344-364,367-369,371-372,375,377-378
+clients/nsh/ui-kit/material.ts
+  s_351ce601077be9::t_73a1420dea9233 1-79
+clients/nsh/ui-kit/tokens.ts
+  s_351ce601077be9::t_616c556fe48f1f 1,13-20,31-61,71-72,82-279,284,286,291-292,296,299,301-320,323-332,334,336-338,340-360,363-380,384-407
+clients/nsh/scripts/sync-nsh-tokens.mjs
+  s_351ce601077be9::t_3c8016609334af 1-489
+scripts/check-nsh-macos.sh
+  s_351ce601077be9::t_940f95e9e6eac3 14
+clients/nsh/ui-kit/layerStack.ts
+  s_351ce601077be9::t_c0779812a416ca 1-37,47-183
+  s_351ce601077be9::t_30a88acd59822e 38-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "96b14a265020980f5b0239ed85f704937a83a1e8",
+  "prompts": {},
+  "sessions": {
+    "s_351ce601077be9": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3b6995cc-21db-4e25-a809-12750bd727a1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_04436fdd8973dc": 3,
+    "t_0c84bf5dfa8555": 3,
+    "t_0f4898351334ed": 3,
+    "t_13754f8d661e63": 3,
+    "t_14999b955b8056": 3,
+    "t_16cd7c5c087d4e": 3,
+    "t_1f699f18d71be3": 3,
+    "t_2875b2cd04beff": 3,
+    "t_30a88acd59822e": 3,
+    "t_3c8016609334af": 3,
+    "t_3dd6fc424db8a2": 3,
+    "t_40a491350dea22": 3,
+    "t_519789f870e7d1": 3,
+    "t_58f949aceb9634": 3,
+    "t_59d7968a4864f5": 3,
+    "t_60a2fe27b0d6e6": 3,
+    "t_616c556fe48f1f": 3,
+    "t_73a1420dea9233": 3,
+    "t_74dc2a73b548fd": 3,
+    "t_79635477e5218b": 3,
+    "t_81495d94d7f06d": 3,
+    "t_87a0ec13c1570c": 3,
+    "t_89d9c53302b17f": 3,
+    "t_90119e625a2f42": 3,
+    "t_917ab6ea783a22": 3,
+    "t_935618d7c981f9": 3,
+    "t_940f95e9e6eac3": 3,
+    "t_ab3704f30685b3": 3,
+    "t_aea11e1384eb9e": 3,
+    "t_b1345271aea9ad": 3,
+    "t_b2a9762488b13e": 3,
+    "t_b6407535fcb74a": 3,
+    "t_c0779812a416ca": 3,
+    "t_c583ab74c9848c": 3,
+    "t_c6078298085cc9": 3,
+    "t_cd51ba9ba5067b": 3,
+    "t_d158f45506800d": 3,
+    "t_df7166a94bfa28": 3,
+    "t_f2a817037a97cc": 3,
+    "t_f5400fd9613946": 3,
+    "t_fc0f1c910d59bc": 3,
+    "t_fd0fdf7dcb2e5d": 3
+  }
+}

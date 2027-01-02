@@ -1,0 +1,20 @@
+scripts/local-service-smoke.mjs
+  s_13dba5232ee144::t_eb698143a91f4d 248-251,624-626,652-653,899-902
+  s_13dba5232ee144::t_b50578478d1ddf 13-18,143-144,187-215,228-231,233-240,242-243,327-332,335,337-339,341-343,519,521,523,525,527,542-543,562-566,568,572,621,650,654-655,658-662,670,891-898
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a218bbe3f8f143a08b47463ef3dd31313a87305b",
+  "prompts": {},
+  "sessions": {
+    "s_13dba5232ee144": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbb8-08a8-7ed2-8f50-f4fcf17131b4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

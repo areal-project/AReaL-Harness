@@ -1,0 +1,22 @@
+.github/README.md
+  s_8f4458ecb0d0fe::t_8b8059800af444 10,63,93,107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "09e748fc82bc5ed78ee6fdfbff66d0dbc017ebf1",
+  "prompts": {},
+  "sessions": {
+    "s_8f4458ecb0d0fe": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "efd84005-0a3c-47d7-b0d8-89b8c9efd96a",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8b8059800af444": 5
+  }
+}

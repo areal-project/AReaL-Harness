@@ -1,0 +1,34 @@
+core/host/src/conversation_media.rs
+  s_df00011abde2da::t_6a62fa9585d88a 447,459,465-466,470,472-476
+  s_c5a1d6f7aff3fa::t_a0ca14905aef0d 344,392-395,397,417-427,432,477
+core/host/src/gateway/artifacts.rs
+  s_df00011abde2da::t_7cb447be3710ea 199,203
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "3136543c3b6635284e827c76e5316787018a2eff",
+  "prompts": {},
+  "sessions": {
+    "s_c5a1d6f7aff3fa": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "7a2fd236-1972-4652-b0dd-b3c99fbcc2ca",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_df00011abde2da": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cb44-6bba-7d62-8136-c7719372d33b",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6a62fa9585d88a": 1,
+    "t_a15d90bcbef063": 1
+  }
+}

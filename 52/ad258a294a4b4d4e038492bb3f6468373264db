@@ -1,0 +1,25 @@
+clients/gui/scripts/gui-host-handoff-smoke.mjs
+  s_13dba5232ee144::t_3d2ed73b337a83 296,333-336
+clients/gui/scripts/migration-smoke.mjs
+  s_13dba5232ee144::t_68f800ecd8eb64 35,950
+clients/gui/scripts/service-reopen-smoke.mjs
+  s_13dba5232ee144::t_19d142c4425f7b 25,329
+clients/gui/scripts/support/cockpit/scenario.mts
+  s_13dba5232ee144::t_936c295e0362da 2,160
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "52ad258a294a4b4d4e038492bb3f6468373264db",
+  "prompts": {},
+  "sessions": {
+    "s_13dba5232ee144": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbb8-08a8-7ed2-8f50-f4fcf17131b4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

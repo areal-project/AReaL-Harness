@@ -1,0 +1,36 @@
+clients/nsh/scripts/logic-tests.txt
+  s_351ce601077be9::t_8bd451e623b5f0 35
+clients/nsh/tests/Stage3SecondarySurfaces.test.tsx
+  s_351ce601077be9::t_61f1b9472a3e68 6,11-12,25-26
+  s_351ce601077be9::t_993cff8cc66519 29,34-35
+  s_351ce601077be9::t_91c210cdd51adb 1-4,7-10,13-24,28,30-33,36-55
+  s_351ce601077be9::t_5a976eb19e0f63 5
+  s_351ce601077be9::t_c7c35a38190aa3 27
+clients/nsh/scripts/ui-diff-capture.mjs
+  s_351ce601077be9::t_be8839f05d323a 626
+  s_351ce601077be9::t_f49180639afbb7 395-397
+  s_351ce601077be9::t_5734342d00ead2 390,393-394,398,400
+  s_351ce601077be9::t_960b96aba16e0b 38-46,49-60,356,359-360,362,388-389,391-392,399,401,406,476,569-625,627-634,644-645,650-658,818
+clients/nsh/tests/Stage3SecondarySurfacesProbe.tsx
+  s_351ce601077be9::t_87fe36a25e4891 52
+  s_351ce601077be9::t_1e23a3fd014a2f 1-9,12-20,22-47,53-158
+  s_351ce601077be9::t_4c738b63132d06 11,21,48
+  s_351ce601077be9::t_f7897d9dadf58f 49-51
+  s_351ce601077be9::t_a9f0bb479aaf23 10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "fdd1f56307db2e2e66d74d7c573fb2c3ff6e80b2",
+  "prompts": {},
+  "sessions": {
+    "s_351ce601077be9": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3b6995cc-21db-4e25-a809-12750bd727a1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

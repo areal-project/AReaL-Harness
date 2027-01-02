@@ -1,0 +1,89 @@
+clients/gui/renderer/src/draft-composer/useDraftEditor.ts
+  s_bda734e24b6ebc::t_05a440b59be2cb 11,21,136-137,139-141
+  s_bda734e24b6ebc::t_c4423460bd1cc6 138,147-148,276
+clients/gui/renderer/src/host-read-cache.test.ts
+  s_bda734e24b6ebc::t_72df1f4af7713e 131,133-134
+  s_bda734e24b6ebc::t_14985720b6c7be 25-26,61-64
+  s_bda734e24b6ebc::t_a66f35f3244068 180-186
+  s_bda734e24b6ebc::t_5434d351e95dfb 1-24,27-60,65-130,132,135-179,187-235
+clients/gui/renderer/src/ComposerPlugins.tsx
+  s_bda734e24b6ebc::t_c3b500d5d99e18 11,302-305
+clients/gui/renderer/src/host-auxiliary-reads.ts
+  s_bda734e24b6ebc::t_14985720b6c7be 246-249
+  s_bda734e24b6ebc::t_0d61fac95a0a8f 8,13,17-19,35-37,107-110,118,172-175,204-205,213-218,222-245,250-256,269-272,291,294,335
+clients/gui/renderer/src/composer/ComposerEditor.tsx
+  s_bda734e24b6ebc::t_1fdf0edf9b952f 175
+clients/gui/renderer/src/host-task-directory.ts
+  s_bda734e24b6ebc::t_1193dd12e4f0a4 7-9,71-74,78-79,87-90,99,147-153
+clients/gui/renderer/src/host-task-directory.test.ts
+  s_bda734e24b6ebc::t_fa06fbcd40d6d6 137-176
+clients/gui/renderer/src/host-auxiliary-reads.test.ts
+  s_bda734e24b6ebc::t_ce2b1708a1b824 745-803
+clients/gui/renderer/src/ComposerSkills.tsx
+  s_bda734e24b6ebc::t_40226440ec67ae 10,312-315
+clients/gui/renderer/src/state/useSilentHibernatePrewarm.ts
+  s_bda734e24b6ebc::t_301b3852f65d16 6-10,12,20-21,28-29,36-40,45,47-52,56-57,60-65,68-71,81
+clients/gui/renderer/src/host-read-cache.ts
+  s_bda734e24b6ebc::t_9e5ebd0d870ee6 70-73,75-76,78-79
+  s_bda734e24b6ebc::t_54503ba6b9b41d 324-330
+  s_bda734e24b6ebc::t_14985720b6c7be 102,142-146
+  s_bda734e24b6ebc::t_709873f6877cec 1-69,74,77,80-101,103-141,147-323,331-362
+clients/gui/renderer/src/state/useSilentHibernatePrewarm.test.tsx
+  s_bda734e24b6ebc::t_9563c0faf3f0fb 199-274
+clients/gui/renderer/src/composer/useComposerSession.ts
+  s_bda734e24b6ebc::t_bbb3841c112992 17,30,143-144,146-148
+  s_bda734e24b6ebc::t_ba22e2a3f0e3fd 145,154,405
+clients/gui/renderer/src/host-services.ts
+  s_bda734e24b6ebc::t_69dfcfda26a9f1 81,151,1175
+clients/gui/renderer/src/draft-composer/DraftComposerSurface.tsx
+  s_bda734e24b6ebc::t_f5b5be09ac5f40 556
+clients/gui/renderer/src/host-workbench.ts
+  s_bda734e24b6ebc::t_94add5d0e9d096 13-20,165-168,170-181,183,676-691,753-763,768-769,835
+clients/gui/renderer/src/useWorkspaceChanges.ts
+  s_bda734e24b6ebc::t_866132fc5105c7 15,17-29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "29960fdae3231b04c37fb16757a0f18f5a9eb83d",
+  "prompts": {},
+  "sessions": {
+    "s_bda734e24b6ebc": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "7a5ad5b6-5df1-448c-90c1-291f73360b15",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_05a440b59be2cb": 1,
+    "t_0d61fac95a0a8f": 1,
+    "t_1193dd12e4f0a4": 1,
+    "t_14985720b6c7be": 1,
+    "t_1fdf0edf9b952f": 1,
+    "t_301b3852f65d16": 1,
+    "t_40226440ec67ae": 1,
+    "t_5434d351e95dfb": 1,
+    "t_54503ba6b9b41d": 1,
+    "t_69dfcfda26a9f1": 1,
+    "t_709873f6877cec": 1,
+    "t_72df1f4af7713e": 1,
+    "t_866132fc5105c7": 1,
+    "t_94add5d0e9d096": 1,
+    "t_9563c0faf3f0fb": 1,
+    "t_9e5ebd0d870ee6": 1,
+    "t_a66f35f3244068": 1,
+    "t_b7144ca0ac00d3": 1,
+    "t_ba22e2a3f0e3fd": 1,
+    "t_bb99798e402f76": 1,
+    "t_bbb3841c112992": 1,
+    "t_c3b500d5d99e18": 1,
+    "t_c4423460bd1cc6": 1,
+    "t_ce2b1708a1b824": 1,
+    "t_d80561250d5f67": 1,
+    "t_f5b5be09ac5f40": 1,
+    "t_fa06fbcd40d6d6": 1
+  }
+}

@@ -1,0 +1,21 @@
+core/engine/src/deployment_mcp.rs
+  s_5f9171ae82b705::t_7994d7ecb67fc2 151-154
+core/engine/tests/mcp_runtime_sandbox.rs
+  s_5f9171ae82b705::t_9270431f3b7a72 1-216
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a59ba10ff23ed4dc95730aa6e5b1f480513ed9c5",
+  "prompts": {},
+  "sessions": {
+    "s_5f9171ae82b705": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca9b-3c08-7792-a1b0-2d5d9c5c0802",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

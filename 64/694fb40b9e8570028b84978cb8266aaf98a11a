@@ -1,0 +1,28 @@
+docs/design/architecture.md
+  s_473c96733c7546::t_697b8647a48457 43
+docs/features.md
+  s_473c96733c7546::t_697b8647a48457 27
+docs/design/architecture.en.md
+  s_473c96733c7546::t_697b8647a48457 44
+docs/features.en.md
+  s_473c96733c7546::t_697b8647a48457 30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "64694fb40b9e8570028b84978cb8266aaf98a11a",
+  "prompts": {},
+  "sessions": {
+    "s_473c96733c7546": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cad1-10a3-70d1-8d2e-e5f3482fbc7d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_697b8647a48457": 2
+  }
+}

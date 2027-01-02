@@ -1,0 +1,66 @@
+clients/nsh/transports/deferred.ts
+  s_c0091c78dce068::t_9f4a603e475e5f 333-341
+clients/nsh/tests/DeferredComposerProbe.tsx
+  s_c0091c78dce068::t_fe1a50141fcd81 134-138
+  s_c0091c78dce068::t_17ee850ff855f1 45,47,69-74,76-80,82,106-107,162,196-198,204-207
+  s_c0091c78dce068::t_0d53fddfb14341 46
+clients/nsh/tests/DeferredComposer.test.tsx
+  s_c0091c78dce068::t_2454a3521fb600 65,184-257,260-281
+  s_c0091c78dce068::t_f84a9550a09868 258-259
+clients/nsh/features/chat/composer/deferredDraft.ts
+  s_c0091c78dce068::t_42d449e82c08f6 45-47
+clients/nsh/tests/ForkHandoffProbe.tsx
+  s_c0091c78dce068::t_62f394e4da7b7c 44
+  s_c0091c78dce068::t_7c1b58667762c8 11-19,21-22,26-34,45-57,72-75
+  s_c0091c78dce068::t_7fd5363447aee9 10,20,23-25,35,58
+clients/nsh/tests/localHostTransport.test.mjs
+  s_c0091c78dce068::t_35516e0efcee26 696-703,710-715,722-725,733-738,745-753,757-763,772,776,782,785-790,795-796,805-809
+  s_c0091c78dce068::t_468fa2766dcef3 704-709,716-721,726-732,739-744,754-756,764-771,773-775,777-781,783-784,791-794,797-804
+clients/nsh/transports/localHostTransport.ts
+  s_c0091c78dce068::t_c3c7ad66c72e9d 2246,2532-2533,2536-2538,2550
+clients/nsh/app-shell/AppShell.tsx
+  s_c0091c78dce068::t_642df143ab12a9 8-10,307,323-327,341-342,345-346,396-397,403-404,422,425,451,455,468,3392
+  s_c0091c78dce068::t_468fa2766dcef3 308-322,328-340,343-344,381-385,405-410
+clients/nsh/features/chat/ChatFeature.tsx
+  s_c0091c78dce068::t_534164c7013aca 394,396,400-404,834-838,1275,1363,1396-1397,1409,1788,2004,3191,3223
+clients/nsh/features/sidebar/index.ts
+  s_c0091c78dce068::t_42d449e82c08f6 16
+clients/nsh/tests/DeferredRace.test.ts
+  s_c0091c78dce068::t_468fa2766dcef3 2,146-183
+  s_c0091c78dce068::t_c6859f99e4656f 184
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "935caad3fecdff8fc4da271eab25440d25c6ee2a",
+  "prompts": {},
+  "sessions": {
+    "s_c0091c78dce068": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2be88-16c8-7d00-b969-f8d9f2c328e1",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0d53fddfb14341": 2,
+    "t_17ee850ff855f1": 2,
+    "t_2454a3521fb600": 2,
+    "t_35516e0efcee26": 2,
+    "t_42d449e82c08f6": 2,
+    "t_468fa2766dcef3": 2,
+    "t_534164c7013aca": 2,
+    "t_62f394e4da7b7c": 2,
+    "t_642df143ab12a9": 2,
+    "t_7c1b58667762c8": 2,
+    "t_7fd5363447aee9": 2,
+    "t_9d0788d4f94a7a": 2,
+    "t_9f4a603e475e5f": 2,
+    "t_c3c7ad66c72e9d": 2,
+    "t_e953e1b6debcf5": 1,
+    "t_f84a9550a09868": 2,
+    "t_fe1a50141fcd81": 2
+  }
+}

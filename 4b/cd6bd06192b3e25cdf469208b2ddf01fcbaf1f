@@ -1,0 +1,18 @@
+core/host/src/convergence/offline.rs
+  h_6273be3493c652 167-168
+core/host/src/diagnostics.rs
+  h_6273be3493c652 600-602
+core/host/src/upgrade_handoff.rs
+  h_6273be3493c652 299,302-303,332,626,732
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "4bcd6bd06192b3e25cdf469208b2ddf01fcbaf1f",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,46 @@
+docs/development/testing.md
+  s_70929aaac1fb17::t_23f1901a3b5f97 668
+  s_70929aaac1fb17::t_7e23470e4dbc64 670,672
+docs/guides/remote-control.md
+  s_70929aaac1fb17::t_2d92da26e7bb1c 5,21,23,27,29,31,43,46-48,60,62,65,69
+clients/gui/scripts/remote-network-settings.test.mjs
+  s_70929aaac1fb17::t_f692fd4984925a 306-309
+clients/gui/renderer/src/i18n/messages/remote.ts
+  s_70929aaac1fb17::t_5b49d4ed0f14ec 2203-2204
+clients/gui/scripts/remote-gui-quit-e2e.mjs
+  s_70929aaac1fb17::t_91a718f9b72034 117-119,624,676-681,1042-1046
+  s_70929aaac1fb17::t_7abd8d0509fcef 60-80,82-100,123-124,148,155-156,560,611,648-654,672-673,685,691,693,722,902,1166
+docs/guides/remote-control.en.md
+  s_70929aaac1fb17::t_004554441d9114 5,21,23,27,29,31,43,46-48,60,62,65,69
+docs/development/testing.en.md
+  s_70929aaac1fb17::t_39843314bdf501 650
+  s_70929aaac1fb17::t_7451135ff2a807 652,654
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9fe6707b495102193c1027b8d4d00b621a36538b",
+  "prompts": {},
+  "sessions": {
+    "s_70929aaac1fb17": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c28825a3-d3f4-463f-abc0-9bd338d492bc",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_004554441d9114": 4,
+    "t_23f1901a3b5f97": 4,
+    "t_2d92da26e7bb1c": 4,
+    "t_39843314bdf501": 4,
+    "t_5b49d4ed0f14ec": 4,
+    "t_7451135ff2a807": 4,
+    "t_7abd8d0509fcef": 4,
+    "t_7e23470e4dbc64": 4,
+    "t_91a718f9b72034": 4,
+    "t_f692fd4984925a": 4
+  }
+}

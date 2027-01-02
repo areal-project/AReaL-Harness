@@ -1,0 +1,21 @@
+schemas/architecture-manifest.json
+  s_dd9badb1cc8599::t_f4e8575ccc5d99 154-168
+scripts/tests/test_check_architecture.py
+  s_dd9badb1cc8599::t_dd5d5931e8dc3d 413-429
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e47f1b0a36592086a1408b5a2db7ea3aa084d638",
+  "prompts": {},
+  "sessions": {
+    "s_dd9badb1cc8599": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c776-f81e-7900-954c-a3dd02ffc31d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

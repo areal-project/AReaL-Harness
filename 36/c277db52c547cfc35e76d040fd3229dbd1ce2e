@@ -1,0 +1,51 @@
+docs/api/core.en.md
+  s_4063e356dfec40::t_2d34cad0b1a955 374-375
+core/engine/src/workgroup/worker_slots.rs
+  s_4063e356dfec40::t_b295e4a8a926c3 3-6,43-45,50-58,64-68
+  s_4063e356dfec40::t_bc09ca435460d2 10
+  s_4063e356dfec40::t_553507e3c4b3bf 1-2,7-9,11-30,37,39-42,46-49,59-63,69-76
+  s_4063e356dfec40::t_2d34cad0b1a955 31-36,38
+core/engine/tests/delegation.rs
+  s_4063e356dfec40::t_ba1354f21c9e47 510-521,530-531,537,542-544,548-549,553-561,569,578-584,590-596
+  s_4063e356dfec40::t_b295e4a8a926c3 522-529,532-536,538-541,545-547,550-552,562-568,570-577,585-589
+  s_4063e356dfec40::t_3f8082657d3b9d 509
+core/engine/examples/schema/mod.rs
+  s_4063e356dfec40::t_97160a13c8befc 68-71,76,460
+docs/api/core.md
+  s_4063e356dfec40::t_2d34cad0b1a955 369-370
+core/engine/tests/workgroup_service.rs
+  s_4063e356dfec40::t_81f07e642f2053 335-337,340-341,386-393
+  s_4063e356dfec40::t_aa353e09309146 305,324-334,338-339,342-347,357
+core/engine/src/workgroup/tools.rs
+  s_4063e356dfec40::t_fdefbc4b903247 44-46
+core/engine/src/workgroup/mod.rs
+  s_4063e356dfec40::t_553507e3c4b3bf 11-12
+core/engine/src/workgroup/control.rs
+  s_4063e356dfec40::t_553507e3c4b3bf 24,34
+core/engine/src/workgroup/service.rs
+  s_4063e356dfec40::t_bc09ca435460d2 284-291,295-300
+  s_4063e356dfec40::t_fdefbc4b903247 358-367,377-379,781-785,795,807-809,811-819,824
+  s_4063e356dfec40::t_2d34cad0b1a955 292-294,368-376,820-823
+  s_4063e356dfec40::t_553507e3c4b3bf 268,309,635,706,713,733,757,761-766,779-780,945,1020,1075
+core/engine/src/delegation.rs
+  s_4063e356dfec40::t_fdefbc4b903247 13,816-817,826,854
+  s_4063e356dfec40::t_553507e3c4b3bf 828-830
+schemas/areal-core-v1.json
+  s_4063e356dfec40::t_4a0b054248f43c 34119-34141,51712-51734,52102-52124,52377-52399,52668-52690,54964-54986,56323-56345,131322-131344,132226-132248,133152-133174,133937-133959,134722-134744,135507-135529
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "36c277db52c547cfc35e76d040fd3229dbd1ce2e",
+  "prompts": {},
+  "sessions": {
+    "s_4063e356dfec40": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e04-8ab4-77e1-b509-2159b68471ec",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

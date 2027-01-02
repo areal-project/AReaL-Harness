@@ -1,0 +1,25 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_d4b9c033b46a35::t_cb23597fd899cf 2294,2302,2307,2593,2601,2795,2857,3542
+clients/nsh/tests/RightPaneWorkbench.test.tsx
+  s_d4b9c033b46a35::t_64841f6b17ce78 478-532
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "07bfaba34c28019d745696d973f78e00042a422d",
+  "prompts": {},
+  "sessions": {
+    "s_d4b9c033b46a35": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c77e4fe3-7cab-4ff6-9ac8-d49fa466554f",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_64841f6b17ce78": 1,
+    "t_cb23597fd899cf": 1
+  }
+}

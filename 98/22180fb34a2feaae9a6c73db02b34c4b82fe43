@@ -1,0 +1,110 @@
+clients/gui/renderer/src/views/WorkspacePanels.tsx
+  s_63a8408525c738::t_0b28e9fbb2b8bd 262
+clients/gui/renderer/src/useSideChatTabs.test.ts
+  s_63a8408525c738::t_ab4c76b68f25dd 343-344,385-386,389,392-400,406,408,420,424-427,438,443-539,546,553-598
+  s_63a8408525c738::t_5b4c7e07d5f473 325-330
+  s_63a8408525c738::t_2a9687ebbcf409 540-545,547-552
+clients/gui/renderer/src/i18n/messages/common.ts
+  s_63a8408525c738::t_98b5e811a68148 1346-1357
+clients/gui/renderer/src/state/useSideConversations.test.ts
+  s_63a8408525c738::t_2a9687ebbcf409 8-10,291-296
+  s_63a8408525c738::t_c2505f6ebee692 176-177
+  s_63a8408525c738::t_8994cdd01fea4d 224
+  s_63a8408525c738::t_66e19eb6c4b6d1 286
+  s_63a8408525c738::t_9b2214af2609bc 11-19,43,45-50,55-56,75-79,81,89-90,225-285,287-290,297-351
+clients/gui/renderer/src/views/WorkbenchSettings.tsx
+  s_63a8408525c738::t_bdb758e7e431c5 39-44
+clients/gui/renderer/src/useSideChatTabs.ts
+  s_63a8408525c738::t_a80d3b5f61a738 589,599-601
+  s_63a8408525c738::t_5bb8393febeba7 92,95-102,117-118,124-125,128-132,267-280,304-317,319-320,329-336,338-350,352-359,361,367,370-374,376-379,381-386,388-392,449,462-464,479-490,519-520,527,548-550,572,575,581-588,590-598,602,621-622,632-633,659,673-676,712-717,775,780-781,786-787
+  s_63a8408525c738::t_643cc24b36c7f6 44,50-56
+  s_63a8408525c738::t_856bcfa1ffc5f7 281-303,318,321-328,337,351,360,362-366,368-369,375,380,387
+  s_63a8408525c738::t_e97a97991fd5ac 740-744,746-747
+  s_e7b0c70f198503::t_4136406bf61bba 57
+clients/gui/renderer/src/SideChatOptimistic.browser.test.tsx
+  s_63a8408525c738::t_2a9687ebbcf409 241-243,763-764
+  s_63a8408525c738::t_f524b76bd77386 10-16,36,41-42,48-49,55-56,81-82,89-96,202,215-216,279-280,471-477,510,521,524,528,538,587,599-642,647-674,676-762,765-794
+  s_63a8408525c738::t_60efb98421c0fe 643-645
+  s_63a8408525c738::t_2408aa9d189a47 646,675
+  s_63a8408525c738::t_c13fc37bf014b1 795
+clients/gui/renderer/src/ExecutableSideChatPane.tsx
+  s_63a8408525c738::t_23f80c2c159312 92,113,117,664-670,672-676,682-693,701-704,709-721,819,821-823,833-844
+  s_63a8408525c738::t_b3f3d4b413ce0d 581-607,661,744,824,828-830
+  s_63a8408525c738::t_84d2e64955af33 8-17,59-78,653-655,845
+clients/gui/renderer/src/Composer.tsx
+  s_63a8408525c738::t_77614beb9163ce 187-198
+clients/gui/renderer/src/views/WorkspacePanelContent.tsx
+  s_63a8408525c738::t_22da41842440cb 51-69,247-249,265-274,400-404,407-413,417-419,435-441
+clients/gui/renderer/src/composer/types.ts
+  s_63a8408525c738::t_575d2f0071120a 20
+clients/gui/renderer/src/state/useSideConversations.ts
+  s_63a8408525c738::t_cf1c75cb31867f 3,8,13,17,64,73,76-78,80-85,137-139,141,143-157,160,232-241,248,268,347
+  s_63a8408525c738::t_7e9cc55c3495c1 126-130,339
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_63a8408525c738::t_05d4ac350107dc 340,685,963-966,995-996,1068-1077,1079-1083
+  s_63a8408525c738::t_a15f9ff639fc2a 853,1078
+  s_63a8408525c738::t_6fe757bdf43124 1084
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9822180fb34a2feaae9a6c73db02b34c4b82fe43",
+  "prompts": {},
+  "sessions": {
+    "s_63a8408525c738": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3a96c51f-8be1-4e3d-9001-467666401d9a",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_e7b0c70f198503": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b514-3aff-7c32-bb7d-4904633aa573",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_05d4ac350107dc": 2,
+    "t_0b28e9fbb2b8bd": 2,
+    "t_0f550b008843c0": 2,
+    "t_22da41842440cb": 2,
+    "t_23f80c2c159312": 2,
+    "t_2408aa9d189a47": 2,
+    "t_2a9687ebbcf409": 2,
+    "t_575d2f0071120a": 2,
+    "t_5b4c7e07d5f473": 2,
+    "t_5bb8393febeba7": 2,
+    "t_60efb98421c0fe": 2,
+    "t_643cc24b36c7f6": 2,
+    "t_66e19eb6c4b6d1": 2,
+    "t_6ed7193e916111": 2,
+    "t_747626a78cbbb8": 2,
+    "t_77614beb9163ce": 2,
+    "t_7e9cc55c3495c1": 2,
+    "t_84d2e64955af33": 2,
+    "t_856bcfa1ffc5f7": 2,
+    "t_8994cdd01fea4d": 2,
+    "t_966e3c1c45d159": 2,
+    "t_98b5e811a68148": 2,
+    "t_9b2214af2609bc": 2,
+    "t_9f560fb14c8776": 2,
+    "t_a15f9ff639fc2a": 2,
+    "t_a80d3b5f61a738": 2,
+    "t_ab4c76b68f25dd": 2,
+    "t_b3f3d4b413ce0d": 2,
+    "t_bdb758e7e431c5": 2,
+    "t_c2505f6ebee692": 2,
+    "t_c37f3a85bdeef4": 2,
+    "t_cf1c75cb31867f": 2,
+    "t_e6343fb4fed633": 2,
+    "t_e97a97991fd5ac": 2,
+    "t_eac71751bec1ab": 2,
+    "t_f393d01f1250c1": 2,
+    "t_f524b76bd77386": 2
+  }
+}

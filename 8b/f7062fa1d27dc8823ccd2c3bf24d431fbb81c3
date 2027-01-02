@@ -1,0 +1,22 @@
+scripts/verify-domain-contract.mjs
+  s_db352c0a4bb1d5::t_33ac6e0ca27234 100-182,187-192,196-209,1038-1043,1048-1063,1065-1126,1128,1137
+  s_db352c0a4bb1d5::t_d483a0d69e0baf 1044-1047
+scripts/tests/test_verify_domain_contract.mjs
+  s_db352c0a4bb1d5::t_380231d09a811a 1640-1791
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8bf7062fa1d27dc8823ccd2c3bf24d431fbb81c3",
+  "prompts": {},
+  "sessions": {
+    "s_db352c0a4bb1d5": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "5fd60a3f-6ea3-472a-9c2b-41895dc23b48",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

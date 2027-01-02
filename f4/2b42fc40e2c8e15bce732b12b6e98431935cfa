@@ -1,0 +1,29 @@
+scripts/check-references.py
+  s_b2eaf223f4d2ed::t_69952ddcd24e99 49
+clients/gui/vite.config.mts
+  s_b2eaf223f4d2ed::t_69952ddcd24e99 29,183-187,192-196
+clients/gui/scripts/test-manifest.test.mjs
+  s_b2eaf223f4d2ed::t_15b2eb7f10e994 813-829
+clients/gui/scripts/support/build-graph.mts
+  s_b2eaf223f4d2ed::t_69952ddcd24e99 1,40-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f42b42fc40e2c8e15bce732b12b6e98431935cfa",
+  "prompts": {},
+  "sessions": {
+    "s_b2eaf223f4d2ed": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b91e-0c64-7013-9dc7-58e427a91c77",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_15b2eb7f10e994": 1,
+    "t_69952ddcd24e99": 1
+  }
+}

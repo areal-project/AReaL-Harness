@@ -1,0 +1,44 @@
+services/execution-handoff/tests/product_gate.py
+  s_3c65d7e52c635a::t_2ab88b09d7844f 58-60,64-68
+  s_3c65d7e52c635a::t_4f271b740cf61d 10,73,77
+  s_3c65d7e52c635a::t_3e3af9cca80477 1-9,11-40,44-57,61-63,69-72,74-76,78-80,85-94,103,106,112-124
+  s_3c65d7e52c635a::t_21df1610d3b0d7 41-43,81-84,95-102,104-105,107-111
+Makefile
+  s_3c65d7e52c635a::t_3e3af9cca80477 383-384
+  s_3c65d7e52c635a::t_8ddaabf2ab8c17 377,380
+docs/guides/managed-execution.en.md
+  s_3c65d7e52c635a::t_0b838228ab6273 20
+docs/guides/managed-execution.md
+  s_3c65d7e52c635a::t_0b838228ab6273 20
+docs/development/execution-handoff-acceptance.md
+  s_3c65d7e52c635a::t_9397cbf6a17725 53,57
+  s_3c65d7e52c635a::t_4e8be1e8b7b909 36,49
+  s_3c65d7e52c635a::t_0b838228ab6273 19,55-56,65-66
+  s_3c65d7e52c635a::t_08c286c893a3e5 54
+docs/development/execution-handoff-acceptance.en.md
+  s_3c65d7e52c635a::t_fdb343369aec0a 49
+  s_3c65d7e52c635a::t_9397cbf6a17725 53,57
+  s_3c65d7e52c635a::t_0b838228ab6273 19,55-56,65-66
+  s_3c65d7e52c635a::t_4e8be1e8b7b909 36
+  s_3c65d7e52c635a::t_268456996d5b04 54
+services/execution-handoff/tests/test_product_gate.py
+  s_3c65d7e52c635a::t_2ab88b09d7844f 1-22,25-46,50-52,55-68,75,81-85,91-97,100-103,106,122,130-131
+  s_3c65d7e52c635a::t_21df1610d3b0d7 47-49,53-54,69-74,76-80,86-90,107-121,123-129
+  s_3c65d7e52c635a::t_4f271b740cf61d 23-24,98-99,104-105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "d2703161e29c0ef69304c68867eb5210a65a4905",
+  "prompts": {},
+  "sessions": {
+    "s_3c65d7e52c635a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210d8-fa65-7550-a4b2-60912747932f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

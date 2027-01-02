@@ -1,0 +1,24 @@
+core/host/src/domains/mod.rs
+  s_bd339bd4e360f4::t_69ae6cc1295783 11,29-34,578
+core/host/src/domains/worktree/mod.rs
+  s_bd339bd4e360f4::t_d1668ac1dd4949 1-264
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d2b3e27554131d07a0c6a64f96962fdafb7776f1",
+  "prompts": {},
+  "sessions": {
+    "s_bd339bd4e360f4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc47-4c3c-73e1-831d-f661c2c331b0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8c72584da395a6": 1
+  }
+}

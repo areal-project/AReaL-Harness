@@ -1,0 +1,31 @@
+clients/nsh/tests/localHostTransport.test.mjs
+  s_c0091c78dce068::t_acf70eda4ccf45 83,85-88,127
+  s_c0091c78dce068::t_db9ef09ce08d1c 466-617
+clients/nsh/features/chat/types.ts
+  s_c0091c78dce068::t_091b248c4ad206 2-6,399-406,408
+clients/nsh/transports/localHostTransport.ts
+  s_c0091c78dce068::t_091b248c4ad206 1,479,687-694,708-715,856,878,974-976,2275,2451
+clients/nsh/transports/deferred.ts
+  s_c0091c78dce068::t_091b248c4ad206 1-98,103
+  s_c0091c78dce068::t_8e11859917b75c 99-102,104-272
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fa81ee2b00daf23052c229cee3fb87384c4dcc0a",
+  "prompts": {},
+  "sessions": {
+    "s_c0091c78dce068": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2be88-16c8-7d00-b969-f8d9f2c328e1",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_091b248c4ad206": 1,
+    "t_acf70eda4ccf45": 1
+  }
+}

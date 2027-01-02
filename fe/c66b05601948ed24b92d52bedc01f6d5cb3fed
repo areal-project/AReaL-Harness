@@ -1,0 +1,54 @@
+clients/nsh/features/tasks/hostSchedules.ts
+  s_36cc1acf5e146e::t_a3e9fde26e79be 1-129
+clients/nsh/features/chat/types.ts
+  s_36cc1acf5e146e::t_552b7af44d3960 2-3,472-481,483
+clients/nsh/transports/hostRpcError.ts
+  s_36cc1acf5e146e::t_552b7af44d3960 1-44
+clients/nsh/transports/localHostTransport.ts
+  s_36cc1acf5e146e::t_552b7af44d3960 2,13,31-32,525-540,782-785,1032,1034,1052,1399
+  s_36cc1acf5e146e::t_7621ba23e3083f 1
+clients/nsh/README.md
+  s_36cc1acf5e146e::t_c5cf07e56d2a71 22-25
+clients/nsh/features/tasks/NativeTasksWorkspace.tsx
+  s_36cc1acf5e146e::t_c50c71dc5786b1 1,186-188,264,271,312-320,343-347,421,440,457-461,797-810,874,885,889,1008,1020,1232-1233,1351,1367,1554,1566,1700,1702,1742,1746,1753,1775,2024,2028-2033
+clients/nsh/features/tasks/TaskEditorDialog.tsx
+  s_36cc1acf5e146e::t_63d47ea5b590d1 1,169,216,505,516,518,739,1283,1290,1301,1306,1323
+clients/nsh/features/tasks/catalog.ts
+  s_36cc1acf5e146e::t_441648515fea60 1,90,114,138-140,171,175-177
+clients/nsh/features/tasks/copy.ts
+  s_36cc1acf5e146e::t_6079f9eb395d53 35,222,427
+clients/nsh/features/tasks/details.ts
+  s_36cc1acf5e146e::t_ff3e66371a2ce4 1,18,45-48
+clients/nsh/features/tasks/submissions.ts
+  s_36cc1acf5e146e::t_14b917cf5a548a 1,31,181-187,228,230,238,263-273
+clients/nsh/features/tasks/tasksController.ts
+  s_36cc1acf5e146e::t_61b78087c49194 1-2,61,287-295,414,454,459,533-545,624,637-651,671,755,794,800-808,862,868-890,918
+clients/nsh/shared/i18n.ts
+  s_36cc1acf5e146e::t_0d525df957153d 285-286
+clients/nsh/verification/desktop-owner.mjs
+  s_36cc1acf5e146e::t_de1233d804936f 16
+clients/nsh/verification/settings-wire.mjs
+  s_36cc1acf5e146e::t_13ae6caef92ce0 131,370-371,376,417,422,424,456-457,459-460,467
+clients/nsh/verification/tasks-parity-wire.mjs
+  s_36cc1acf5e146e::t_152faa250970f5 66,108-112,723-846
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fec66b05601948ed24b92d52bedc01f6d5cb3fed",
+  "prompts": {},
+  "sessions": {
+    "s_36cc1acf5e146e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ad7c-7573-7f01-8aa9-eced997e1806",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_552b7af44d3960": 1,
+    "t_a3e9fde26e79be": 1
+  }
+}

@@ -1,0 +1,100 @@
+clients/nsh/types/generated/nsh/index.d.ts
+  s_b2ed5190cefd43::t_9b2b1417f58990 215-222,226,228,230-231,337-340,457,465,483,487,489,493,499,537,579,585,1057,1545-1553,1583
+clients/nsh/types/generated/nsh/desktop.d.ts
+  s_b2ed5190cefd43::t_9b2b1417f58990 189,211,240-242,281,489-491,642
+scripts/tests/test_verification.py
+  s_b2ed5190cefd43::t_a7798a976cec17 165,1380,1429,1437,1559,1594,1613,1615,1681,1898
+  s_b2ed5190cefd43::t_e0f1c6d19497f8 299
+clients/nsh/types/generated/nsh/updater.d.ts
+  s_b2ed5190cefd43::t_9b2b1417f58990 130,142,151
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_b2ed5190cefd43::t_f3c15b38acf3cb 492
+clients/nsh/types/generated/nsh/types.d.ts
+  s_b2ed5190cefd43::t_9b2b1417f58990 188,287-290,361,777,845,1089-1090,1093-1094,1177-1178,1228,1238,1240-1241,1362,1364-1365,1372,1540,1552
+clients/nsh/types/generated/nsh-longbridge.d.ts
+  s_b2ed5190cefd43::t_9b2b1417f58990 6,227,547
+clients/nsh/ui-kit/layerStack.ts
+  s_b2ed5190cefd43::t_f3c15b38acf3cb 68,70-74,183-191
+clients/nsh/types/generated/nsh/test.d.ts
+  s_b2ed5190cefd43::t_9b2b1417f58990 118,590,612,640,833
+clients/nsh/types/generated/process.d.ts
+  s_b2ed5190cefd43::t_9b2b1417f58990 85
+scripts/tests/test_nsh_premerge_check.py
+  s_b2ed5190cefd43::t_a7798a976cec17 255
+clients/nsh/features/trajectory/TrajectoryToolbar.tsx
+  s_b2ed5190cefd43::t_a4af33f9cea9a0 108
+clients/nsh/tests/ComposerFiles.test.ts
+  s_b2ed5190cefd43::t_16decff5e61a7e 23
+clients/nsh/types/generated/nsh/base/plot.d.ts
+  s_b2ed5190cefd43::t_9b2b1417f58990 392
+clients/nsh/app-shell/AppShell.tsx
+  s_b2ed5190cefd43::t_f3c15b38acf3cb 2774
+clients/nsh/scripts/nsh.sh
+  s_b2ed5190cefd43::t_3340bc27b378d5 16,20,253,357
+  s_b2ed5190cefd43::t_5619a13ba94760 255
+clients/nsh/types/generated/fs/promises.d.ts
+  s_b2ed5190cefd43::t_9b2b1417f58990 22,59
+clients/nsh/types/generated/nsh/base.d.ts
+  s_b2ed5190cefd43::t_9b2b1417f58990 7,305,929-936,1420,1550-1551,1684,1688,1690-1692,1703,3098,3549-3550,3577,3710-3711,3714,3718,3813,4399,4423-4424,4491-4492,4760-4761,4800,4812,4867,5392-5393,5416,5786,5796,6200,6686-6698,6711,6744,6800,6802,6814,6858
+scripts/check-nsh-version.py
+  s_b2ed5190cefd43::t_d37b8bc134ffcd 561
+scripts/tests/test_nsh_test_cache.py
+  s_b2ed5190cefd43::t_a7798a976cec17 101,255,527,1038,1044,1048,1053,1283
+  s_b2ed5190cefd43::t_e0f1c6d19497f8 1057
+clients/nsh/types/generated/nsh/tokens.d.ts
+  s_b2ed5190cefd43::t_9b2b1417f58990 20-22
+.github/workflows/nsh.yml
+  s_b2ed5190cefd43::t_ae855f33cd7649 29-30
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_b2ed5190cefd43::t_107622ec59ceb2 11-16,206,208,270,418,420,442,464,540,542,546,642,644,1105,1107,1133,1135,1156,1164,1166,1197,1307,1331,1333,1382,1497,1579,1584,1586,1650-1659,1754,1756,1771,1817,1819,1826,1828,1832-1833,1848,1850,1869,2073,2193,2244,2265,2299
+clients/nsh/ext/areal-nsh-native/Cargo.toml
+  s_b2ed5190cefd43::t_6e3ac38e28c780 15,18
+clients/nsh/nsh.lock
+  s_b2ed5190cefd43::t_33810080a7357b 37
+clients/nsh/scripts/smoke.sh
+  s_b2ed5190cefd43::t_00cf1740d017f6 146-147
+clients/nsh/tests/Stage4RepairModeProbe.tsx
+  s_b2ed5190cefd43::t_b5e1e82e675f74 28
+clients/nsh/tests/Stage4Standalone.test.tsx
+  s_b2ed5190cefd43::t_f62429d43f8bfe 67
+clients/nsh/verification/Cargo.lock
+  s_b2ed5190cefd43::t_86799e061f366b 11-16,287,339,341,359,425,736,738,796,798,824,826,864,877,886,898,1154,1156,1160,1281,1312,1314,1454,1835,2082,2123,2156,2158,2184,2186,2218,2227,2229,2265,2267,2290,2292,2327,2329,2341,2343,2357,2359,2372,2374,2432,2450,2712,2820,2822,2835,2837,2845,2847,2858,2860,2868,2873,2875,2932,2934,3042,3062,3188,3190,3194,3197,3282,3426,3493,3498,3500,3664-3673,3809,3811,3826,3882,3884,3891,3893,3897-3898,3945,3947,3966,4225,4227,4392,4633,4719,4760,4814
+clients/nsh/verification/Cargo.toml
+  s_b2ed5190cefd43::t_56e8f8d6ffe849 11-13,19,22
+clients/nsh/verification/cold-start.py
+  s_b2ed5190cefd43::t_de5df7c887ab20 1,84
+clients/nsh/verification/verify.sh
+  s_b2ed5190cefd43::t_b761aedaee0ece 48,61
+scripts/check-nsh-macos.sh
+  s_b2ed5190cefd43::t_09eb87db533f6a 8,18
+scripts/nsh-fast-pack.mjs
+  s_b2ed5190cefd43::t_c7896adc89bf48 51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "eb340bebb88f8ab13496afa0e19b1a1e3cc94ac8",
+  "prompts": {},
+  "sessions": {
+    "s_b2ed5190cefd43": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c9d1-e5f6-78c2-aae0-febef22c6459",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_049866150dafcd": 1,
+    "t_16decff5e61a7e": 1,
+    "t_3340bc27b378d5": 1,
+    "t_5619a13ba94760": 1,
+    "t_9b2b1417f58990": 1,
+    "t_a4af33f9cea9a0": 1,
+    "t_a7798a976cec17": 1,
+    "t_d37b8bc134ffcd": 1,
+    "t_e0f1c6d19497f8": 1,
+    "t_f3c15b38acf3cb": 1
+  }
+}

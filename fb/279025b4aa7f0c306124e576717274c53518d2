@@ -1,0 +1,42 @@
+clients/nsh/tests/AutomationsChromeBudget.test.tsx
+  s_667aee3f396225::t_56130cdad06fe1 10-13,24-41,48-95,97-98,107-192,231-249,267-273,277-323,325-342,344-366,368-381,430-435,443-448
+  s_667aee3f396225::t_5d67fedf1da40a 42-47,96,99-106,274-276,324,343,367
+clients/nsh/scripts/check-chrome-budget.test.mjs
+  s_667aee3f396225::t_d5db83dd98357f 26,28-37,40-45,67-88,105-108,122-125,136-140,164-261
+  s_667aee3f396225::t_16c16e7427cb29 262-263
+scripts/sync-nsh-types.py
+  s_667aee3f396225::t_76f7991bd2dc46 255-277
+scripts/tests/test_nsh_typecheck.py
+  s_667aee3f396225::t_f1712b1e947bb5 219-220,222-265
+  s_667aee3f396225::t_5d0a01c1d5e0a4 221
+scripts/tests/test_ci_scope.py
+  s_667aee3f396225::t_4c055629f9fe0c 1168,1246,1249,1283
+clients/nsh/scripts/check-chrome-budget.mjs
+  s_667aee3f396225::t_a9f19176f004df 15-16,42-103,119-130,132-136,140-590,624-629,648,677-678,687-717,719,806-817,819-820
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fb279025b4aa7f0c306124e576717274c53518d2",
+  "prompts": {},
+  "sessions": {
+    "s_667aee3f396225": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "15cfef2a-02d3-46ea-9e01-56b578e13a8d",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4c055629f9fe0c": 1,
+    "t_56130cdad06fe1": 1,
+    "t_5d0a01c1d5e0a4": 1,
+    "t_5d67fedf1da40a": 1,
+    "t_76f7991bd2dc46": 1,
+    "t_a9f19176f004df": 1,
+    "t_d5db83dd98357f": 1,
+    "t_f1712b1e947bb5": 1
+  }
+}

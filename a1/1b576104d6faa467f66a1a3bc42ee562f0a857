@@ -1,0 +1,22 @@
+clients/gui/scripts/test-manifest.json
+  s_4ffc3c27123e3e::t_286286e1992f42 282-283,332,372-379,437-441,788-792,813-814
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a11b576104d6faa467f66a1a3bc42ee562f0a857",
+  "prompts": {},
+  "sessions": {
+    "s_4ffc3c27123e3e": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "450b6866-4ac2-4b29-adcc-101219521701",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_286286e1992f42": 1
+  }
+}

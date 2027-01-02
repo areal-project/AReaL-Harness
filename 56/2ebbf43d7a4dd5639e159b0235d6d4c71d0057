@@ -1,0 +1,29 @@
+clients/nsh/verification/style.mjs
+  s_d88e45e7528f97::t_173489f9717675 8,10,28-32,36,55-66
+clients/nsh/features/chat/mermaidPool.ts
+  s_d88e45e7528f97::t_e8ecb271f25caa 30-31
+clients/nsh/features/chat/mermaidHtml.ts
+  s_d88e45e7528f97::t_e8ecb271f25caa 11,66-69,71
+clients/nsh/tests/mermaidPool.test.ts
+  s_d88e45e7528f97::t_2f765f43c16f4a 2,95-120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "562ebbf43d7a4dd5639e159b0235d6d4c71d0057",
+  "prompts": {},
+  "sessions": {
+    "s_d88e45e7528f97": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c15f-64e8-74f1-a50e-743fd69c5625",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_173489f9717675": 1,
+    "t_e8ecb271f25caa": 1
+  }
+}

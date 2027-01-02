@@ -1,0 +1,276 @@
+clients/gui/scripts/host-activation-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 10
+docs/development/testing.md
+  s_70929aaac1fb17::t_03d96ab0e16e2a 57
+docs/development/testing.en.md
+  s_70929aaac1fb17::t_0e3e1d8ecf553f 59
+clients/gui/scripts/popup-anchor-lint.mjs
+  s_70929aaac1fb17::t_f5903122b15d6f 16
+docs/api/claude-cli.en.md
+  s_70929aaac1fb17::t_edfb0cb8867424 5,51
+clients/cli/src/rpc.rs
+  s_70929aaac1fb17::t_27928e6710c738 2
+scripts/delegation-permissions-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 11
+clients/gui/scripts/host-scheduled-hibernation-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 7
+scripts/smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 11
+scripts/ci-scope.py
+  s_70929aaac1fb17::t_2a6c0e880508b9 352
+  s_70929aaac1fb17::t_e5cb8cd5c9d7cf 231
+core/host/src/gateway/owner.rs
+  s_70929aaac1fb17::t_7168ce7fc84372 562-563,594,651
+scripts/permission-presets-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 11
+clients/gui/scripts/support/cockpit/scenario.mts
+  s_70929aaac1fb17::t_0377e5383ca3f8 2
+services/remote-relay/deploy/managed-install.sh
+  s_70929aaac1fb17::t_bc4b9333a12cf9 89,110-112
+scripts/shared-host-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 11
+clients/gui/scripts/support/core-observation-core.test.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 51
+core/protocol/src/lib.rs
+  s_70929aaac1fb17::t_919c374051d259 4
+docs/design/architecture.md
+  s_70929aaac1fb17::t_605ab5c667e039 229
+core/host/src/remote_commands.rs
+  s_70929aaac1fb17::t_43eb0e56f644f1 2
+  s_70929aaac1fb17::t_e4e44d9ec80e9a 236
+clients/gui/scripts/recovery-electron-history-steer.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 20
+clients/gui/scripts/gui-terminal-connection-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 8
+scripts/credential-diagnostics-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 12
+scripts/shared-host-update-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 11
+clients/gui/scripts/remote-native-crash-recovery-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 9
+clients/gui/scripts/relay-resources.mts
+  s_70929aaac1fb17::t_9f3025344d9d3e 3,17,38,89,95-96,127
+scripts/unified-execution-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 13
+docs/README.md
+  s_70929aaac1fb17::t_8d448477aa89ea 17
+clients/gui/packages/client/src/protocol.ts
+  s_70929aaac1fb17::t_f206567885f379 1,3
+core/host/src/remote_state.rs
+  s_70929aaac1fb17::t_52da011082632d 919-920
+scripts/tui-upgrade-smoke.py
+  s_70929aaac1fb17::t_0377e5383ca3f8 293
+clients/tui/src/client.rs
+  s_70929aaac1fb17::t_37c1ebe01a059c 3
+docs/api/native-host.en.md
+  s_70929aaac1fb17::t_46e4bca4583b57 7
+clients/gui/scripts/service-reopen-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 24
+scripts/release-soak.mjs
+  s_70929aaac1fb17::t_3ed7037cd7ffd2 4,7,10-52
+clients/gui/scripts/shared-host-consumers-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 9
+scripts/tests/test_ci_contracts.py
+  s_70929aaac1fb17::t_4a0927824c5f4a 1059,5410,5413
+  s_70929aaac1fb17::t_b73edf30aff784 3450
+core/host/src/gateway/direct.rs
+  s_70929aaac1fb17::t_ddbd9ec3b8bbe1 15,440,443
+docs/guides/skills.en.md
+  s_70929aaac1fb17::t_0a0a20b7429e27 64
+clients/gui/scripts/remote-native-host-fixture.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 662
+clients/gui/scripts/relay-resources.test.cjs
+  s_70929aaac1fb17::t_a002d361e354d6 11,26,55
+scripts/check-transitional-baseline.json
+  s_70929aaac1fb17::t_8a7f2a978d1c3c 11,98
+docs/api/desktop.md
+  s_70929aaac1fb17::t_78b17edbfd7d77 314
+scripts/local-service-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 13
+clients/gui/packages/client/src/model-catalog.ts
+  s_70929aaac1fb17::t_7eda517dc1e08b 4
+docs/api/claude-cli.md
+  s_70929aaac1fb17::t_62309a78563759 5,51
+scripts/shared-host-schedule-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 10
+clients/gui/scripts/migration-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 27
+docs/design/remote-control.en.md
+  s_70929aaac1fb17::t_973b494db74134 35,37
+clients/gui/renderer/vite.config.ts
+  s_70929aaac1fb17::t_bbe262dae9bad5 151
+  s_70929aaac1fb17::t_a9ad84e95459dd 182-191
+core/protocol/src/delta.rs
+  s_70929aaac1fb17::t_b54300c80cb8ca 1-37,39-49,52-128
+scripts/install-smoke.py
+  s_70929aaac1fb17::t_0377e5383ca3f8 186
+docs/api/native-host.md
+  s_70929aaac1fb17::t_35e2ee2a39cea6 7
+scripts/local-service-recovery-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 12
+core/host/src/gateway/control.rs
+  s_70929aaac1fb17::t_70729922b1f289 281
+  s_70929aaac1fb17::t_568ba7257f1ea8 668-670
+Makefile
+  s_70929aaac1fb17::t_91edf846d9664d 319,326,372-374
+.github/workflows/gui.yml
+  s_70929aaac1fb17::t_57203539444d66 1202,1372,1423
+services/remote-relay/README.en.md
+  s_70929aaac1fb17::t_43aa78b747ce90 9,28,34
+docs/guides/skills.md
+  s_70929aaac1fb17::t_84f2d6155209af 64
+services/remote-relay/deploy/README.md
+  s_70929aaac1fb17::t_6c05520c38561a 5,83,89
+clients/gui/package.json
+  s_70929aaac1fb17::t_5b27f7217879b9 140,142
+clients/gui/packages/workbench/client/desktop-contract.ts
+  s_70929aaac1fb17::t_72337c07657616 182,187,240,244-245
+clients/gui/packages/browser-automation/src/modeBWorker.ts
+  s_70929aaac1fb17::t_f344ee1f55c4a7 5
+services/remote-relay/test/acceptance.test.mjs
+  s_70929aaac1fb17::t_d787ae56c53f4c 242-244,246-248
+package.json
+  s_70929aaac1fb17::t_5cb1e0be7007a3 17-18
+scripts/generate-host-protocol.py
+  s_70929aaac1fb17::t_ef39a796d62738 17
+clients/gui/packages/remote-client/src/connection.mjs
+  s_70929aaac1fb17::t_4f1630ea9ee2d5 63,92,136
+scripts/runtime-rotation-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 12
+scripts/shared-host-client-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 11
+clients/gui/bundle-budget.json
+  s_70929aaac1fb17::t_4cbdc6c39f980b 7
+clients/gui/scripts/gui-host-lifecycle-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 9
+core/host/src/local_relay.rs
+  s_70929aaac1fb17::t_a9f67aea881cb8 721
+clients/gui/packages/workbench/node/diagnostics.cjs
+  s_70929aaac1fb17::t_fdd92b97ba4e48 121
+README.md
+  s_70929aaac1fb17::t_9f185a19a7650e 54
+services/remote-relay/README.md
+  s_70929aaac1fb17::t_01a8e234c3efb9 9,28,34
+docs/api/desktop.en.md
+  s_70929aaac1fb17::t_7d635fa06a4cf5 316
+services/remote-relay/deploy/README.en.md
+  s_70929aaac1fb17::t_b675780606bd08 5,83,89
+.github/workflows/release.yml
+  s_70929aaac1fb17::t_f5742c22ef8b24 203
+scripts/git-hooks.py
+  s_70929aaac1fb17::t_9de8dd807c725b 178
+clients/gui/packages/browser-automation/src/modeBDesktop.ts
+  s_70929aaac1fb17::t_ead2e0035e74f2 2
+clients/gui/packages/workbench/client/desktop-contract/library-media.ts
+  s_70929aaac1fb17::t_4eb3f0c58a205c 253
+docs/design/remote-control.md
+  s_70929aaac1fb17::t_626d82d962ef9a 35,37
+docs/design/architecture.en.md
+  s_70929aaac1fb17::t_3c92d6074036f2 226
+scripts/permission-modes-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 12
+services/remote-relay/src/config.mjs
+  s_70929aaac1fb17::t_34527876e10c8e 85
+clients/gui/scripts/gui-toolhost-connection-smoke.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 10
+clients/gui/scripts/relay-package.test.cjs
+  s_70929aaac1fb17::t_5f0c8cb284ce76 53,101-104,118
+docs/README.en.md
+  s_70929aaac1fb17::t_643e4340e14d64 17
+clients/gui/renderer/src/resilience/rendererErrorBuffer.ts
+  s_70929aaac1fb17::t_f5903122b15d6f 102
+scripts/model-live-scenarios.mjs
+  s_70929aaac1fb17::t_0377e5383ca3f8 10
+scripts/core-ws-client.mjs
+  s_70929aaac1fb17::t_963d34805ed553 8,116
+clients/gui/knip.json
+  s_70929aaac1fb17::t_1524b91b02f6b4 30-31
+clients/gui/scripts/bundle-budget.test.mjs
+  s_70929aaac1fb17::t_1532d281078779 50,92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7f21b947f9496310c5cd0437a21c2a0dc52729c1",
+  "prompts": {},
+  "sessions": {
+    "s_70929aaac1fb17": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c28825a3-d3f4-463f-abc0-9bd338d492bc",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_01a8e234c3efb9": 1,
+    "t_0377e5383ca3f8": 1,
+    "t_03d96ab0e16e2a": 1,
+    "t_0a0a20b7429e27": 1,
+    "t_0e3e1d8ecf553f": 1,
+    "t_1524b91b02f6b4": 1,
+    "t_1532d281078779": 1,
+    "t_27928e6710c738": 1,
+    "t_2a6c0e880508b9": 1,
+    "t_34527876e10c8e": 1,
+    "t_35e2ee2a39cea6": 1,
+    "t_37c1ebe01a059c": 1,
+    "t_3c92d6074036f2": 1,
+    "t_3ed7037cd7ffd2": 1,
+    "t_43aa78b747ce90": 1,
+    "t_43eb0e56f644f1": 1,
+    "t_46e4bca4583b57": 1,
+    "t_4a0927824c5f4a": 1,
+    "t_4cbdc6c39f980b": 1,
+    "t_4eb3f0c58a205c": 1,
+    "t_4f1630ea9ee2d5": 1,
+    "t_52da011082632d": 1,
+    "t_568ba7257f1ea8": 1,
+    "t_57203539444d66": 1,
+    "t_5b27f7217879b9": 1,
+    "t_5cb1e0be7007a3": 1,
+    "t_5f0c8cb284ce76": 1,
+    "t_605ab5c667e039": 1,
+    "t_62309a78563759": 1,
+    "t_626d82d962ef9a": 1,
+    "t_643e4340e14d64": 1,
+    "t_6c05520c38561a": 1,
+    "t_70729922b1f289": 1,
+    "t_7168ce7fc84372": 1,
+    "t_72337c07657616": 1,
+    "t_78b17edbfd7d77": 1,
+    "t_7d635fa06a4cf5": 1,
+    "t_7eda517dc1e08b": 1,
+    "t_84f2d6155209af": 1,
+    "t_8a7f2a978d1c3c": 1,
+    "t_8d448477aa89ea": 1,
+    "t_919c374051d259": 1,
+    "t_91edf846d9664d": 1,
+    "t_963d34805ed553": 1,
+    "t_973b494db74134": 1,
+    "t_9de8dd807c725b": 1,
+    "t_9f185a19a7650e": 1,
+    "t_9f3025344d9d3e": 1,
+    "t_a002d361e354d6": 1,
+    "t_a9ad84e95459dd": 1,
+    "t_a9f67aea881cb8": 1,
+    "t_b54300c80cb8ca": 1,
+    "t_b675780606bd08": 1,
+    "t_b73edf30aff784": 1,
+    "t_bbe262dae9bad5": 1,
+    "t_bc4b9333a12cf9": 1,
+    "t_d787ae56c53f4c": 1,
+    "t_ddbd9ec3b8bbe1": 1,
+    "t_e4e44d9ec80e9a": 1,
+    "t_e5cb8cd5c9d7cf": 1,
+    "t_ead2e0035e74f2": 1,
+    "t_edfb0cb8867424": 1,
+    "t_ef39a796d62738": 1,
+    "t_f206567885f379": 1,
+    "t_f344ee1f55c4a7": 1,
+    "t_f5742c22ef8b24": 1,
+    "t_f5903122b15d6f": 1,
+    "t_fdd92b97ba4e48": 1
+  }
+}

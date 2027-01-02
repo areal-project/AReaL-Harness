@@ -1,0 +1,28 @@
+.github/workflows/ci.yml
+  s_d4919f156485dc::t_023f0341c5a7b5 973-979
+scripts/verify-domain-contract.mjs
+  s_d4919f156485dc::t_a4f27f3ead8714 1417
+scripts/tests/test_classify_fast_lane.py
+  s_d4919f156485dc::t_36aad3f2cb98f0 388-408,460-470,572-580
+  s_d4919f156485dc::t_650854e0a6479b 581
+scripts/tests/test_verify_domain_contract.mjs
+  s_d4919f156485dc::t_3f60e71daeb7e9 5,52-56,151,657-662,664-665,1045,1190-1198,1202
+scripts/classify-fast-lane.py
+  s_d4919f156485dc::t_90b8ab4c0e8a60 533,575-578,619-620,646-693,701-757,801,990-1024,1029-1031,1033-1036
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "831dcb65d0726811282ac9091b89ff0e3774ee8f",
+  "prompts": {},
+  "sessions": {
+    "s_d4919f156485dc": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "de5eb50c-f18d-4247-8b82-aeb1c3402ad9",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

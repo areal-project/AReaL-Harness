@@ -1,0 +1,76 @@
+clients/gui/renderer/src/host-services.ts
+  s_66ca0edc5bb25d::t_8586f3515dc2c6 1707-1708
+  s_66ca0edc5bb25d::t_1dce2e627329f0 1659,1679-1706,1709-1712,1726-1742
+clients/gui/renderer/src/host-services.test.ts
+  s_66ca0edc5bb25d::t_9589e410fc5e10 3791-3815
+  s_66ca0edc5bb25d::t_cb2d6fa6c9bfc5 3725
+  s_66ca0edc5bb25d::t_20e2dbe695af41 3756,3816-3828
+clients/gui/scripts/send-admission-smoke.mjs
+  s_66ca0edc5bb25d::t_154f1524cc755e 305,309,324-329,424,426-427,437,443,625,628,637,656,663,673-674,676,679,687,694,697,755-756,758
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_66ca0edc5bb25d::t_21cc1ae5b416c9 470-474,479-487,503-510,514-524,531-532,548,557,564,567,1548-1549,1559-1560,1562-1574,1580,1596,1614-1615,1619,1622,1629-1630,1632-1633,1635,1638,1640-1645,1689,1691,1693-1696,1702,1713-1714,1723-1726,2108,2111,2154,2166,2171-2172,2177-2179,2187-2188,2190-2196,2198-2210,2212-2225,2228-2230,2239,2241-2246,2248-2269,2271,2279-2282,2326,2338-2339,2350,2355
+  s_66ca0edc5bb25d::t_6ed8c76ff08547 549-556,1535
+  s_66ca0edc5bb25d::t_61ca9aa48d8ab0 2184-2186,2235-2237,2315
+clients/gui/packages/workbench/client/desktop-contract/types/conversation.ts
+  s_66ca0edc5bb25d::t_3b58d8ee7d4bb1 79-99,108,298-306
+clients/gui/renderer/src/design-system/SendContinuityFixture.tsx
+  s_66ca0edc5bb25d::t_f8028055c0c4ca 137-155,170
+clients/gui/renderer/src/draftCreationValidation.test.tsx
+  s_66ca0edc5bb25d::t_4b8f1132b36108 160,172-174,223,227
+clients/gui/scripts/composer-smoothness-bench.mjs
+  s_66ca0edc5bb25d::t_6e5723e57969b0 409,549-552,562-568
+clients/gui/renderer/src/DraftComposer.tsx
+  s_66ca0edc5bb25d::t_c1eb6c4aad6332 1038-1040
+  s_66ca0edc5bb25d::t_a0edbf30f71244 833,1029-1032,1056,1058,1063,1226
+  s_66ca0edc5bb25d::t_0ec3449444d72d 1062
+  s_66ca0edc5bb25d::t_d211b346bfe6dc 124,129,185-186,267,271,279-292,317-349,352,392,400,431,454-459,477,769-776,782,787,807-808,853-859,882-885,888-899,902,907,982-998,1028,1037,1041-1048,1054,1061,1064,1099,1149,1297-1300
+clients/gui/renderer/test-fixtures/composer-transitions.ts
+  s_66ca0edc5bb25d::t_35dc0e7c7b1419 654-666,668
+clients/gui/renderer/src/draft-composer/creationRequest.test.ts
+  s_66ca0edc5bb25d::t_cc063a44d08b13 68-96
+clients/gui/packages/workbench/client/desktop-contract/conversation.ts
+  s_66ca0edc5bb25d::t_2df202fa4a7709 146-191,337-338,611-617
+clients/gui/scripts/support/composer-pointer.mjs
+  s_66ca0edc5bb25d::t_dea2c539aa7246 269,323,345,350
+clients/gui/renderer/src/draft-composer/creationRequest.ts
+  s_66ca0edc5bb25d::t_2168145d3b86aa 92,114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "92b123b49192ce4d21d2a5fa613aa205a6563db7",
+  "prompts": {},
+  "sessions": {
+    "s_66ca0edc5bb25d": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "99ea1dcd-deee-4570-ae45-3e9c8081664c",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_154f1524cc755e": 1,
+    "t_1dce2e627329f0": 1,
+    "t_20e2dbe695af41": 1,
+    "t_2168145d3b86aa": 1,
+    "t_21cc1ae5b416c9": 1,
+    "t_2df202fa4a7709": 1,
+    "t_35dc0e7c7b1419": 1,
+    "t_3b58d8ee7d4bb1": 1,
+    "t_4b8f1132b36108": 1,
+    "t_61ca9aa48d8ab0": 1,
+    "t_6e5723e57969b0": 1,
+    "t_6ed8c76ff08547": 1,
+    "t_8586f3515dc2c6": 1,
+    "t_9589e410fc5e10": 1,
+    "t_a0edbf30f71244": 1,
+    "t_c1eb6c4aad6332": 1,
+    "t_cb2d6fa6c9bfc5": 1,
+    "t_cc063a44d08b13": 1,
+    "t_d211b346bfe6dc": 1,
+    "t_dea2c539aa7246": 1,
+    "t_f8028055c0c4ca": 1
+  }
+}

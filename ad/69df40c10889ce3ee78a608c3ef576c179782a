@@ -1,0 +1,42 @@
+docs/development/execution-handoff-acceptance.en.md
+  s_3c65d7e52c635a::t_197b1ea79fce9e 50,56,62
+docs/development/execution-handoff-acceptance.md
+  s_3c65d7e52c635a::t_197b1ea79fce9e 50,56,62
+services/execution-handoff/link.py
+  s_3c65d7e52c635a::t_b987dc0f4c522c 12,193-227,232,234
+docs/guides/managed-execution.en.md
+  s_3c65d7e52c635a::t_197b1ea79fce9e 16-17
+docs/guides/managed-execution.md
+  s_3c65d7e52c635a::t_197b1ea79fce9e 16-17
+clients/gui/renderer/src/i18n/messages/handoff.ts
+  s_3c65d7e52c635a::t_c1e92a0f4da12f 20-21
+core/host/src/execution_handoff_tests.rs
+  s_3c65d7e52c635a::t_2e137749e8a0dc 11-22,24-27,29-43,221,260,265-266,295
+  s_3c65d7e52c635a::t_1c9f0ece79fdcf 45-49
+core/host/src/workbench_route_tests.rs
+  s_3c65d7e52c635a::t_1c9f0ece79fdcf 2888
+  s_3c65d7e52c635a::t_0bf7cd8efbfd90 2835-2843,2855-2856,2865,2876-2879,2883,2885-2887,2889
+core/host/src/execution_handoff.rs
+  s_3c65d7e52c635a::t_24ae7be753869a 68,86
+  s_3c65d7e52c635a::t_25cd92391f652c 61-67,69-80,85,87-89
+services/execution-handoff/tests/test_managed_link.py
+  s_3c65d7e52c635a::t_e17696f07acfd3 4,10,101-104,124-168,312,324-327
+services/execution-handoff/provision.py
+  s_3c65d7e52c635a::t_b987dc0f4c522c 14,56,212
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "ad69df40c10889ce3ee78a608c3ef576c179782a",
+  "prompts": {},
+  "sessions": {
+    "s_3c65d7e52c635a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210d8-fa65-7550-a4b2-60912747932f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

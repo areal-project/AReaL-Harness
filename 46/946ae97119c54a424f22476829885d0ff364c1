@@ -1,0 +1,32 @@
+clients/cli/src/run.rs
+  h_247f0d3940ae9c 83-132,144-176,686-688,690,694-695,738
+clients/cli/src/run_tests.rs
+  h_247f0d3940ae9c 553-597
+core/engine/src/context.rs
+  h_247f0d3940ae9c 837-838
+core/engine/src/desktop/state.rs
+  h_247f0d3940ae9c 1204,1212,1219-1256,1258-1285,1487-1488,1490-1493,1508
+core/engine/src/lib.rs
+  h_247f0d3940ae9c 269-271
+core/engine/src/tools/conversation_context.rs
+  h_247f0d3940ae9c 67-91
+core/engine/src/turns.rs
+  h_247f0d3940ae9c 331-337,339-340
+core/engine/tests/fixtures/model-input-budget.json
+  h_247f0d3940ae9c 5,78
+core/engine/tests/model_input_budget.rs
+  h_247f0d3940ae9c 212-215,223,271-578
+core/engine/tests/skill_loading.rs
+  h_247f0d3940ae9c 722-726
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "46946ae97119c54a424f22476829885d0ff364c1",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

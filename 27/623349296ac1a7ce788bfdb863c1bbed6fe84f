@@ -1,0 +1,19 @@
+realtime/tests/transport.rs
+  s_da520d041b19e7::t_9e11f0fb5a73fe 42,46-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "27623349296ac1a7ce788bfdb863c1bbed6fe84f",
+  "prompts": {},
+  "sessions": {
+    "s_da520d041b19e7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ae1b-b325-7d90-9710-e91e14439880",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

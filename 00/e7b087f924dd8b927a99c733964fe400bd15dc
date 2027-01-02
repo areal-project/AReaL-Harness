@@ -1,0 +1,22 @@
+core/host/src/domains_integration_tests.rs
+  s_68a0df9be62811::t_530546dd032c3f 611
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "00e7b087f924dd8b927a99c733964fe400bd15dc",
+  "prompts": {},
+  "sessions": {
+    "s_68a0df9be62811": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c6df-cc72-7712-90b0-9ba6f34ce104",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_530546dd032c3f": 2
+  }
+}

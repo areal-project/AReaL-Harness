@@ -1,0 +1,92 @@
+clients/nsh/features/tasks/ScheduleWarningsNotice.tsx
+  s_89bb86090cc130::t_eb268804a6eeed 1-93
+clients/nsh/features/tasks/ScheduleRunHistory.tsx
+  s_89bb86090cc130::t_a9b94ae4ab85ad 1-160,162-230
+  s_89bb86090cc130::t_7ac84a4938ad19 161
+clients/nsh/features/chat/ChatFeature.tsx
+  s_89bb86090cc130::t_aedf178bb19162 180-183
+clients/nsh/features/chat/ScheduledTriggerNotice.tsx
+  s_89bb86090cc130::t_20ecafbf0d5f61 1-236
+clients/nsh/features/tasks/index.ts
+  s_89bb86090cc130::t_994601f693d584 3-49
+clients/nsh/features/tasks/schedulesCopy.ts
+  s_89bb86090cc130::t_b87089ac3b07c5 1-612
+clients/nsh/features/tasks/ScheduledTasksWorkspace.tsx
+  s_89bb86090cc130::t_d529c0b4676b67 1-153,158-185,187-317,323-509
+  s_89bb86090cc130::t_7eddf53f960789 320-321
+  s_89bb86090cc130::t_bf766d168be0ee 154-157,186,318-319,322
+clients/nsh/features/chat/Transcript.tsx
+  s_89bb86090cc130::t_f1527613e7356e 2,104-109,1483-1502,1781-1787,1790-1795
+clients/nsh/features/tasks/ScheduleListPane.tsx
+  s_89bb86090cc130::t_793b88a6894621 1-519,521-652
+  s_89bb86090cc130::t_62b1ca253e31b4 520
+clients/nsh/features/tasks/schedulesStore.ts
+  s_89bb86090cc130::t_5c73950338a61d 1-483
+clients/nsh/features/tasks/ScheduleInspectorPane.tsx
+  s_89bb86090cc130::t_1badf1e68f7312 1-524
+clients/nsh/features/tasks/ScheduledTaskModal.tsx
+  s_89bb86090cc130::t_73a769185768be 1-531
+clients/nsh/tests/visual/ProdTasksEmptyApp.tsx
+  s_89bb86090cc130::t_a25c549a6795f7 1-4,6-27
+clients/nsh/tests/ParityLoop2.test.tsx
+  s_89bb86090cc130::t_1c477dd3452e36 170,172
+clients/nsh/verification/L1Paused.tsx
+  s_89bb86090cc130::t_422431d8e40e11 3,9-23
+clients/client-ts/src/schedules/normalize.ts
+  s_89bb86090cc130::t_afb5bb599be2c4 56,59-60
+clients/nsh/app-shell/AppShell.tsx
+  s_89bb86090cc130::t_a39491067c20be 138,3248
+clients/nsh/tests/NativeSettingsTasksProbe.tsx
+  s_89bb86090cc130::t_6cd76d3d8bc617 5-6,10,31-136,306-318,326-372,933,947,962,965,978,994-1000,1002-1009,1026-1027
+clients/nsh/features/tasks/hostSchedules.ts
+  s_89bb86090cc130::t_0bce234540af51 2-5,21-45,48-53,66,96-99,107-111,120-121,138,148-152
+clients/nsh/features/chat/types.ts
+  s_89bb86090cc130::t_d88f3f7526f37b 331
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_89bb86090cc130::t_c5e6bf8c9a96e2 898,902-904,914,923-927,930,942-945,947,964,966-968
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ad79f77d29ac8f68af0b28f430ebbd9713c2307a",
+  "prompts": {},
+  "sessions": {
+    "s_89bb86090cc130": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "7fc48528-97f1-426b-9405-1cbe11ea1d29",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0bce234540af51": 1,
+    "t_141408cbb57c6d": 1,
+    "t_1badf1e68f7312": 1,
+    "t_1c477dd3452e36": 1,
+    "t_20ecafbf0d5f61": 1,
+    "t_422431d8e40e11": 1,
+    "t_5c73950338a61d": 1,
+    "t_62b1ca253e31b4": 1,
+    "t_6cd76d3d8bc617": 1,
+    "t_73a769185768be": 1,
+    "t_793b88a6894621": 1,
+    "t_7ac84a4938ad19": 1,
+    "t_7eddf53f960789": 1,
+    "t_994601f693d584": 1,
+    "t_a25c549a6795f7": 1,
+    "t_a39491067c20be": 1,
+    "t_a9b94ae4ab85ad": 1,
+    "t_aedf178bb19162": 1,
+    "t_afb5bb599be2c4": 1,
+    "t_b87089ac3b07c5": 1,
+    "t_bc21f0f346ab49": 1,
+    "t_bf766d168be0ee": 1,
+    "t_c5e6bf8c9a96e2": 1,
+    "t_d529c0b4676b67": 1,
+    "t_d88f3f7526f37b": 1,
+    "t_eb268804a6eeed": 1,
+    "t_f1527613e7356e": 1
+  }
+}

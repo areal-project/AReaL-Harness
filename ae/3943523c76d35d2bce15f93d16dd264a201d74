@@ -1,0 +1,43 @@
+clients/nsh/features/chat/UserBubble.tsx
+  s_b93dcf46b52c3b::t_a1262d0f021391 7,11-13,21-23
+clients/nsh/features/chat/Transcript.tsx
+  s_b93dcf46b52c3b::t_51e3ccb65c5406 1718-1720,1992
+  s_b93dcf46b52c3b::t_a1262d0f021391 1694,1954,1983
+clients/nsh/tests/Stage2VisualContracts.test.tsx
+  s_b93dcf46b52c3b::t_1c8bdc6983e0ae 213,221-226
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_b93dcf46b52c3b::t_a1262d0f021391 120
+clients/nsh/features/chat/rows.ts
+  s_b93dcf46b52c3b::t_a1262d0f021391 265-266,275-276,278-285,293,306,337
+clients/nsh/tests/DogfoodUiPolish.test.tsx
+  s_b93dcf46b52c3b::t_1c8bdc6983e0ae 26-28,30,32-36
+  s_b93dcf46b52c3b::t_aa1c028c518561 29,31
+clients/nsh/features/chat/TurnUsagePopover.tsx
+  s_b93dcf46b52c3b::t_a1262d0f021391 106
+clients/nsh/tests/ChatReading.test.tsx
+  s_b93dcf46b52c3b::t_1c8bdc6983e0ae 34-49
+clients/nsh/tests/DogfoodUiPolishProbe.tsx
+  s_b93dcf46b52c3b::t_1c8bdc6983e0ae 62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ae3943523c76d35d2bce15f93d16dd264a201d74",
+  "prompts": {},
+  "sessions": {
+    "s_b93dcf46b52c3b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d47e-c80d-7fc1-82de-93fa30d8ac32",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1c8bdc6983e0ae": 1,
+    "t_51e3ccb65c5406": 1,
+    "t_a1262d0f021391": 1,
+    "t_aa1c028c518561": 1
+  }
+}

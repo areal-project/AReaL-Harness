@@ -1,0 +1,79 @@
+clients/nsh/shared/i18n.ts
+  s_cb62594593b47b::t_125d83efb84c6f 15-31
+  s_cb62594593b47b::t_5958f0ebcfee0f 32,1971
+clients/client-ts/src/swarm/graph.ts
+  s_cb62594593b47b::t_4526e2c516913a 1-115,118-119,121-130,133-152
+  s_cb62594593b47b::t_2ce12a174b7b55 116-117,120,131-132
+clients/nsh/app-shell/AppShell.tsx
+  s_cb62594593b47b::t_7844d8ed225bf6 3932
+  s_cb62594593b47b::t_26042abdbd051d 3183,3835,3856,3867
+clients/nsh/tests/Swarm.test.tsx
+  s_cb62594593b47b::t_5958f0ebcfee0f 13-15,257-268
+  s_cb62594593b47b::t_7844d8ed225bf6 232,242-255,284-292
+  s_cb62594593b47b::t_d634f89ba0419e 214-231,233-241,256,269-283,293-311
+clients/nsh/features/chat/composer/draft.ts
+  s_cb62594593b47b::t_26042abdbd051d 1-2,33,296,729-733,751-758,761,801-811
+clients/nsh/features/swarm/desktop.ts
+  s_cb62594593b47b::t_26042abdbd051d 74,76-77,80,111,127-134,137-140,142,144-148,151-154,213-214
+  s_cb62594593b47b::t_7844d8ed225bf6 141,149-150
+  s_cb62594593b47b::t_5958f0ebcfee0f 135-136,143
+clients/nsh/features/chat/composer/suggestions.ts
+  s_cb62594593b47b::t_26042abdbd051d 18,48,54,60,64,103-104
+clients/nsh/features/chat/RichComposer.tsx
+  s_cb62594593b47b::t_7844d8ed225bf6 24,113-114
+clients/nsh/features/chat/ComposerControls.tsx
+  s_cb62594593b47b::t_26042abdbd051d 35,1109-1110,1133,1135,1142
+clients/client-ts/src/swarm/graph.test.ts
+  s_cb62594593b47b::t_2ce12a174b7b55 1-91
+clients/nsh/features/chat/composer/catalog.ts
+  s_cb62594593b47b::t_26042abdbd051d 262-266,272,275,277,326,352
+clients/nsh/features/chat/ComposerTriggerMenu.tsx
+  s_cb62594593b47b::t_26042abdbd051d 15,49,258
+clients/nsh/features/chat/ChatFeature.tsx
+  s_cb62594593b47b::t_7844d8ed225bf6 41,152,1246,1831-1833,1839-1850,1859,1870,1875,3297-3298
+  s_cb62594593b47b::t_26042abdbd051d 88,1243-1245,1247-1249,1251,1645,1851-1858,1860-1869,1871-1874,1876-1890,2868-2869
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_cb62594593b47b::t_26042abdbd051d 5,53,84,95,266,446-449,488-489,575-576,585
+  s_cb62594593b47b::t_7844d8ed225bf6 1274-1275
+clients/nsh/tests/visual/SwarmApp.tsx
+  s_cb62594593b47b::t_5958f0ebcfee0f 85-86
+  s_cb62594593b47b::t_c61e34c221e577 4,7,83-84,87-92,95-105,145,148,150,152-154,156-160,162-165,177-178,180,198,215-216,218-222
+  s_cb62594593b47b::t_7844d8ed225bf6 94,146-147,151,161,168
+  s_cb62594593b47b::t_16fcd03719bd54 149,217
+  s_cb62594593b47b::t_f20e3ceb251278 155,223
+clients/nsh/features/swarm/Sidecar.tsx
+  s_cb62594593b47b::t_125d83efb84c6f 9,43,72-73,78-103,261-295,353,417-419,448,452,455,734,737-738,769-770
+  s_cb62594593b47b::t_5958f0ebcfee0f 1,300,305,348,661
+clients/nsh/features/swarm/Graph.tsx
+  s_cb62594593b47b::t_33f784683d9841 1,3-41,43-70,78-119
+  s_cb62594593b47b::t_5958f0ebcfee0f 2,42,71-77
+clients/nsh/tests/visual/SwarmVisual.test.tsx
+  s_cb62594593b47b::t_be4c3fda519250 75-104
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "96556f8f83badd508ee1143b517e80e0487c011b",
+  "prompts": {},
+  "sessions": {
+    "s_cb62594593b47b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c76f-45d1-7eb2-ba9e-754477caa021",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_125d83efb84c6f": 1,
+    "t_16fcd03719bd54": 1,
+    "t_26042abdbd051d": 1,
+    "t_2ce12a174b7b55": 1,
+    "t_33f784683d9841": 1,
+    "t_4526e2c516913a": 1,
+    "t_5958f0ebcfee0f": 1,
+    "t_7844d8ed225bf6": 1,
+    "t_c61e34c221e577": 1
+  }
+}

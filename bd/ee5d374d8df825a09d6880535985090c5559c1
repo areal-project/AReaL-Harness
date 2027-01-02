@@ -1,0 +1,38 @@
+scripts/tests/test_mq_bisect_helper.py
+  s_b94c54d238b0eb::t_313733eb4b05dc 501-511
+  s_b94c54d238b0eb::t_7f2b2101b1748a 8,10-11,15,191,193-200,354-387,389-390,392-500,512-514
+  s_b94c54d238b0eb::t_bb079d478f94b7 388,391
+  s_033b611080d663::t_f2c51241309d14 515
+scripts/mq-bisect-helper.py
+  s_b94c54d238b0eb::t_3d258c971fab1e 21,27,453-461,463,466,471-513,534-541,582-608,623-658,660-663,665,679-685,687-709,881-882
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "bdee5d374d8df825a09d6880535985090c5559c1",
+  "prompts": {},
+  "sessions": {
+    "s_033b611080d663": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "97c7d20e-8295-426e-9ca7-62b547d15048",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_b94c54d238b0eb": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "db71bb5d-cbd0-4ce1-9c77-fd33ec6879e3",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_313733eb4b05dc": 1,
+    "t_3d258c971fab1e": 1,
+    "t_7f2b2101b1748a": 1,
+    "t_bb079d478f94b7": 1
+  }
+}

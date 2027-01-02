@@ -1,0 +1,84 @@
+docs/guides/clients.md
+  s_71e6f1453dbcd8::t_e133b766da365b 60-61,63
+core/config/src/lib.rs
+  s_71e6f1453dbcd8::t_a369deb0023f20 17-18
+core/local-service/src/lib.rs
+  s_71e6f1453dbcd8::t_a369deb0023f20 25-28,36-39,41-42,46
+  s_71e6f1453dbcd8::t_5bb501fec9a750 45
+core/host/src/updates_recovery_tests.rs
+  s_71e6f1453dbcd8::t_0eb02a72d02396 205-216,218-224,226-294
+  s_71e6f1453dbcd8::t_e074c708d5f544 103,129,145,217,225
+core/config/src/resolve.rs
+  s_71e6f1453dbcd8::t_a369deb0023f20 1548-1553
+core/host/src/lifecycle/tests.rs
+  s_71e6f1453dbcd8::t_2e42f0adbd0765 367-369
+  s_71e6f1453dbcd8::t_03b2bdd4927c56 426-446,448-451
+  s_71e6f1453dbcd8::t_f9308cb9d48dc6 87-90,92-96,98-99,177,179,266-268,274
+  s_71e6f1453dbcd8::t_404d27e60bc560 97,342-366,370-425,447,452-457
+docs/design/backend-lifecycle.md
+  s_71e6f1453dbcd8::t_e133b766da365b 47
+core/host/src/lifecycle/mod.rs
+  s_71e6f1453dbcd8::t_f9308cb9d48dc6 62,65,86-92,100-107,136-162,168,198-205,209,230,239-251,297-299,406-409
+  s_71e6f1453dbcd8::t_1f9ba9b5097daf 218,711
+core/host/src/service_run.rs
+  s_71e6f1453dbcd8::t_34546d35fc2766 479-496,499,504-506,508,510-511,516-517,519-526,528-530,532-537
+  s_71e6f1453dbcd8::t_2d0299b930d709 93,106,157-162,177-178,201,204-225,255-283,285-287,373,497-498,500-503,509,512-515,518
+  s_71e6f1453dbcd8::t_365d83bd857093 284,507,527,531
+core/host/src/client.rs
+  s_71e6f1453dbcd8::t_2d0299b930d709 137
+docs/api/host.en.md
+  s_71e6f1453dbcd8::t_e133b766da365b 538-541,554,560
+core/host/src/lifecycle/anchor.rs
+  s_71e6f1453dbcd8::t_f9308cb9d48dc6 210-219,227,232,242
+core/host/src/server.rs
+  s_71e6f1453dbcd8::t_36789600d69503 4738
+  s_71e6f1453dbcd8::t_2d0299b930d709 651-653,655-670,697-701,703
+  s_71e6f1453dbcd8::t_dbb0af0b17053e 654,702
+core/host/src/updates.rs
+  s_71e6f1453dbcd8::t_36789600d69503 126-128,130,135-145,148,154-175,177-179,181-186,190-196,233-254,453-455,462-466,481-487,528,917,922,930,938,1288-1289,1293-1297,1587,1607,1611
+  s_71e6f1453dbcd8::t_1f9ba9b5097daf 187-189,518-520,529-535,924,1017,1290-1292,1410-1417,1469-1472,1486
+  s_71e6f1453dbcd8::t_0e5245d0520ef9 1567-1586,1588-1606,1608-1610,1612
+clients/cli/tests/host_lifecycle.rs
+  s_71e6f1453dbcd8::t_03b2bdd4927c56 17,39-45,263-384,388,410,415-416,418-422,427,430
+  s_71e6f1453dbcd8::t_38120907806db2 385-387,389-409,411-414,417,423-426,428-429
+clients/cli/src/host.rs
+  s_71e6f1453dbcd8::t_a369deb0023f20 1,108-112,290
+docs/api/host.md
+  s_71e6f1453dbcd8::t_e133b766da365b 538-541,554,560
+docs/guides/clients.en.md
+  s_71e6f1453dbcd8::t_e133b766da365b 60-61,63
+docs/design/backend-lifecycle.en.md
+  s_71e6f1453dbcd8::t_e133b766da365b 47
+clients/cli/src/host/paths.rs
+  s_71e6f1453dbcd8::t_33604b4e388486 1-147
+core/host/src/publication.rs
+  s_71e6f1453dbcd8::t_066db1aaf3d826 287
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9afde6d74c3fab99eff7964c548a469d49b11f9c",
+  "prompts": {},
+  "sessions": {
+    "s_71e6f1453dbcd8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ac8f-83da-7981-a222-ae4b4ad2d508",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03b2bdd4927c56": 1,
+    "t_0eb02a72d02396": 1,
+    "t_1f9ba9b5097daf": 1,
+    "t_2d0299b930d709": 1,
+    "t_2e42f0adbd0765": 1,
+    "t_34546d35fc2766": 1,
+    "t_36789600d69503": 1,
+    "t_a369deb0023f20": 1,
+    "t_e133b766da365b": 1,
+    "t_f9308cb9d48dc6": 1
+  }
+}

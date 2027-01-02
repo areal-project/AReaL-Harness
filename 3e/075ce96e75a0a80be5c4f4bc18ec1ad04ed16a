@@ -1,0 +1,68 @@
+docs/api/local-service.md
+  s_6b525baa420ca6::t_ac6e292957ff17 79
+clients/gui/renderer/src/ScheduledTasks.tsx
+  s_6b525baa420ca6::t_80707029e45e48 85-88,175-194,248-252,293-309
+core/engine/tests/task_ledger.rs
+  s_6b525baa420ca6::t_91296364307bfb 1041-1084,1091-1103
+  s_6b525baa420ca6::t_b99e2015eeeff1 1104
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_6b525baa420ca6::t_80707029e45e48 123-136
+core/host/src/idle.rs
+  s_6b525baa420ca6::t_fe0237fa0b7d4e 326,580-587,589-592,610-613,616-617,626-630
+  s_6b525baa420ca6::t_2e360848dc3611 588,593-609,614-615,618-625,631-632
+docs/api/local-service.en.md
+  s_6b525baa420ca6::t_ac6e292957ff17 79
+core/host/src/task_catalog.rs
+  s_6b525baa420ca6::t_fe0237fa0b7d4e 268,922,926,936
+  s_6b525baa420ca6::t_91296364307bfb 1522,1533-1555,1557-1558
+  s_6b525baa420ca6::t_fbf8bb9aac1cbc 1559-1564
+clients/gui/renderer/src/scheduleText.ts
+  s_6b525baa420ca6::t_80707029e45e48 154-155
+clients/gui/renderer/src/task-center/RunHistory.tsx
+  s_6b525baa420ca6::t_80707029e45e48 75,99
+clients/gui/renderer/src/task-center/useTaskDetails.ts
+  s_6b525baa420ca6::t_80707029e45e48 49,87-88,107,274,306-309
+clients/gui/renderer/src/ScheduledTaskConversation.tsx
+  s_6b525baa420ca6::t_80707029e45e48 125-127
+  s_6b525baa420ca6::t_b443197e6041b2 6-10
+core/local-service/src/catalog.rs
+  s_6b525baa420ca6::t_fe0237fa0b7d4e 15-16,34-35,51
+core/host/src/schedules.rs
+  s_6b525baa420ca6::t_fe0237fa0b7d4e 2,391-393,400-401,403,408,411-420,432-433,436,438,449,575,582-585,592,601,603,607,609-611,615,618,621,628-629,640,643,647,881
+clients/gui/renderer/src/ScheduledTaskEditDialog.test.tsx
+  s_6b525baa420ca6::t_965ec7b2320849 72,85-90
+clients/gui/renderer/src/ScheduledTaskEditDialog.tsx
+  s_6b525baa420ca6::t_1184732256d704 503-507,510,521
+clients/gui/renderer/src/ScheduledTasks.test.tsx
+  s_6b525baa420ca6::t_d0273645a39127 300-349
+clients/gui/renderer/src/TaskCenter.test.tsx
+  s_6b525baa420ca6::t_90b06665718d3f 239-316
+clients/gui/renderer/test-fixtures/scheduled-workspace.tsx
+  s_6b525baa420ca6::t_34432274190d1e 73-76
+clients/gui/scripts/scheduled-workspace-ui-smoke.mjs
+  s_6b525baa420ca6::t_3c82e41f7023e4 123-149
+core/engine/src/task_mode/ledger.rs
+  s_6b525baa420ca6::t_6960d4e39a65e6 461-462,470-475
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "3e075ce96e75a0a80be5c4f4bc18ec1ad04ed16a",
+  "prompts": {},
+  "sessions": {
+    "s_6b525baa420ca6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab58-489e-71d1-bcc2-302d69cf2b23",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_80707029e45e48": 1,
+    "t_91296364307bfb": 1,
+    "t_ac6e292957ff17": 1,
+    "t_fe0237fa0b7d4e": 1
+  }
+}

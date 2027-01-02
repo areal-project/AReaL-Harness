@@ -1,0 +1,44 @@
+clients/gui/packages/browser-data/src/chromeCookieManager.ts
+  s_09a4ad9b36a38a::t_28577df1322cbb 2
+clients/gui/vite.config.mts
+  s_09a4ad9b36a38a::t_fd80b9ddedccdc 216
+clients/gui/renderer/src/turnVisibility.ts
+  s_09a4ad9b36a38a::t_98ed1cf6f18400 50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "838823572f36464105b60647e23eb09f7fff9752",
+  "prompts": {},
+  "sessions": {
+    "s_09a4ad9b36a38a": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "37bfd103-db41-46a1-8b6f-48263b3eb59b",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_04fb5fdfb3640f": 1,
+    "t_06eaa0e6225f76": 1,
+    "t_28577df1322cbb": 1,
+    "t_2bf1e59931a4cc": 1,
+    "t_63aa0dd3fb41e1": 1,
+    "t_750a141ff2cded": 1,
+    "t_812401bf999960": 1,
+    "t_96bbc42819e7e6": 1,
+    "t_98ed1cf6f18400": 1,
+    "t_aa36f824af4daa": 1,
+    "t_b27689cfe87488": 1,
+    "t_b4a9967e974f4b": 1,
+    "t_d1eb54af5c7136": 1,
+    "t_d708f2a9dbfe6a": 1,
+    "t_de5e2c54728252": 1,
+    "t_ea91e008aed3cd": 1,
+    "t_eb14ddc9bca83a": 1,
+    "t_eedc2708cf0662": 1,
+    "t_fd80b9ddedccdc": 1
+  }
+}

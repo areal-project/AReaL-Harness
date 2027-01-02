@@ -1,0 +1,25 @@
+clients/nsh/features/chat/actions.ts
+  s_6e99a32688b8c9::t_5da71179ddf603 188-195
+clients/nsh/features/chat/decisions.ts
+  s_6e99a32688b8c9::t_cf4cac87ed572f 203-204,309-317,319,335-338,342
+clients/nsh/features/chat/types.ts
+  s_6e99a32688b8c9::t_edec94c1f9df77 813
+clients/nsh/tests/ChatStream.test.tsx
+  s_6e99a32688b8c9::t_5d5059645a2db2 976-1002
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "99608dc639fac55594f57c977b78dbeac26604c2",
+  "prompts": {},
+  "sessions": {
+    "s_6e99a32688b8c9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c103-e3ae-7422-9e57-5c1278893dc4",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+clients/gui/scripts/support/core-observation-core.test.mjs
+  s_df00011abde2da::t_a81256f9d04b3d 83-88
+core/app-server/src/port.rs
+  s_df00011abde2da::t_8014394ddad116 2,62,73-80,82,105
+scripts/suites/swarm.suite.mjs
+  s_df00011abde2da::t_3ef9347c74d02b 211-215
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "00f8a362e4a9dc9c5591a4d1b09176489ea491c4",
+  "prompts": {},
+  "sessions": {
+    "s_df00011abde2da": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cb44-6bba-7d62-8136-c7719372d33b",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

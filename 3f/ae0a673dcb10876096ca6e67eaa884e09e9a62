@@ -1,0 +1,22 @@
+clients/nsh/features/chat/WorktreeStarterPopover.tsx
+  s_25b1bb9c909331::t_0da802c5a61836 135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "3fae0a673dcb10876096ca6e67eaa884e09e9a62",
+  "prompts": {},
+  "sessions": {
+    "s_25b1bb9c909331": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b379-23ef-73c0-8837-dfd4a322f243",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0da802c5a61836": 1
+  }
+}

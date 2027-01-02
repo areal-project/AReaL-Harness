@@ -1,0 +1,14 @@
+scripts/local-service-smoke.mjs
+  h_247f0d3940ae9c 639-643
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3a6efbaab1bd4cbcf27e919c2e3150d984670be1",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

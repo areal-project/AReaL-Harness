@@ -1,0 +1,26 @@
+core/host/src/browser_service/runtime_store/tests.rs
+  s_55d5a550ed6635::t_3cbe2c4a4a9b9c 411-412,414-420,435-464
+  s_55d5a550ed6635::t_a3c65a9080e37b 422-428,430-434
+core/host/src/browser_service/bundled.rs
+  s_55d5a550ed6635::t_9e012ae4a5c9d1 7,10-15,17-24,28-43,50-66,99-104,294-325
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "b2d0671478c02fe3e872ece7b65e82cff2ad9720",
+  "prompts": {},
+  "sessions": {
+    "s_55d5a550ed6635": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b4cf-84b4-7b62-982e-435ad47e9473",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3cbe2c4a4a9b9c": 1,
+    "t_a3c65a9080e37b": 1
+  }
+}

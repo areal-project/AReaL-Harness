@@ -1,0 +1,26 @@
+clients/nsh/tests/ChatSettingsProbe.tsx
+  s_715ea5b39c78fe::t_0da328c8fde2ec 22-32,66,69,71,136-137
+clients/nsh/tests/ComposerUI.test.tsx
+  s_715ea5b39c78fe::t_fe649b090a6eda 397
+  s_715ea5b39c78fe::t_0da328c8fde2ec 398-409
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9b966f93f24103ec31cf49408e351c198762b0a7",
+  "prompts": {},
+  "sessions": {
+    "s_715ea5b39c78fe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c492-85ea-7343-be5c-1c0fa64f56ec",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0da328c8fde2ec": 1,
+    "t_fe649b090a6eda": 1
+  }
+}

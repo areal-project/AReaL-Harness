@@ -1,0 +1,46 @@
+clients/nsh/tests/localHostTransport.test.mjs
+  s_715ea5b39c78fe::t_a0cd813c7d745a 16
+  s_715ea5b39c78fe::t_75bf8677ed3749 32,219-222,224-252
+  s_715ea5b39c78fe::t_f55edd520acbcf 223
+  s_078c81758b1c10::t_19f1e65b7a3548 253
+clients/nsh/tests/Composer.test.ts
+  s_715ea5b39c78fe::t_649c2a79cdec80 419,421-423,993-995
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_715ea5b39c78fe::t_649c2a79cdec80 239-240
+clients/nsh/features/chat/composer/draft.ts
+  s_715ea5b39c78fe::t_e5fc3d55586486 287,526-531,537-538,559,691,693,703,713
+  s_715ea5b39c78fe::t_a7deac448d6e4d 543
+  s_715ea5b39c78fe::t_649c2a79cdec80 692,720
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "bba83e8ff04ecb4e9451f0a512a5d44ee251e233",
+  "prompts": {},
+  "sessions": {
+    "s_078c81758b1c10": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c484-4a83-7292-8038-65f14aeb3df3",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_715ea5b39c78fe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c492-85ea-7343-be5c-1c0fa64f56ec",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_649c2a79cdec80": 1,
+    "t_75bf8677ed3749": 1,
+    "t_a0cd813c7d745a": 1,
+    "t_a7deac448d6e4d": 1,
+    "t_e5fc3d55586486": 1,
+    "t_f55edd520acbcf": 1
+  }
+}

@@ -1,0 +1,48 @@
+clients/nsh/features/chat/assistantFooter.ts
+  s_b3885b06cba140::t_088fbf94293475 6,16,19
+clients/nsh/features/chat/composer/optimisticSend.ts
+  s_b3885b06cba140::t_9980c1da163e05 1-25,27-46
+  s_b3885b06cba140::t_283a8087e7d3c6 26
+clients/nsh/tests/Item402SlimP1Probe.tsx
+  s_b3885b06cba140::t_53c4b8115c7838 261-270
+  s_b3885b06cba140::t_6808c07f2cefd4 1,3-4,213-226,279
+clients/nsh/features/chat/Transcript.tsx
+  s_b3885b06cba140::t_9fb03aceaea3c0 225,483,540,838,2138-2141
+clients/nsh/tests/Item402SlimP1.test.tsx
+  s_b3885b06cba140::t_2c5350a00f7856 1,7-10,59,63-72,224,227,239-242,244-250,252-253,256-259,263-273,281,285,287,365-382,387,406-410,426-442
+clients/nsh/features/chat/TurnUsagePopover.tsx
+  s_b3885b06cba140::t_4cb2f086de8656 2,30,45-46,48-68,119,158
+clients/nsh/features/chat/ChatFeature.tsx
+  s_b3885b06cba140::t_12b45aaabb57b5 84-87,155-156,378,2231-2236,2238-2244,2246,2618-2619
+  s_b3885b06cba140::t_d2c5ba411df48e 2245
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5aaed152b57565884be224a5c1e248b3333e82e7",
+  "prompts": {},
+  "sessions": {
+    "s_b3885b06cba140": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "f379d89a-b6cb-47bb-919a-b69fab0d387e",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_088fbf94293475": 1,
+    "t_12b45aaabb57b5": 1,
+    "t_283a8087e7d3c6": 1,
+    "t_2b72dc51c8dc41": 1,
+    "t_2c5350a00f7856": 1,
+    "t_4cb2f086de8656": 1,
+    "t_53c4b8115c7838": 1,
+    "t_6808c07f2cefd4": 1,
+    "t_9402e76b05be27": 1,
+    "t_9980c1da163e05": 1,
+    "t_9fb03aceaea3c0": 1,
+    "t_d2c5ba411df48e": 1
+  }
+}

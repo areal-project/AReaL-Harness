@@ -1,0 +1,111 @@
+clients/nsh/tests/ProductionWorkbenchTabManifest.test.tsx
+  s_4dc7142f827f55::t_f53d7d845ebe2e 100-101,103-112
+  s_4dc7142f827f55::t_ce3aa4a24fad89 1-99,102,113-114
+clients/nsh/features/browser/BrowserWorkbench.tsx
+  s_4dc7142f827f55::t_7578f964f2819d 38,43,45,47,49,52,54,259,261-262,272,285,434-435,440
+clients/nsh/transports/localHostTransport.ts
+  s_4dc7142f827f55::t_76729be9fb6c1b 910
+clients/nsh/features/chat/ChatFeature.tsx
+  s_4dc7142f827f55::t_a7c54476c9349c 297,2525,2535
+  s_4dc7142f827f55::t_d8ea9645332b14 246-266
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_4dc7142f827f55::t_31942788bc8a73 71
+clients/nsh/features/registry.json
+  s_4dc7142f827f55::t_f5908cae82baaf 5
+clients/nsh/scripts/check-ui-copy.test.mjs
+  s_4dc7142f827f55::t_fd3739c695250b 75,79
+  s_4dc7142f827f55::t_19bef580c2700b 140
+  s_4dc7142f827f55::t_2076cb948e7405 76-77
+  s_4dc7142f827f55::t_5b4003e1a98be4 1-74,78,80-139,141-144
+clients/nsh/app-shell/AppShell.tsx
+  s_4dc7142f827f55::t_c14c78b434f20f 1791,2575,3748,3764
+clients/nsh/app-shell/DesktopShell.tsx
+  s_4dc7142f827f55::t_5d25d134ee49ff 4,6-10,12-97,101,106-113,119-121,145,148-154
+clients/nsh/features/chat/benchmarkFixtures.ts
+  s_4dc7142f827f55::t_2dfef153c6cac9 41
+clients/nsh/tests/ProductionWorkbenchTabManifestProbe.tsx
+  s_4dc7142f827f55::t_d13ae38e84ae7c 1-44
+clients/nsh/tests/SlotPluginRegistryProbe.tsx
+  s_4dc7142f827f55::t_1dda062846fa36 272-275,528
+clients/nsh/tests/NativeSettingsTasksProbe.tsx
+  s_4dc7142f827f55::t_5c5ff7cea601fb 285
+scripts/sync-nsh-types.py
+  s_4dc7142f827f55::t_8a874cfceda197 221-238
+clients/nsh/tests/Browser.test.tsx
+  s_4dc7142f827f55::t_76d21a2097ec87 69,79-82,88,97,121,145,152
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_4dc7142f827f55::t_860fb634fef9cf 1023
+clients/nsh/tests/Chat.test.tsx
+  s_4dc7142f827f55::t_90813542a076a6 987
+  s_4dc7142f827f55::t_d2ec834939978d 981,986,988-989,993
+  s_4dc7142f827f55::t_ea0e651c1692e1 10-11,996-1029
+  s_bcd39fcbccb3a7::t_99f4b465e45d76 1030
+clients/nsh/scripts/check-ui-copy.mjs
+  s_4dc7142f827f55::t_3577ac24a18cea 1-2,4,6-9,14-17,19-98,114,160-168,170-176,178-184,188-189,194,196-197,205,208-209,240,243,270,284-286,292-294,314-316,335,338,546,556,560,576-579,584-595,598,601,693,695,698-710,713-720,726,734,783,825,886-941
+  s_4dc7142f827f55::t_ab7ee2d08defc9 221-222,267,276,278-279
+  s_4dc7142f827f55::t_891ca5c2260272 3,5,10-13,18,99-113,115-159,169,177,185-187,190-193,195,198-204,206-207,210-220,223-239,241-242,244-266,268-269,271-275,277,280-283,287-291,295-313,317-334,336-337,339-545,547-555,557-559,561-575,580-583,596-597,599-600,602-610,624-625,644-692,694,696-697,711-712,721-725,727-733,735-782,784-824,826-885
+  s_4dc7142f827f55::t_70efe7aa7c2c5a 611-623,626-643
+clients/nsh/package.json
+  s_4dc7142f827f55::t_9d8c21f5fa4f8b 6
+clients/nsh/shared/i18n.ts
+  s_4dc7142f827f55::t_e5481ef2524b58 496,569-570,585,590,722,1696
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fe96beee46775884c7dac454d510de48f8da5b5e",
+  "prompts": {},
+  "sessions": {
+    "s_4dc7142f827f55": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "dde11c53-99bf-4f4c-b367-56fd12afbe0a",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_bcd39fcbccb3a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c968-bd57-7ab3-b512-dc4d8edfc6b2",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_17dda977d0de06": 1,
+    "t_19bef580c2700b": 1,
+    "t_1dda062846fa36": 1,
+    "t_2076cb948e7405": 1,
+    "t_2dfef153c6cac9": 1,
+    "t_31942788bc8a73": 1,
+    "t_3577ac24a18cea": 1,
+    "t_5b4003e1a98be4": 1,
+    "t_5c5ff7cea601fb": 1,
+    "t_5d25d134ee49ff": 1,
+    "t_70efe7aa7c2c5a": 1,
+    "t_7578f964f2819d": 1,
+    "t_76729be9fb6c1b": 1,
+    "t_76d21a2097ec87": 1,
+    "t_85be77841f2ca7": 1,
+    "t_860fb634fef9cf": 1,
+    "t_891ca5c2260272": 1,
+    "t_8a874cfceda197": 1,
+    "t_90813542a076a6": 1,
+    "t_9d8c21f5fa4f8b": 1,
+    "t_a7c54476c9349c": 1,
+    "t_ab7ee2d08defc9": 1,
+    "t_c14c78b434f20f": 1,
+    "t_ce3aa4a24fad89": 1,
+    "t_d13ae38e84ae7c": 1,
+    "t_d2ec834939978d": 1,
+    "t_d8ea9645332b14": 1,
+    "t_de5415aafe8c19": 1,
+    "t_e5481ef2524b58": 1,
+    "t_ea0e651c1692e1": 1,
+    "t_f53d7d845ebe2e": 1,
+    "t_f5908cae82baaf": 1,
+    "t_fd3739c695250b": 1
+  }
+}

@@ -1,0 +1,24 @@
+core/host/src/alias_isolation_tests.rs
+  s_4a1bc31431aae2::t_47c77170318bf7 50-54,166,199,430,432-433
+  s_4a1bc31431aae2::t_80984ad9768fe8 126-165,167-173
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9e4c94ba94e968243baf98134a8a09e656c06bb2",
+  "prompts": {},
+  "sessions": {
+    "s_4a1bc31431aae2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca23-af34-7e91-a0da-a3d042f4369c",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_47c77170318bf7": 2,
+    "t_80984ad9768fe8": 2
+  }
+}

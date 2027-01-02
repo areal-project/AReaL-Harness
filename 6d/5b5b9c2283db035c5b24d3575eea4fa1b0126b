@@ -1,0 +1,24 @@
+clients/gui/scripts/startup-timing-smoke.mjs
+  s_13dba5232ee144::t_7dd643b88760f6 1,471,473-474,476,703
+scripts/install-smoke.py
+  s_13dba5232ee144::t_118e3ac4c7cd71 161,171,173
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6d5b5b9c2283db035c5b24d3575eea4fa1b0126b",
+  "prompts": {},
+  "sessions": {
+    "s_13dba5232ee144": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbb8-08a8-7ed2-8f50-f4fcf17131b4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7dd643b88760f6": 2
+  }
+}

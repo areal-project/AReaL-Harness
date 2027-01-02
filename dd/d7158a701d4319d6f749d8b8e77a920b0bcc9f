@@ -1,0 +1,43 @@
+scripts/git-hooks.py
+  s_7dce47ddcd1968::t_600ff6891242c4 261-273
+scripts/pre-review.py
+  s_7dce47ddcd1968::t_600ff6891242c4 61-67,69,392-398
+core/trajectory/src/lib.rs
+  s_7dce47ddcd1968::t_a2cf6ddd93185e 200-203,212-215
+  s_7dce47ddcd1968::t_83442421d465ca 211,216,299,310
+docs/development/testing.en.md
+  s_7dce47ddcd1968::t_8e8acc7300db20 152
+scripts/tests/test_pre_review.py
+  s_7dce47ddcd1968::t_a947d5d54189c9 8,170-199
+  s_7dce47ddcd1968::t_015c61525d2252 200
+docs/development/testing.md
+  s_7dce47ddcd1968::t_8e8acc7300db20 150
+scripts/tests/test_git_hooks.py
+  s_7dce47ddcd1968::t_456a8186b5a2f9 120-155
+core/trajectory/src/tests.rs
+  s_7dce47ddcd1968::t_83442421d465ca 632,636,638-641
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ddd7158a701d4319d6f749d8b8e77a920b0bcc9f",
+  "prompts": {},
+  "sessions": {
+    "s_7dce47ddcd1968": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b1e0-a07d-78e2-a317-1804e17d3504",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_456a8186b5a2f9": 1,
+    "t_600ff6891242c4": 1,
+    "t_83442421d465ca": 1,
+    "t_8e8acc7300db20": 1,
+    "t_a2cf6ddd93185e": 1,
+    "t_a947d5d54189c9": 1
+  }
+}

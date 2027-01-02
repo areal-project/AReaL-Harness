@@ -1,0 +1,23 @@
+Cargo.lock
+  s_4a1bc31431aae2::t_d1bc05040087b0 390
+core/local-service/Cargo.toml
+  s_4a1bc31431aae2::t_9fa8029703f559 19
+core/local-service/src/inventory.rs
+  s_4a1bc31431aae2::t_b42a26318adb04 5,8-31,327,333,451-463,693-696
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e5bb5ed796e8bd7bb6673f8c1cf5438a79712f1e",
+  "prompts": {},
+  "sessions": {
+    "s_4a1bc31431aae2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca23-af34-7e91-a0da-a3d042f4369c",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

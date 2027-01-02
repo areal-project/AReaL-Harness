@@ -1,0 +1,28 @@
+clients/cli/tests/os_lifecycle.rs
+  s_13dba5232ee144::t_26e4573d192fca 25-28,30-33
+core/host/src/credential_io.rs
+  s_13dba5232ee144::t_f6eec52a73fab6 1323-1326,1332-1356,1422-1425,1441-1444,1446,1604-1607,1639-1642,1685-1688,1731-1734,1769-1772
+core/host/src/workbench_route_tests.rs
+  s_13dba5232ee144::t_bfd13cefe1bf8a 3653-3673,3792,3901,3904,3906,4069,4072,4078,4089-4090,4139-4141,4149-4151
+core/host/tests/host_boundary/signed_fixture.rs
+  s_13dba5232ee144::t_f7e0bfda154390 1-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "0c9aa7afa2f41ad8d8f8245a0a44afcca39aa7bf",
+  "prompts": {},
+  "sessions": {
+    "s_13dba5232ee144": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbb8-08a8-7ed2-8f50-f4fcf17131b4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_b50578478d1ddf": 2
+  }
+}

@@ -1,0 +1,25 @@
+clients/cli/Cargo.toml
+  s_de21b96c3a3c99::t_7edd126dae2e13 46-48
+clients/cli/tests/os_lifecycle.rs
+  s_de21b96c3a3c99::t_fe3ffae23bdd4f 2-3,98-100,105-107,186,192-208,210-213,346,352,438,443,454-455,502-504,511-513,518-520,569,603,612,637,653,664,667-677,681-693,695-709,723,728
+clients/cli/tests/integration.rs
+  s_de21b96c3a3c99::t_8566b97ea4a7b5 7-8
+Cargo.lock
+  s_de21b96c3a3c99::t_2e40150f70e87d 202
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a49d349d0b660e4bfffda3a28c3752ed4b5d93bd",
+  "prompts": {},
+  "sessions": {
+    "s_de21b96c3a3c99": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca9a-bee8-7fb0-87a8-eed872b600c5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

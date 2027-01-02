@@ -1,0 +1,24 @@
+clients/nsh/features/settings/pages/PluginsMcpWorkbench.tsx
+  s_2e01afcfca71be::t_4900324631ae7e 1650,1709
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_2e01afcfca71be::t_4900324631ae7e 2243
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "db37eed014fb5a2bcacfc9df9b2a428bedac3af0",
+  "prompts": {},
+  "sessions": {
+    "s_2e01afcfca71be": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bc80-427c-7752-8a86-78ed194c5c37",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4900324631ae7e": 2
+  }
+}

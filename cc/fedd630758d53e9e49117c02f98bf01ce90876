@@ -1,0 +1,14 @@
+core/host/src/provider_probe.rs
+  h_6273be3493c652 198-199,257-258,292-293,334-337,362-363,369-373,375,381-401,442,454,483
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ccfedd630758d53e9e49117c02f98bf01ce90876",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

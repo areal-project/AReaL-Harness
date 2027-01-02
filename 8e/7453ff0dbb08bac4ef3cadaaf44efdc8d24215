@@ -1,0 +1,32 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_1926e1113613ef::t_a3c120c0232c05 129,992,2742
+clients/nsh/features/surfaces/NativeBotsAuthView.tsx
+  s_1926e1113613ef::t_e6fcc06c802000 269
+  s_1926e1113613ef::t_ac6bb886f91194 123-125,153-154,182-183,507,513,523-524,536,548-554,556-568,570-575,577-587,621
+  s_1926e1113613ef::t_a819b954b469b5 6-8,14-60,69,80,94-103,108,111-116,119-120,122,126-142,144,149,151-152,155-159,161-169,171-177,181,184-199,206,265-268,271,325-334,337,340-343,345-346,349-350,356,359-416,419-421,423,425-506,508,510-512,514-522,525-535,537-546,555,576,588-611,614-620,622-624,626
+clients/nsh/shared/i18n.ts
+  s_1926e1113613ef::t_a3c120c0232c05 1705-1709
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8e7453ff0dbb08bac4ef3cadaaf44efdc8d24215",
+  "prompts": {},
+  "sessions": {
+    "s_1926e1113613ef": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd43-9bc5-7c00-9ef7-6d6fc3d81ed5",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_21233dcdf40096": 1,
+    "t_903987c47021f9": 1,
+    "t_a3c120c0232c05": 1,
+    "t_ac6bb886f91194": 1,
+    "t_e6fcc06c802000": 1
+  }
+}

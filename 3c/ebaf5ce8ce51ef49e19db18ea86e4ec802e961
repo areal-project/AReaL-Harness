@@ -1,0 +1,100 @@
+core/service-host/src/lib.rs
+  s_c15f3d32deb59e::t_03830b6415cf1f 473
+core/host/src/updates.rs
+  s_c15f3d32deb59e::t_16a0068d794aca 1436,1438
+  s_c15f3d32deb59e::t_03830b6415cf1f 51
+  s_7fec820506599b::t_4c61b276509a8e 238,278,283-286,290-295,966-968,1742
+core/host/src/staged_runtime/mod.rs
+  s_c15f3d32deb59e::t_03830b6415cf1f 314-323,326-330,409,550
+  s_7fec820506599b::t_67d5659839f960 544-549
+core/host/src/lib.rs
+  s_c15f3d32deb59e::t_03830b6415cf1f 65
+clients/gui/packages/client/generated/host-protocol.d.ts
+  s_c15f3d32deb59e::t_03830b6415cf1f 2
+core/host/src/upgrade_handoff.rs
+  s_c15f3d32deb59e::t_03830b6415cf1f 23,40-56,62,78-84,112,119-128,260,339,341-343,502,520,537
+  s_7fec820506599b::t_46c5b34d47390c 357-363,369,382,384,474-501,503-519,521-536,538
+clients/cli/src/main.rs
+  s_c15f3d32deb59e::t_03830b6415cf1f 236,243-275,277,441-454
+  s_c15f3d32deb59e::t_5155a8ddfdef63 455
+clients/gui/scripts/update.test.cjs
+  s_c15f3d32deb59e::t_c3174d782b99cf 937-970
+core/host/src/staged_runtime/tests.rs
+  s_c15f3d32deb59e::t_03830b6415cf1f 537-544
+core/host/src/staged_runtime/update.rs
+  s_c15f3d32deb59e::t_03830b6415cf1f 81
+clients/gui/scripts/package-users.test.cjs
+  s_c15f3d32deb59e::t_c3174d782b99cf 327-373
+core/host/src/browser_service/runtime_store/media.rs
+  s_c15f3d32deb59e::t_03830b6415cf1f 217
+schemas/areal-host-protocol-v1.json
+  s_c15f3d32deb59e::t_03830b6415cf1f 1639
+core/host/src/service_run.rs
+  s_c15f3d32deb59e::t_16a0068d794aca 218,224-229,326-340,578-581,583
+clients/cli/tests/os_lifecycle.rs
+  s_c15f3d32deb59e::t_49b7ccae6adf12 268,506,546-614
+  s_c15f3d32deb59e::t_cc0c691bb22ac8 213,267,269,304-306,505,507-545
+core/protocol/generated/host_protocol.rs
+  s_c15f3d32deb59e::t_03830b6415cf1f 2
+core/host/src/server.rs
+  s_c15f3d32deb59e::t_16a0068d794aca 1022-1023,1025-1027
+  s_c15f3d32deb59e::t_245d81959436f6 1024
+core/host/src/lifecycle_v2/mod.rs
+  s_c15f3d32deb59e::t_aa1d940b74d93a 262-263
+  s_7fec820506599b::t_207ddcf3ba5fb3 99-127,168,172-175,189,244,247,255,264-266,308-320,323-326,347-354
+clients/gui/app/src/update/controller.cjs
+  s_c15f3d32deb59e::t_7d3b8f31ecc5f1 252-253
+clients/gui/app/src/update/package-users.cjs
+  s_c15f3d32deb59e::t_64e309b5cd939e 360,365-370,374-400,405,408-409,414-420,442-443,445,447,466-467
+clients/gui/scripts/desktop-owner.test.cjs
+  s_c15f3d32deb59e::t_4fcdf66731a24e 134,194,196-197,206,212,214,218-219
+clients/gui/scripts/history-copy-smoke.mjs
+  s_c15f3d32deb59e::t_2cbef51f010211 12,159-183
+clients/gui/scripts/history-source-core.test.mjs
+  s_c15f3d32deb59e::t_686b35e3dc7c33 2,8,36-37,42-54,100-111
+clients/gui/scripts/host-lifecycle.test.cjs
+  s_c15f3d32deb59e::t_56a44c2f51d873 56-57
+core/host/src/browser_service/runtime_store/tests.rs
+  s_c15f3d32deb59e::t_924bb54a4c968e 557,574
+core/host/src/lifecycle/mod.rs
+  s_c15f3d32deb59e::t_6e2f702f56c4fd 240-242
+core/host/src/lifecycle_v2/offline.rs
+  s_c15f3d32deb59e::t_315d714c1ad3b6 145
+core/local-service/src/inventory.rs
+  s_c15f3d32deb59e::t_cc02b6e64bb585 75-94,298-304
+docs/design/backend-lifecycle.en.md
+  s_c15f3d32deb59e::t_70a68881c1f6ad 78,82
+docs/design/backend-lifecycle.md
+  s_c15f3d32deb59e::t_b9371e2616faa8 78,82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "3cebaf5ce8ce51ef49e19db18ea86e4ec802e961",
+  "prompts": {},
+  "sessions": {
+    "s_7fec820506599b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b11f-84a5-71d3-a6b5-0e58a6d723a1",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_c15f3d32deb59e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b168-b6ca-7b01-b0b3-1f6af0ae42ee",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03830b6415cf1f": 2,
+    "t_16a0068d794aca": 2,
+    "t_49b7ccae6adf12": 2,
+    "t_aa1d940b74d93a": 2,
+    "t_c3174d782b99cf": 1
+  }
+}

@@ -1,0 +1,31 @@
+scripts/tests/test_verify_domain_contract.mjs
+  s_2480f28412e109::t_4630ffcb0df50b 906-909,914
+scripts/verify-domain-contract.mjs
+  s_2480f28412e109::t_7cd210770fee35 2580,2584-2596,3768,3776,3794-3796,3801-3802,3807-3812
+  s_2480f28412e109::t_f8088331ed27dd 2551-2560
+  s_2480f28412e109::t_7cc4d0fbd78871 2519-2525
+  s_2480f28412e109::t_3907228be68465 1992-1998,3702,3721,3724-3731,3769,3817,3828-3837,3839-3841,3860
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d894f281aebb3ce03c2469ec777456fb4af8162e",
+  "prompts": {},
+  "sessions": {
+    "s_2480f28412e109": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "336969ad-7fdb-405c-a4fa-7a28d2cf2929",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3907228be68465": 2,
+    "t_4630ffcb0df50b": 1,
+    "t_7cc4d0fbd78871": 1,
+    "t_7cd210770fee35": 2,
+    "t_f8088331ed27dd": 1
+  }
+}

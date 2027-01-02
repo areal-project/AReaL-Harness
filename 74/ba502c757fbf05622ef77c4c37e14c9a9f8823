@@ -1,0 +1,86 @@
+clients/nsh/features/chat/TurnUsagePopover.tsx
+  s_de883b93f60412::t_5b366ee62f79e0 6,96
+clients/nsh/features/chat/ChatFeature.tsx
+  s_de883b93f60412::t_accbaf1f22e6d0 936-941,996-1004,1999-2001,2232-2241,2271-2284,2286-2290,2292,2294-2298,2300-2307
+clients/nsh/tests/Item402SlimP1.test.tsx
+  s_de883b93f60412::t_0efc896289d719 350,352
+  s_de883b93f60412::t_54ca4b04c041a0 225
+  s_de883b93f60412::t_c5d9ec76c9e344 1-33,35-224,226-349,351,353-388
+  s_de883b93f60412::t_ebad5f98b13a9e 34
+clients/nsh/tests/visual/Item402SlimP1Visual.test.tsx
+  s_de883b93f60412::t_26ba486616254a 1-39
+clients/nsh/features/chat/assistantFooter.ts
+  s_de883b93f60412::t_9f1c32275d5cc1 1-47
+clients/nsh/features/chat/ComposerQueueBar.tsx
+  s_de883b93f60412::t_5914f53a868a43 14,212,307
+clients/nsh/features/chat/RichComposer.tsx
+  s_de883b93f60412::t_b5bbaf6cae500a 10,14-15,56,70,88,92,96,115-131,148,150,176,183,189
+clients/nsh/tests/Item402SlimP1Probe.tsx
+  s_de883b93f60412::t_a6b0851a3ff30c 6,8,19,22,30,45,60,99-100,161,207,209-210,221-228,235,253-254
+  s_de883b93f60412::t_0b76d967b1198c 11,36,39,51,54,66,69,101,206,208,214-220,255-256
+  s_de883b93f60412::t_365725abeacee7 1-5,7,9-10,12-17,20-21,23-29,31-35,37-38,40-44,46-50,52-53,55-59,61-65,67-68,70-98,102-160,162-190,192-205,211-213,229-234,236-252,257-298
+  s_de883b93f60412::t_62d8e5a9f5e51e 18,191
+clients/nsh/ui-kit/design.ts
+  s_de883b93f60412::t_6223d36bba161a 46-55,57
+  s_de883b93f60412::t_f0b16984a7942d 56
+clients/nsh/features/chat/Transcript.tsx
+  s_de883b93f60412::t_b602199b08ec7a 81,1759,2111-2123,2125,2136-2137,2143-2184,2186-2187
+  s_de883b93f60412::t_7dd5a841dd4b55 468-496,1758,1760,2138-2142,2185
+  s_de883b93f60412::t_f0343135d360ec 23
+clients/nsh/features/chat/composer/sendKeyGuard.ts
+  s_de883b93f60412::t_0fab8bba2d3b7b 1,33
+  s_de883b93f60412::t_30b651a16b750b 2-32,34-118
+clients/nsh/app-shell/RightWorkbenchTabBar.tsx
+  s_de883b93f60412::t_3dea223bf2fe88 21,209,266,308-312,332,356
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_de883b93f60412::t_61489726dc045e 11,565-571
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_de883b93f60412::t_d576b77b2cfb5e 41-42,271,278,358-359,419,690,712,749,838,902,934
+clients/nsh/features/chat/ComposerControls.tsx
+  s_de883b93f60412::t_34127cf05134eb 56,364,663,887,1166,1731
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "74ba502c757fbf05622ef77c4c37e14c9a9f8823",
+  "prompts": {},
+  "sessions": {
+    "s_de883b93f60412": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "02ad42cf-1711-4a11-b26e-665a4e70c233",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0b76d967b1198c": 1,
+    "t_0efc896289d719": 1,
+    "t_0fab8bba2d3b7b": 1,
+    "t_16c64cea149b76": 1,
+    "t_26ba486616254a": 1,
+    "t_30b651a16b750b": 1,
+    "t_33174c9692a7d8": 1,
+    "t_34127cf05134eb": 1,
+    "t_365725abeacee7": 1,
+    "t_3dea223bf2fe88": 1,
+    "t_54ca4b04c041a0": 1,
+    "t_5914f53a868a43": 1,
+    "t_5b366ee62f79e0": 1,
+    "t_61489726dc045e": 1,
+    "t_6223d36bba161a": 1,
+    "t_62d8e5a9f5e51e": 1,
+    "t_7dd5a841dd4b55": 1,
+    "t_9f1c32275d5cc1": 1,
+    "t_a6b0851a3ff30c": 1,
+    "t_accbaf1f22e6d0": 1,
+    "t_b5bbaf6cae500a": 1,
+    "t_b602199b08ec7a": 1,
+    "t_c5d9ec76c9e344": 1,
+    "t_d576b77b2cfb5e": 1,
+    "t_ebad5f98b13a9e": 1,
+    "t_f0343135d360ec": 1,
+    "t_f0b16984a7942d": 1
+  }
+}

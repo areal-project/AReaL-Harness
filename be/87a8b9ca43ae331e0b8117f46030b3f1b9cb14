@@ -1,0 +1,20 @@
+core/host/src/activation_recovery.rs
+  h_6273be3493c652 231
+core/host/src/lifecycle/mod.rs
+  h_6273be3493c652 1048
+core/host/src/lifecycle/receipt.rs
+  h_6273be3493c652 32
+core/host/src/service_run.rs
+  h_6273be3493c652 420
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "be87a8b9ca43ae331e0b8117f46030b3f1b9cb14",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

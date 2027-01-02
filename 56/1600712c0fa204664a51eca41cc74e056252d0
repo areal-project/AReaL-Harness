@@ -1,0 +1,125 @@
+package.json
+  s_dd9badb1cc8599::t_9ae5d4d89f0738 17
+clients/nsh/verification/gate0.cjs
+  s_dd9badb1cc8599::t_60b28a384809af 18
+  s_dd9badb1cc8599::t_db7e3b2b7d4c93 5-6,837-840
+clients/nsh/DESIGN.md
+  s_dd9badb1cc8599::t_60b28a384809af 11
+scripts/browser-runtime.mts
+  s_dd9badb1cc8599::t_189cb52a2cef8a 26
+clients/nsh/verification/verify.sh
+  s_dd9badb1cc8599::t_60b28a384809af 133
+clients/nsh/tests/SettingsKitDiscipline.test.ts
+  s_dd9badb1cc8599::t_60b28a384809af 207-210
+clients/nsh/README.md
+  s_dd9badb1cc8599::t_189cb52a2cef8a 3
+  s_dd9badb1cc8599::t_9ae5d4d89f0738 62
+  s_dd9badb1cc8599::t_f5ca20bd615112 125,160
+clients/nsh/verification/style.mjs
+  s_dd9badb1cc8599::t_60b28a384809af 11,16-20
+clients/nsh/verification/l1-real-host.mjs
+  s_dd9badb1cc8599::t_60b28a384809af 4
+scripts/nsh-local-cache.mjs
+  s_dd9badb1cc8599::t_189cb52a2cef8a 80
+scripts/support/video-qa-bridge.mts
+  s_dd9badb1cc8599::t_189cb52a2cef8a 1-600
+scripts/support/script-ajv.mjs
+  s_dd9badb1cc8599::t_189cb52a2cef8a 1-2,4-7,10-17
+  s_dd9badb1cc8599::t_ae67165347d443 3,8-9
+  s_dd9badb1cc8599::t_e379b629973807 18
+clients/client-ts/src/management-protocol.ts
+  s_dd9badb1cc8599::t_e5f0721ae9331c 1-101
+clients/client-ts/src/usage.ts
+  s_dd9badb1cc8599::t_b71ca91416a3fe 1-58
+clients/gui/scripts/support/video-qa-bridge.mts
+  s_dd9badb1cc8599::t_e55d5848133592 1
+clients/gui/scripts/support/video-qa-bridge.test.mjs
+  s_dd9badb1cc8599::t_cb2a80dba6f1be 475-483
+clients/gui/scripts/video-qa-runner.mts
+  s_dd9badb1cc8599::t_4e1232c1373f9b 1-2,4
+clients/nsh/features/chat/advancedProjection.ts
+  s_dd9badb1cc8599::t_a82c304c4cda94 1
+clients/nsh/features/chat/advancedRpc.ts
+  s_dd9badb1cc8599::t_81d2b850352db4 7
+clients/nsh/features/chat/composer/catalog.ts
+  s_dd9badb1cc8599::t_88d8d8a6ed0b1e 12
+clients/nsh/features/chat/composer/controller.ts
+  s_dd9badb1cc8599::t_a0d323280b90d9 15
+clients/nsh/features/chat/composer/uiHelpers.ts
+  s_dd9badb1cc8599::t_fedfeba8838b4f 4
+clients/nsh/features/settings/crud/plugins.ts
+  s_dd9badb1cc8599::t_f1b076ca55126e 14-15,17,225-226,386,458
+clients/nsh/features/tasks/details.ts
+  s_dd9badb1cc8599::t_593280953da597 7
+clients/nsh/oxlint-plugin-nsh/index.mjs
+  s_dd9badb1cc8599::t_79515e6c329b2d 156,160,165-166,178,181,185,188,208
+clients/nsh/oxlint-plugin-nsh/rules.test.mjs
+  s_dd9badb1cc8599::t_27fdc47a13f885 183-184,198-199,212
+clients/nsh/tests/visual/composerFixtures.ts
+  s_dd9badb1cc8599::t_aa26725cb5b860 9
+clients/nsh/tests/visual/tasksParityFixtures.ts
+  s_dd9badb1cc8599::t_61ce765bb6faf1 12
+docs/adr/0017-one-protocol-one-ui.en.md
+  s_dd9badb1cc8599::t_b6d52dae4e64c0 11
+docs/adr/0017-one-protocol-one-ui.md
+  s_dd9badb1cc8599::t_401db2db20e5b4 11
+docs/api/host.en.md
+  s_dd9badb1cc8599::t_fd3c5f47c97add 140
+docs/api/host.md
+  s_dd9badb1cc8599::t_39b2f7aa09a2f3 140
+docs/api/local-service.en.md
+  s_dd9badb1cc8599::t_169b0b63850142 58
+docs/api/local-service.md
+  s_dd9badb1cc8599::t_637c716e3391da 58
+docs/design/backend-lifecycle.en.md
+  s_dd9badb1cc8599::t_5ac66a88ec2d89 11
+docs/design/backend-lifecycle.md
+  s_dd9badb1cc8599::t_38ddec1bb97d0b 11
+schemas/architecture-manifest.json
+  s_dd9badb1cc8599::t_855b0d820b1189 113,150-152,160,169
+scripts/check-nsh-macos.sh
+  s_dd9badb1cc8599::t_51dc5e3921524c 15,25
+scripts/nsh-premerge-check.py
+  s_dd9badb1cc8599::t_7d5dfade003355 168,171,176,185
+scripts/support/host-scoped-settings.cjs
+  s_dd9badb1cc8599::t_8221cd9bb717fd 1-79
+scripts/support/video-analysis.prompt.md
+  s_dd9badb1cc8599::t_7d2ef0ff9f6263 1-23
+scripts/support/video-analysis.schema.json
+  s_dd9badb1cc8599::t_2a0fd777bf3f47 1-212
+scripts/sync-nsh-tokens.mjs
+  s_dd9badb1cc8599::t_3a1cdc18f9e542 78
+scripts/sync-nsh-types.py
+  s_dd9badb1cc8599::t_54b93d06cdd7d3 157
+scripts/tests/nsh_typecheck_negative.py
+  s_dd9badb1cc8599::t_137827c7d9eb72 24,52,57
+scripts/tests/test_check_architecture.py
+  s_dd9badb1cc8599::t_603c682a7fd974 183,413-430,449,526-530,544,567
+scripts/tests/test_nsh_typecheck.py
+  s_dd9badb1cc8599::t_fff083b2e7ed85 84
+scripts/tests/test_package_nsh_local.mjs
+  s_dd9badb1cc8599::t_ed4b0ede819f59 219,243
+scripts/video-qa-runner.mts
+  s_dd9badb1cc8599::t_8a526335f87eb5 1-533
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "561600712c0fa204664a51eca41cc74e056252d0",
+  "prompts": {},
+  "sessions": {
+    "s_dd9badb1cc8599": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c776-f81e-7900-954c-a3dd02ffc31d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_189cb52a2cef8a": 1,
+    "t_9ae5d4d89f0738": 1,
+    "t_ae67165347d443": 1
+  }
+}

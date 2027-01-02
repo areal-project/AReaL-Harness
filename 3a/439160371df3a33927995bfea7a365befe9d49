@@ -1,0 +1,118 @@
+clients/nsh/features/chat/Transcript.tsx
+  s_bcd39fcbccb3a7::t_b0732d1cf2efef 1-2,141-143,1554,1565,1796-1797
+  s_bcd39fcbccb3a7::t_b1cb4eb220e43a 1809-1810
+clients/client-ts/src/composer-session/index.ts
+  s_bcd39fcbccb3a7::t_5775b8673c45ae 7
+clients/nsh/features/chat/ChatFeature.tsx
+  s_bcd39fcbccb3a7::t_bd4a4d02f94a54 341-354,3016,3414
+  s_bcd39fcbccb3a7::t_5775b8673c45ae 333-336,1973-1977,3017-3022
+  s_bcd39fcbccb3a7::t_0b6cb5c56e5e39 2
+clients/nsh/features/chat/composer/outgoing.ts
+  s_bcd39fcbccb3a7::t_bd4a4d02f94a54 2,145-147,149-150,169,194,198,229
+  s_bcd39fcbccb3a7::t_1f4ae41d4927e3 148
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_bcd39fcbccb3a7::t_b0732d1cf2efef 1,116-117
+  s_bcd39fcbccb3a7::t_5775b8673c45ae 118
+clients/nsh/shared/i18n.ts
+  s_bcd39fcbccb3a7::t_ddb877b612852b 2082-2085,2093
+clients/nsh/tests/Composer.test.ts
+  s_bcd39fcbccb3a7::t_f03e43f79023e5 1603-1611,1613-1627,1629-1631
+  s_bcd39fcbccb3a7::t_61566dd8f49101 1612,1628
+clients/nsh/features/chat/composer/thumbnails.ts
+  s_bcd39fcbccb3a7::t_5775b8673c45ae 31,37-47
+  s_bcd39fcbccb3a7::t_0a507f8f57c35f 1,5-6,12,24-30
+clients/client-ts/src/composer-session/first-message.ts
+  s_bcd39fcbccb3a7::t_b0732d1cf2efef 7-8,15-16
+  s_bcd39fcbccb3a7::t_5775b8673c45ae 1-4,12,14
+  s_bcd39fcbccb3a7::t_39c35b4d338c16 43-63
+clients/nsh/features/chat/UserBubble.tsx
+  s_bcd39fcbccb3a7::t_b0732d1cf2efef 1-33
+clients/nsh/features/swarm/desktop.ts
+  s_bcd39fcbccb3a7::t_ddb877b612852b 15,38-39,82,133
+  s_bcd39fcbccb3a7::t_ab65a3ccef1923 6,147
+clients/nsh/features/chat/AttachmentPreview.tsx
+  s_bcd39fcbccb3a7::t_b0732d1cf2efef 2
+  s_bcd39fcbccb3a7::t_a535a057d9d69e 1,44-45,156,170,183-211
+clients/client-ts/src/composer-session/image.ts
+  s_bcd39fcbccb3a7::t_5775b8673c45ae 1-8,39
+  s_bcd39fcbccb3a7::t_1e5fd16c024aa0 9-38
+clients/client-ts/src/composer-session/outbox.ts
+  s_bcd39fcbccb3a7::t_bd4a4d02f94a54 6-7,53-66
+  s_bcd39fcbccb3a7::t_fed457b73ca72f 67
+clients/nsh/tests/swarm-live.mjs
+  s_bcd39fcbccb3a7::t_1a4e4ef112f402 60,94
+  s_bcd39fcbccb3a7::t_9b3ae45505babe 25-28,45-48,68-73,75-91,93,95-101
+  s_bcd39fcbccb3a7::t_0ed52c5aed82ba 31-44,248
+  s_6746d380c00e4f::t_c0d63a77b0ebee 19,49-59,61-67,74,92,247
+clients/nsh/features/chat/composer/draft.ts
+  s_bcd39fcbccb3a7::t_b5312e981e808d 853,873-875
+  s_bcd39fcbccb3a7::t_0ed52c5aed82ba 861-870
+  s_bcd39fcbccb3a7::t_5775b8673c45ae 3,872,882-883,904-909,912,920-930,941,947,949-952
+  s_6746d380c00e4f::t_5d10463173d44d 4,28,837,850-852,858-859,871
+clients/client-ts/src/composer-session/index.test.ts
+  s_bcd39fcbccb3a7::t_ddccd2f60c6449 1,8,233-307,315
+  s_bcd39fcbccb3a7::t_4340767fdd7344 9,308-314
+clients/client-ts/src/swarm/index.ts
+  s_bcd39fcbccb3a7::t_8807d54d40cc05 325-330
+clients/nsh/features/chat/ComposerTriggerMenu.tsx
+  s_bcd39fcbccb3a7::t_49f64efbc09f60 347,350,352-364,488,507,525,543
+clients/nsh/tests/ChatStreamUI.test.tsx
+  s_bcd39fcbccb3a7::t_b2ee5739b51009 147
+clients/nsh/tests/ComposerUI.test.tsx
+  s_bcd39fcbccb3a7::t_e6449e66754989 313-315
+clients/nsh/tests/ImageSend.test.tsx
+  s_bcd39fcbccb3a7::t_ec40a8f5b99128 1-6
+clients/nsh/tests/ImageSendProbe.tsx
+  s_bcd39fcbccb3a7::t_a9f9bd92843469 1-56
+clients/nsh/tests/StreamFilePreview.test.tsx
+  s_bcd39fcbccb3a7::t_a6a3e616608d1e 139-146
+clients/nsh/tests/Swarm.test.tsx
+  s_bcd39fcbccb3a7::t_10a232074f88c3 2,324-343
+clients/nsh/tests/imageJourney.ts
+  s_bcd39fcbccb3a7::t_bd971447fd8d9c 1-47
+clients/nsh/tests/visual/ChatStreamVisual.test.tsx
+  s_bcd39fcbccb3a7::t_333e477edc4d32 22
+clients/nsh/tests/visual/ImageSendVisual.test.tsx
+  s_bcd39fcbccb3a7::t_ea222127c51104 1-9
+clients/nsh/tests/visual/SwarmApp.tsx
+  s_bcd39fcbccb3a7::t_586b21962ba217 138-140,142-143
+clients/nsh/transports/localHostTransport.ts
+  s_bcd39fcbccb3a7::t_6a9f69ce4aec08 1289-1291,2272,2292,2328
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "3a439160371df3a33927995bfea7a365befe9d49",
+  "prompts": {},
+  "sessions": {
+    "s_6746d380c00e4f": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "d44fc528-c4a2-418b-bef8-6f140d9a4abc",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_bcd39fcbccb3a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c968-bd57-7ab3-b512-dc4d8edfc6b2",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0d2d454a2d1fb7": 1,
+    "t_0ed52c5aed82ba": 1,
+    "t_1a4e4ef112f402": 1,
+    "t_5775b8673c45ae": 1,
+    "t_9b3ae45505babe": 1,
+    "t_b0732d1cf2efef": 1,
+    "t_b5312e981e808d": 1,
+    "t_bd4a4d02f94a54": 1,
+    "t_ddb877b612852b": 1,
+    "t_ddccd2f60c6449": 1,
+    "t_f03e43f79023e5": 1
+  }
+}

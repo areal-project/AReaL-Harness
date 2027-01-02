@@ -1,0 +1,86 @@
+clients/nsh/features/settings/NativeSettingsWindow.tsx
+  s_351ce601077be9::t_f7edb0a7a4c074 22,39-41,90-91,162-171,291-293,332,353-354,379
+  s_351ce601077be9::t_5484126853336c 30-31
+  s_351ce601077be9::t_6bd51059ac0a42 307
+clients/nsh/components/settings-kit/SettingsShell.tsx
+  s_351ce601077be9::t_bc74a4d99e80a4 5,16-17,32-33,48,50,52-54,80-81,101,147
+  s_351ce601077be9::t_29e301a2c00a0d 8-15
+clients/nsh/components/settings-kit/SPEC.md
+  s_351ce601077be9::t_9149149ee08433 20
+clients/nsh/ui-kit/design.ts
+  s_351ce601077be9::t_05b9be1256c14f 9-12
+clients/nsh/components/settings-kit/SettingsRow.tsx
+  s_351ce601077be9::t_f882f0d5fc2256 4,21-30
+clients/nsh/tests/SettingsKitDiscipline.test.ts
+  s_351ce601077be9::t_6a09ea9f3a72d2 1089-1092,1094-1114,1116-1120,1162,1177,1198
+  s_351ce601077be9::t_8418f617f04d61 1093,1115
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_351ce601077be9::t_410bfc1bac938f 66,1754-1756,1758-1759,1996-1998,2000-2001
+clients/nsh/components/settings-kit/SettingsGroup.tsx
+  s_351ce601077be9::t_707787eb7dfff3 4,64-66,68-69
+  s_351ce601077be9::t_3e3eac66c5d226 38
+clients/nsh/features/settings/pages/McpAndSkillsSections.tsx
+  s_351ce601077be9::t_93a88f1fad4f8f 68,1650,1652-1654,1656-1657,1683
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "18d9e529114c5a9ecd8a81b682e2c8cde02a9490",
+  "prompts": {},
+  "sessions": {
+    "s_351ce601077be9": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3b6995cc-21db-4e25-a809-12750bd727a1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_05b9be1256c14f": 6,
+    "t_0efbdee359a131": 6,
+    "t_1e23a3fd014a2f": 6,
+    "t_29e301a2c00a0d": 6,
+    "t_34a95ca04345ad": 6,
+    "t_3e3eac66c5d226": 6,
+    "t_410bfc1bac938f": 6,
+    "t_4c738b63132d06": 6,
+    "t_5484126853336c": 6,
+    "t_5734342d00ead2": 6,
+    "t_5a976eb19e0f63": 6,
+    "t_5ed9c86316d1ec": 6,
+    "t_61f1b9472a3e68": 6,
+    "t_6a09ea9f3a72d2": 6,
+    "t_6bd51059ac0a42": 6,
+    "t_707787eb7dfff3": 6,
+    "t_7994d791d342f2": 6,
+    "t_7d2e80de0fe52b": 6,
+    "t_8418f617f04d61": 6,
+    "t_87fe36a25e4891": 6,
+    "t_8bd451e623b5f0": 6,
+    "t_9149149ee08433": 6,
+    "t_91c210cdd51adb": 6,
+    "t_93a88f1fad4f8f": 6,
+    "t_951aeaf585dd17": 6,
+    "t_960b96aba16e0b": 6,
+    "t_993cff8cc66519": 6,
+    "t_a9f0bb479aaf23": 6,
+    "t_b832be1fe297bd": 6,
+    "t_bc74a4d99e80a4": 6,
+    "t_be8839f05d323a": 6,
+    "t_c7c35a38190aa3": 6,
+    "t_ccbe0ac5db206c": 6,
+    "t_d1fd5028bf5818": 6,
+    "t_e241e03b4a1901": 6,
+    "t_e6656fcf4fb80a": 6,
+    "t_e94b6a18da502b": 6,
+    "t_f11985426c3f94": 6,
+    "t_f429870f68652a": 6,
+    "t_f49180639afbb7": 6,
+    "t_f7897d9dadf58f": 6,
+    "t_f7edb0a7a4c074": 6,
+    "t_f8201d90a7343f": 6,
+    "t_f882f0d5fc2256": 6
+  }
+}

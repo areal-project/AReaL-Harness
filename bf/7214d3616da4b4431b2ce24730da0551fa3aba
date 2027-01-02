@@ -1,0 +1,18 @@
+scripts/package.py
+  h_6273be3493c652 56
+scripts/tests/test_pre_review.py
+  h_6273be3493c652 414,419
+scripts/tests/test_release.py
+  h_6273be3493c652 403,408,442,459
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "bf7214d3616da4b4431b2ce24730da0551fa3aba",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

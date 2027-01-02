@@ -1,0 +1,62 @@
+clients/gui/packages/remote-client/generated/host-protocol.d.ts
+  s_3c65d7e52c635a::t_2170878f7ebef5 2,91
+core/host/src/execution_handoff.rs
+  s_3c65d7e52c635a::t_9432d4907aa508 234,237-242,251,254-255
+  s_3c65d7e52c635a::t_a858617206cfe4 232-233
+docs/guides/managed-execution.md
+  s_3c65d7e52c635a::t_a3261eb736b6bf 8-9,14-16,28
+  s_3c65d7e52c635a::t_a9a7feae703330 11-13,17-18
+  s_3c65d7e52c635a::t_b21b8e243c7d11 10
+docs/guides/managed-execution.en.md
+  s_3c65d7e52c635a::t_a3261eb736b6bf 8-9,14-16
+  s_3c65d7e52c635a::t_a9a7feae703330 10-13,17-18
+clients/gui/renderer/src/i18n/messages/handoff.ts
+  s_3c65d7e52c635a::t_2623728becc97f 41-42,48-53
+core/protocol/generated/host_protocol.rs
+  s_3c65d7e52c635a::t_2170878f7ebef5 2,1720-1726,1781-1798
+  s_3c65d7e52c635a::t_cfbf1258d57f7b 1799
+clients/gui/scripts/managed-execution-host-journey.test.mjs
+  s_3c65d7e52c635a::t_2623728becc97f 376
+schemas/areal-host-protocol-v1.json
+  s_3c65d7e52c635a::t_2623728becc97f 51689-51704
+clients/gui/renderer/src/host-execution-handoff.ts
+  s_3c65d7e52c635a::t_2623728becc97f 86-88
+core/host/src/execution_handoff_tests.rs
+  s_3c65d7e52c635a::t_a858617206cfe4 99-103,112,115-119
+  s_3c65d7e52c635a::t_6a4e825ebfa0f0 113-114,308
+  s_3c65d7e52c635a::t_3e8abd648a8342 93-98,104-111,120-127
+  s_3c65d7e52c635a::t_e1b03fe10990ec 92
+clients/gui/scripts/managed-execution-ui.test.mjs
+  s_3c65d7e52c635a::t_2623728becc97f 220
+  s_3c65d7e52c635a::t_3e8abd648a8342 98,351-352,357,359,369-370,376,378-380
+  s_3c65d7e52c635a::t_086650f6d9daa0 346-350,353-356,358,360-368,374-375,377,408-414
+  s_3c65d7e52c635a::t_0c23f2af351a12 371-373,451-452
+docs/api/host.md
+  s_3c65d7e52c635a::t_a3261eb736b6bf 5-7
+clients/gui/renderer/src/useManagedExecution.ts
+  s_3c65d7e52c635a::t_2623728becc97f 20,26
+clients/gui/renderer/src/ManagedExecutionPane.tsx
+  s_3c65d7e52c635a::t_086650f6d9daa0 168-170,210-212
+  s_3c65d7e52c635a::t_2623728becc97f 24,29-34
+docs/api/host.en.md
+  s_3c65d7e52c635a::t_a3261eb736b6bf 5-7
+clients/gui/renderer/src/host-execution-handoff.test.ts
+  s_3c65d7e52c635a::t_0c23f2af351a12 27,159-174,183-186,190-191
+  s_3c65d7e52c635a::t_086650f6d9daa0 7-11,187-189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "6e2356d8949a3355a3d4c111d56a9d40b2476509",
+  "prompts": {},
+  "sessions": {
+    "s_3c65d7e52c635a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210d8-fa65-7550-a4b2-60912747932f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

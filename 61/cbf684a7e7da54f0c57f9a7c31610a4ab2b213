@@ -1,0 +1,28 @@
+clients/nsh/verification/escape-ledger.json
+  s_6e99a32688b8c9::t_a660f64224feb2 113,117,126,139,143,152,156
+clients/nsh/verification/L1Journeys.test.tsx
+  s_6e99a32688b8c9::t_a660f64224feb2 75,157,204,215,238,268,270,300-301
+clients/nsh/verification/l1-real-host.mjs
+  s_6e99a32688b8c9::t_a660f64224feb2 721-726,728-729,731,738
+clients/nsh/verification/run-mutation-benchmark.mjs
+  s_6e99a32688b8c9::t_a660f64224feb2 73-79,84,87-100,105,155,157-158,232
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "61cbf684a7e7da54f0c57f9a7c31610a4ab2b213",
+  "prompts": {},
+  "sessions": {
+    "s_6e99a32688b8c9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c103-e3ae-7422-9e57-5c1278893dc4",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a660f64224feb2": 1
+  }
+}

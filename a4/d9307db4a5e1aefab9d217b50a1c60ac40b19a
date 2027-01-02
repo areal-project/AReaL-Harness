@@ -1,0 +1,27 @@
+scripts/local-cargo.py
+  s_318e9fd671e95e::t_534d5dcef45834 55-79,294-296
+scripts/tests/test_local_cargo.py
+  s_318e9fd671e95e::t_558bc50d787587 1694-1695,1708,1715-1718,1782,1803,1812-1814
+  s_318e9fd671e95e::t_e870288317cd66 1833
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a4d9307db4a5e1aefab9d217b50a1c60ac40b19a",
+  "prompts": {},
+  "sessions": {
+    "s_318e9fd671e95e": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "61c83cee-47dd-4df5-ab53-23349b8e6a62",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_534d5dcef45834": 2,
+    "t_558bc50d787587": 2,
+    "t_e870288317cd66": 2
+  }
+}

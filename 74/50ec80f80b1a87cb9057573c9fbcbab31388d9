@@ -1,0 +1,23 @@
+clients/nsh/tests/swarm-live.mjs
+  s_13dba5232ee144::t_4b703b49b69a4e 9,170-171
+scripts/git-auth-smoke.mjs
+  s_13dba5232ee144::t_a46afec46c3726 31,68,582,587,596,677-678,902-906,909-912,990,1011,1025-1026
+scripts/tests/test_verification.py
+  s_13dba5232ee144::t_009e9e1fba87eb 955-960
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7450ec80f80b1a87cb9057573c9fbcbab31388d9",
+  "prompts": {},
+  "sessions": {
+    "s_13dba5232ee144": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbb8-08a8-7ed2-8f50-f4fcf17131b4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

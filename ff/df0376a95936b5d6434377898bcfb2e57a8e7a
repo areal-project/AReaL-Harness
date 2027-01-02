@@ -1,0 +1,19 @@
+scripts/tests/test_core_cache.py
+  s_4787f7963f1c9d::t_ee75078efba3ef 419-421
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ffdf0376a95936b5d6434377898bcfb2e57a8e7a",
+  "prompts": {},
+  "sessions": {
+    "s_4787f7963f1c9d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b1b9-17e2-7913-9e96-b2d7657575ce",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,34 @@
+clients/gui/renderer/src/host-snapshot.ts
+  s_02590fe481f691::t_ac86e5acd4d7c5 776
+  s_02590fe481f691::t_61ec24d5985818 737
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_02590fe481f691::t_ac86e5acd4d7c5 2,76-80,99-102,160-166,174-181,191
+clients/gui/renderer/src/TaskCenter.test.tsx
+  s_02590fe481f691::t_ac86e5acd4d7c5 95,137-138,140,162,168-170,204,210,231,234-236
+clients/gui/renderer/src/i18n/messages/operations.ts
+  s_02590fe481f691::t_ac86e5acd4d7c5 2-4
+clients/gui/renderer/src/TaskCenter.tsx
+  s_02590fe481f691::t_ac86e5acd4d7c5 4,243
+clients/gui/renderer/src/task-center/RunHistory.tsx
+  s_02590fe481f691::t_2663dd272f5c60 141,167,311
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_02590fe481f691::t_4baee7f3edc4a2 1,75,173,177-178,180,196-197,219
+clients/gui/renderer/src/task-center/useTaskDetails.ts
+  s_02590fe481f691::t_4df35d3f1de82d 54-55,70-74,76,86-87,95-96,102-108,199,209-212,218-219,225-227,251,262,281,286-294
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "1b11f6cbdce2b95ab710b4c8391afc4d51a35253",
+  "prompts": {},
+  "sessions": {
+    "s_02590fe481f691": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab0d-d9ca-70a1-a6b4-227046245454",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+core/host/src/schedule_store/tests.rs
+  s_01969369d11cff::t_e5f27ff71e726f 389-433
+core/host/src/schedule_store/v2.sql
+  s_01969369d11cff::t_3c2a75d92e9dc8 49-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "adb624c860db52fbb5935337d6bc9ea5e2f56b20",
+  "prompts": {},
+  "sessions": {
+    "s_01969369d11cff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbec-b7cf-7142-9638-5f0708835ef0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

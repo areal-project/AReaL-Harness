@@ -1,0 +1,25 @@
+docs/guides/realtime.en.md
+  s_da520d041b19e7::t_ba4426061e3dfc 63-64
+docs/guides/realtime.md
+  s_da520d041b19e7::t_c5a589fd9a3369 63-64
+realtime/src/live_session.rs
+  s_da520d041b19e7::t_72ab6670aa9a59 85-107,138-140,177-182
+realtime/tests/transport/live_session.rs
+  s_da520d041b19e7::t_cf7006bf138d9f 217-250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "829637563f2d62cabf05e2b1d69741b9de3c2366",
+  "prompts": {},
+  "sessions": {
+    "s_da520d041b19e7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ae1b-b325-7d90-9710-e91e14439880",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

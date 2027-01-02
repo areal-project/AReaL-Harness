@@ -1,0 +1,55 @@
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_29415bf2dfc676::t_0df59f96f3ef5c 1,3,27-29,34,41,46-53,59-72,81-82,97,102-103,118-121,130,132-133,204,211-214,242-244,261,277-278,320-322,330,338-342,345,347,350-353,364-369,374-380,383-422,425-429,432-437,440-442,451,453-454,456-466,468,478-484,487-494,496-497,500-509,513,518-532,538,540,543,548,550,554-574,625-645,687-689,696-697,739-743,762-783,785-824,831-853,856,858,872-876,885-887,893,895-900,902,910-913,915,972-990,992-997,999-1041,1045-1159,1162-1163,1165-1179,1181-1225,1228-1306,1309-1315,1317-1328,1330-1350,1352-1354,1356,1361-1392,1397-1400,1406,1439,1477-1482,1493
+clients/nsh/features/settings/pages/ProviderCard.tsx
+  s_29415bf2dfc676::t_0df59f96f3ef5c 1-459
+clients/nsh/features/settings/pages/ProviderConnectionEditor.tsx
+  s_29415bf2dfc676::t_0df59f96f3ef5c 1-855
+clients/nsh/tests/ModelsWorkbenchOptionA.test.tsx
+  s_29415bf2dfc676::t_0df59f96f3ef5c 7,14-16,64,66,80,86-111,114-115,117,125-133,135-139,142,147-208
+clients/nsh/tests/ProviderLifecycleProbe.tsx
+  s_29415bf2dfc676::t_0df59f96f3ef5c 15-21,23-28,48-50,64,68-71,75-77,82-90
+clients/nsh/verification/style-budget.json
+  s_29415bf2dfc676::t_1e8e9bc873dc9a 2-3,12-13,17-18,27-28,37-38,47-48
+clients/nsh/tests/LazySettings.test.tsx
+  s_29415bf2dfc676::t_0df59f96f3ef5c 34-35
+clients/nsh/features/settings/pages/ChatGPTSubscriptionSection.tsx
+  s_29415bf2dfc676::t_0df59f96f3ef5c 1-25,27-602
+  s_29415bf2dfc676::t_746f9f3678a27b 26
+clients/nsh/tests/visual/ModelsOptionAVisual.test.tsx
+  s_29415bf2dfc676::t_0df59f96f3ef5c 3-4,8-10,13,15-27,29-37,41
+clients/nsh/features/settings/pages/ModelRow.tsx
+  s_29415bf2dfc676::t_0df59f96f3ef5c 1-520
+clients/nsh/tests/DogfoodUiPolish.test.tsx
+  s_29415bf2dfc676::t_0df59f96f3ef5c 166-167
+clients/nsh/tests/DefaultIdleAbsence.test.tsx
+  s_29415bf2dfc676::t_0df59f96f3ef5c 117,120-122
+clients/nsh/tests/ParityLoop2.test.tsx
+  s_29415bf2dfc676::t_0df59f96f3ef5c 186-187
+clients/nsh/tests/SettingsWorkbenchUI.test.tsx
+  s_29415bf2dfc676::t_0df59f96f3ef5c 5,16,23-24,28-30,45,49,51,56,59-61,67,75,235-236,489-492,496,498,520-522,529,645-646,667-669,696,698-699,705-706,717,722-723,856-857,901-904,906,928,934,938,941-943,1025-1027
+clients/nsh/tests/Stage2VisualContracts.test.tsx
+  s_29415bf2dfc676::t_0df59f96f3ef5c 169-170,172,183,186-187,189-190,192-194
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "688ccba2190d7da0fbe9376d292e8d6d0617c2ac",
+  "prompts": {},
+  "sessions": {
+    "s_29415bf2dfc676": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "0c909239-e563-4d25-a25d-dddf5dcf65ee",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0df59f96f3ef5c": 1,
+    "t_1e8e9bc873dc9a": 1,
+    "t_44655628b4959a": 1,
+    "t_746f9f3678a27b": 1,
+    "t_c2f4935ec0cf19": 1
+  }
+}

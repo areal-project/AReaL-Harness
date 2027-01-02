@@ -1,0 +1,177 @@
+clients/client-ts/src/schedules/types.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 1-174
+core/host/src/updates.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 843-849
+clients/nsh/tests/localHostTransport.test.mjs
+  s_dd9badb1cc8599::t_2f8419280d480e 33-34,1254-1329
+  s_dd9badb1cc8599::t_bea67d600d6d03 16,1330
+clients/nsh/tests/ScheduledTasksTranscript.test.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1-31
+core/host/src/domains/codegen.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 1-576
+core/host/src/workbench_submissions.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 1108-1429
+clients/nsh/features/chat/ScheduledTriggerNotice.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1-237
+clients/client-ts/src/schedules/normalize.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 1-178
+clients/nsh/tests/ScheduledTasksTranscriptProbe.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1-57
+clients/nsh/tests/ParityLoop2.test.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 136,138,244,247,373,377-378,399-400
+clients/nsh/features/tasks/ScheduleWarningsNotice.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1-93
+clients/gui/scripts/unknown-outcome-baseline.json
+  s_dd9badb1cc8599::t_2f8419280d480e 61,63,77-79
+clients/nsh/tests/ScheduledTasksRewriteProbe.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1-443
+core/host/src/domains/tests.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 1-549
+clients/nsh/app-shell/AppShell.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 161-162,752,1416,1435,2762,3099-3103,3121-3128
+clients/nsh/features/tasks/schedulesStore.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 1-512
+core/host/src/gateway/interaction_tests.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 344-345
+clients/client-ts/src/schedules/form.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 1-169
+clients/nsh/features/tasks/ScheduleInspectorPane.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1-520
+clients/nsh/tests/NativeSettingsTasksProbe.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 5-6,10,31-136,233,306-322,330-377,873,929,932,946,961,964,977,991,994-1000,1002-1009,1026-1027
+core/host/src/domains/ping.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 1-413
+core/host/src/lifecycle/admission.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 148-174
+clients/client-ts/src/schedules/index.test.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 1-514
+core/host/src/loopback.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 309-310,1205-1220,1341-1346,1412,1458-1460,1465-1507,1522-1559,1729-1971,2416-2437,2441,2652-2654
+core/host/src/loopback_tests.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 6-7
+clients/nsh/features/tasks/ScheduledTasksWorkspace.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1-496
+clients/nsh/tests/visual/ProdTasksEmptyApp.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1-4,6-27
+clients/nsh/scripts/nsh.sh
+  s_dd9badb1cc8599::t_2f8419280d480e 213-247
+clients/nsh/features/tasks/ScheduleListPane.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1-636
+core/host/src/gateway/relay.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 121,139-207,217-227,757,812
+clients/nsh/features/tasks/catalog.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 167,176-208
+  s_dd9badb1cc8599::t_86c4e40c2c6a9f 209
+clients/client-ts/package.json
+  s_dd9badb1cc8599::t_2f8419280d480e 18
+clients/gui/scripts/journey-manifest.json
+  s_dd9badb1cc8599::t_2f8419280d480e 360-361
+clients/nsh/generated/domains/_ping.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 1-187
+clients/client-ts/src/schedules/presentation.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 1-444
+clients/nsh/features/chat/ChatFeature.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1,181-184,765-768,770-786,2491,2836
+core/host/src/server.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 765-771,781,1094-1097
+core/host/examples/remote-relay-fixture.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 2
+core/host/src/upgrade_handoff.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 151-167
+clients/nsh/features/chat/types.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 281
+core/host/src/client.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 140-158,165
+core/host/src/gateway/owner.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 14,82-103,108,122,548,552-556,565,916-917
+clients/client-ts/src/index.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 15
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 889,893-895,905,914-918,921,933-936,938,955,957-959
+core/host/src/journal.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 266-272,796-938
+  s_dd9badb1cc8599::t_29ec0a0a3e8067 939
+core/host/src/staged_runtime/update.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 21,29-31,34-36,41-48,70-72,97-99,102-176
+clients/nsh/features/tasks/tasksController.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 7,438-457,754,771-773,944,950,963,969-976,978-990
+core/host/src/domains_integration_tests.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 1-1061
+core/host/src/lib.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 26-27,304-309
+  s_dd9badb1cc8599::t_abb77c949b57cc 310-311
+scripts/tests/test_verification.py
+  s_dd9badb1cc8599::t_2f8419280d480e 8,1399,1402,1406-1922
+  s_dd9badb1cc8599::t_1431fad8e37226 1923
+clients/nsh/features/chat/Transcript.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1,3,105-110,139,1485-1504,1783-1789,1792-1797
+clients/nsh/verification/L1Paused.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 3,9-23
+clients/nsh/features/tasks/hostSchedules.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 2-5,21-44,47-52,65,95-98,106-110,119-120,137,147-151
+clients/nsh/features/tasks/ScheduleRunHistory.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1-231
+clients/nsh/tests/visual/ScheduledTasksParityVisual.test.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1-44
+core/host/examples/generate-domain-contracts.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 1-46
+core/host/src/domains/schema.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 1-312
+core/host/src/gateway/session.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 301-304,373,423-424,560-572,626,641-644,769-770,831-832,846-854,860-862,880-891,897-941,1089-1128,1140-1142,1415-1417,1442-1443,1481-1482,2579-3576
+core/host/src/domain_store.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 1-173
+clients/nsh/tests/ScheduledTasksRewrite.test.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1-340
+clients/nsh/features/tasks/index.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 3-49
+clients/nsh/tests/visual/ScheduledTasksParityVisualProbe.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1-189
+clients/nsh/tests/scheduledTasksAuditFixture.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 1-179
+core/host/src/staged_runtime/mod.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 32-36,334-351,488-494,497
+clients/nsh/features/chat/rows.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 188,202
+core/host/src/domains/watch.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 1-698
+core/host/src/lifecycle/mod.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 53-58,312,333-355,358-363,397-424,659-709,714-718,758-762,799-808,810,819-827,833-887,894-896
+core/host/src/lifecycle/receipt.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 216-265
+clients/client-ts/src/schedules/index.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 1-4
+core/host/src/journal/lane.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 217-262
+clients/nsh/features/tasks/ScheduledTaskModal.tsx
+  s_dd9badb1cc8599::t_2f8419280d480e 1-558
+core/host/src/staged_runtime/tests.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 548-1224
+clients/nsh/features/chat/projection.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 487-490,511
+clients/nsh/features/tasks/schedulesCopy.ts
+  s_dd9badb1cc8599::t_2f8419280d480e 1-618
+core/host/src/lifecycle/anchor.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 52
+core/host/src/domains/mod.rs
+  s_dd9badb1cc8599::t_2f8419280d480e 1-636
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "88a70eb9d6d0107007229699b10a38e8eb94739d",
+  "prompts": {},
+  "sessions": {
+    "s_dd9badb1cc8599": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c776-f81e-7900-954c-a3dd02ffc31d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2f8419280d480e": 1
+  }
+}

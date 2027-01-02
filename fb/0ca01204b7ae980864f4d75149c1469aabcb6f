@@ -1,0 +1,24 @@
+clients/nsh/tests/ParityLoop2.test.tsx
+  s_1926e1113613ef::t_25aeb427d0f44e 178-269
+clients/nsh/tests/ParityLoop2Probe.tsx
+  s_1926e1113613ef::t_25aeb427d0f44e 8-10,12-15,21-26,37,58,60,62-64,67-80,82-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fb0ca01204b7ae980864f4d75149c1469aabcb6f",
+  "prompts": {},
+  "sessions": {
+    "s_1926e1113613ef": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd43-9bc5-7c00-9ef7-6d6fc3d81ed5",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_25aeb427d0f44e": 1
+  }
+}

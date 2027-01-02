@@ -1,0 +1,29 @@
+clients/gui/app/package.json
+  s_434e3ee598a7a6::t_870b8a6c42186e 3
+clients/gui/package.json
+  s_434e3ee598a7a6::t_870b8a6c42186e 3
+Cargo.toml
+  s_434e3ee598a7a6::t_c78f4dbee678e0 7
+Cargo.lock
+  s_434e3ee598a7a6::t_2356b3f1f39b1d 151,181,210,220,237,282,332,353,384,409,418,441,455,469,489,499,509,527,559,579,602
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "19d2d99257715808a6b3b6384ebf7c7a54b22efa",
+  "prompts": {},
+  "sessions": {
+    "s_434e3ee598a7a6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25a0b-9e78-7b70-b26d-a7e860981523",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_870b8a6c42186e": 1,
+    "t_c78f4dbee678e0": 1
+  }
+}

@@ -1,0 +1,28 @@
+clients/nsh/types/generated/areal-nsh-native.d.ts
+  s_0ab7fa8ee8d162::t_e21537ef84ecf1 248-249
+clients/nsh/app-shell/nativeSettings.ts
+  s_0ab7fa8ee8d162::t_f5b1af06d3eda2 1-2,27
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_0ab7fa8ee8d162::t_35acda93511beb 541-561
+clients/nsh/nsh.json
+  s_0ab7fa8ee8d162::t_68ce6b61cd543d 42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9161591bc7375cd43750e58322f3a13f43d2a2cd",
+  "prompts": {},
+  "sessions": {
+    "s_0ab7fa8ee8d162": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd80-5775-7de0-a048-07492bcaaa77",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_e21537ef84ecf1": 1
+  }
+}

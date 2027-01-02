@@ -1,0 +1,43 @@
+docs/development/testing.en.md
+  s_2ee57159cf3a9b::t_18348e425adea5 503,541,559
+  s_2ee57159cf3a9b::t_a4c31124be695a 505
+  s_2ee57159cf3a9b::t_fd1bd18553a9e1 504
+docs/development/testing.md
+  s_2ee57159cf3a9b::t_a4c31124be695a 523
+  s_2ee57159cf3a9b::t_18348e425adea5 521,559,577
+  s_2ee57159cf3a9b::t_448e8eb5dca7b4 522
+core/host/src/server_tests.rs
+  s_2ee57159cf3a9b::t_e86feea82add32 4002-4005
+  s_2ee57159cf3a9b::t_d9e33a2d680c76 3990-4001,4006-4008
+clients/gui/scripts/remote-native-host-fixture.mjs
+  s_2ee57159cf3a9b::t_5ea1cde5f0fc4b 37-45,50-55,241-245,254-256
+  s_2ee57159cf3a9b::t_99dad3f64f55ae 3-4,32-36,46-49,56-60,185-187,198-201,207,211,239-240,246-248,251,404-405,435-436,470,505-506,508-509
+clients/gui/scripts/remote-native-lldb-test-helper.mjs
+  s_2ee57159cf3a9b::t_e7f1fbb4906e38 21-22,25,27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "f63e8f4d94d48eb296ca985a978d1e3c779f2068",
+  "prompts": {},
+  "sessions": {
+    "s_2ee57159cf3a9b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a554-e1a6-7b41-8f00-e903569ca4a6",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_18348e425adea5": 1,
+    "t_5ea1cde5f0fc4b": 1,
+    "t_99dad3f64f55ae": 1,
+    "t_a4c31124be695a": 1,
+    "t_a6640a5f28c475": 1,
+    "t_d9e33a2d680c76": 1,
+    "t_e7f1fbb4906e38": 1,
+    "t_e86feea82add32": 1
+  }
+}

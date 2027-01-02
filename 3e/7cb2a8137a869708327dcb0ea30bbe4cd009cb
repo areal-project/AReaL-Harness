@@ -1,0 +1,24 @@
+core/host/tests/host_boundary/server/tests.rs
+  s_de21b96c3a3c99::t_8566b97ea4a7b5 1-3,47,53,140,679,689,777
+core/host/tests/host_boundary/operations.rs
+  s_de21b96c3a3c99::t_8566b97ea4a7b5 1-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "3e7cb2a8137a869708327dcb0ea30bbe4cd009cb",
+  "prompts": {},
+  "sessions": {
+    "s_de21b96c3a3c99": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca9a-bee8-7fb0-87a8-eed872b600c5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8566b97ea4a7b5": 2
+  }
+}

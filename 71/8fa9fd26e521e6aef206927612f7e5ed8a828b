@@ -1,0 +1,34 @@
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_aa489072f4f87e::t_264518eadf3faf 162-164,168-175,273,279-289
+clients/nsh/features/settings/pages/BrowserSessionPluginsPages.tsx
+  s_aa489072f4f87e::t_cfcd0910cb455b 302-304
+clients/nsh/ext/areal-nsh-native/browser-webkit/tests/SlotTests.m
+  s_aa489072f4f87e::t_7aa72b312f6aa5 14,46-64
+clients/nsh/ext/areal-nsh-native/browser-webkit/tests/loopback.py
+  s_aa489072f4f87e::t_73e0cda29789b3 1-44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "718fa9fd26e521e6aef206927612f7e5ed8a828b",
+  "prompts": {},
+  "sessions": {
+    "s_aa489072f4f87e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c782-d730-76a3-b588-afb8274f6632",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0a02dd23748850": 1,
+    "t_264518eadf3faf": 1,
+    "t_9b9a2648b5c0e9": 1,
+    "t_ad02a82f4b3805": 1,
+    "t_cfcd0910cb455b": 1,
+    "t_d4ab44b5aca42f": 1,
+    "t_ddb5cf8e52961e": 1
+  }
+}

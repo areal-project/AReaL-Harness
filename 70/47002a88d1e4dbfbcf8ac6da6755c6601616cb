@@ -1,0 +1,41 @@
+.github/workflows/nsh.yml
+  s_11de061b433735::t_dfbf5e12304806 29-30,35
+clients/nsh/ext/areal-nsh-native/Cargo.lock
+  s_351ce601077be9::t_040b9b1336858b 1082-1083,1109-1110,1138-1139
+clients/nsh/nsh-toolchain.json
+  s_11de061b433735::t_68a6a2cb7e60db 2-4,6-8,12-13,16-17
+clients/nsh/patches/nsh-platform-macos-02c8f4f.patch
+  s_351ce601077be9::t_8af3b936caa9c6 1-10,12,15,21,28,54,143,149,151,181,188-189,194,209-229
+clients/nsh/scripts/test_nsh_toolchain.py
+  s_11de061b433735::t_d5d3d44e28c50b 110-114,116,122-155
+clients/nsh/verification/Cargo.lock
+  s_351ce601077be9::t_28d50f862cf576 52,742,822,824,856,894,896-899,909-910,924,941-942,945-946,949,951,1365,1450,2098-2099,2125-2126,2164-2165,2201-2202,2225-2226,2262-2263,2275-2276,2285,2290-2291,2304-2305,2437-2438,2440,2450-2451,2454,2464-2466,2468,2617-2618,2627-2628,2720,2722,2734,2766,2768,2776,2778,2789,2791,2804,2806,2815,2821-2822,2824,2829,2836,2841,2851,2863,2865,3068-3069,3120-3121,3125,3128-3129,3366,3368,3489,3677,4578-4579
+clients/nsh/verification/stream_window.py
+  s_11de061b433735::t_6c7d4073e23872 101,104-105
+scripts/check-nsh-macos.sh
+  s_11de061b433735::t_dd9ec5574aafcf 7,20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "7047002a88d1e4dbfbcf8ac6da6755c6601616cb",
+  "prompts": {},
+  "sessions": {
+    "s_11de061b433735": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "079a7add-a25b-441f-bcd2-938ad8698bed",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_351ce601077be9": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3b6995cc-21db-4e25-a809-12750bd727a1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

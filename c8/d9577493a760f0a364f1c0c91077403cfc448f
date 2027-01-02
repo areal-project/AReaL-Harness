@@ -1,0 +1,34 @@
+clients/nsh/features/chat/ComposerQueueBar.tsx
+  s_78a1067faba642::t_a6b5a9be2973f2 75-78,81,214,216-263,267-268,279,283-295
+  s_78a1067faba642::t_d946388b85123f 313
+clients/nsh/tests/ChatReading.test.tsx
+  s_78a1067faba642::t_736c00b7c3dedd 34,46,50-58,60-61,63
+  s_78a1067faba642::t_1c2fb56a84a623 43,59,62,64-65
+clients/nsh/tests/Dogfood5UiBugs.test.tsx
+  s_78a1067faba642::t_a6b5a9be2973f2 57-58
+  s_78a1067faba642::t_fadb3aaea4d411 52-54,59-70
+  s_78a1067faba642::t_ae773d13f47183 45-51,71-72
+clients/nsh/features/chat/rows.ts
+  s_78a1067faba642::t_04344f9589f59c 188,219,266,280-281
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c8d9577493a760f0a364f1c0c91077403cfc448f",
+  "prompts": {},
+  "sessions": {
+    "s_78a1067faba642": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d48a-59e3-79b3-8cf2-d4b0ec193399",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_736c00b7c3dedd": 1,
+    "t_a6b5a9be2973f2": 1,
+    "t_fadb3aaea4d411": 1
+  }
+}

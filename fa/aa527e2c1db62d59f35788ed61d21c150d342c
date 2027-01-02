@@ -1,0 +1,19 @@
+clients/gui/scripts/unknown-outcome-baseline.json
+  s_7f2114d2843238::t_cea0885053b5a2 61,63,77-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "faaa527e2c1db62d59f35788ed61d21c150d342c",
+  "prompts": {},
+  "sessions": {
+    "s_7f2114d2843238": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c661-26b3-77a1-a5c1-314f3a971c7b",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

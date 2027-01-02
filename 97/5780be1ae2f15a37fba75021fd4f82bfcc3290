@@ -1,0 +1,29 @@
+clients/gui/pnpm-workspace.yaml
+  s_c5a1d6f7aff3fa::t_201b7b40bf3d5b 53-54,57-58
+package.json
+  s_c5a1d6f7aff3fa::t_ee82e46f0a8077 25
+clients/gui/pnpm-lock.yaml
+  s_c5a1d6f7aff3fa::t_ed38ebeb10ec00 28-29,32-33,172-173,209-210,235,4154-4156,4419-4420,4950-4953,5053,5172-5174,6051-6052,6693,6702,6720,7000,8554,8744,8860,9273,9345,9714,9716-9717,10072,10795-10798,10800,10886,10888,11064,12121
+package-lock.json
+  s_c5a1d6f7aff3fa::t_c70ae0f2b972b8 12,93-95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "975780be1ae2f15a37fba75021fd4f82bfcc3290",
+  "prompts": {},
+  "sessions": {
+    "s_c5a1d6f7aff3fa": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "7a2fd236-1972-4652-b0dd-b3c99fbcc2ca",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_201b7b40bf3d5b": 1,
+    "t_ee82e46f0a8077": 1
+  }
+}

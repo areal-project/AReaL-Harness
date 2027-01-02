@@ -1,0 +1,117 @@
+clients/nsh/features/chat/composer/uiHelpers.ts
+  s_7582a8a41750f6::t_5b1970ceb39992 121
+core/host/src/server.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 333-335,426,884-885,1613,4709-4715,4760-4765
+core/host/src/provider_probe.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 58-94
+clients/nsh/shared/i18n.ts
+  s_7582a8a41750f6::t_5b1970ceb39992 8-14
+clients/nsh/tests/LiveDogfood4BugsProbe.tsx
+  s_7582a8a41750f6::t_5b1970ceb39992 1-258,261-262,283-379
+  s_7582a8a41750f6::t_e3fbbbafac74da 259-260,263-282
+core/host/src/workbench_route.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 539-567,815-821
+scripts/tests/test_ci_scope.py
+  s_7582a8a41750f6::t_5b1970ceb39992 292-378
+core/engine/src/store/lazy/tests.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 407-440
+  s_7582a8a41750f6::t_13f245c121b23a 406
+core/host/src/loopback.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 279,987,1045
+core/server/src/lib.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 507,550,565,570,619,684,686,705,707-710,743,750-751,756-757,760,762,830,903-908
+core/server/src/startup_tests.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 44-50,60,107-133
+scripts/ci-scope.py
+  s_7582a8a41750f6::t_5b1970ceb39992 598-655,738,762-765,767,787,802,1510-1511,1523-1525,1818-1819,2632,2637,2639,2641
+core/host/src/idle.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 4-6,19-49,51,60-67,102-107,133-135,173,292,296,298-299,355-359,374,379-389,419,535-639,647,650
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_7582a8a41750f6::t_5b1970ceb39992 431-439,443-447
+core/host/src/vault.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 193-194,228-229,604-607,1139,1224,1228-1255,1360,1370,1377,1380-1392,1460-1462,1464-1496,1616-1617,1655-1656,1683-1688
+core/host/src/loopback_tests.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 5145-5174
+  s_7582a8a41750f6::t_2fffb5f78bf4c6 5144
+scripts/ci-preflight.py
+  s_7582a8a41750f6::t_5b1970ceb39992 901-922
+clients/nsh/features/terminal/session.ts
+  s_7582a8a41750f6::t_5b1970ceb39992 71-72,75-76,78-80,82-83,86-89,91-98,113,119-122,125-126,298-306,321-322
+clients/nsh/features/chat/SessionControls.tsx
+  s_7582a8a41750f6::t_5b1970ceb39992 108-111,121,123-125,128,135-137
+core/host/src/workbench_route_tests.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 1579-1894
+clients/nsh/features/chat/composer/suggestions.ts
+  s_7582a8a41750f6::t_5b1970ceb39992 3-12,19-21,52-53,63
+clients/nsh/transports/localHostTransport.ts
+  s_7582a8a41750f6::t_5b1970ceb39992 5,257,1049
+clients/nsh/tests/LiveDogfood4Bugs.test.tsx
+  s_7582a8a41750f6::t_5b1970ceb39992 1-96,98-243
+  s_7582a8a41750f6::t_e3fbbbafac74da 97
+scripts/check-changed.py
+  s_7582a8a41750f6::t_5b1970ceb39992 214-218,470-491,515-516,621-625,798,868-894,896,898-900,902,909,911-917,919,940-942,949-958,960-969,986-987,991,993-994,999-1006,1018-1019,1024-1026,1028-1034,1037-1048,1052-1070,1076,1089-1090,1093,1187,1251-1257,1270,1278,1310,1326
+scripts/disk-gc.py
+  s_7582a8a41750f6::t_5b1970ceb39992 1-670
+scripts/tests/test_nsh_premerge_check.py
+  s_7582a8a41750f6::t_5b1970ceb39992 1-350
+scripts/tests/test_disk_gc.py
+  s_7582a8a41750f6::t_5b1970ceb39992 1-486
+clients/nsh/features/chat/composer/catalog.ts
+  s_7582a8a41750f6::t_5b1970ceb39992 312,319,322,324-330
+core/host/src/model_application_tests.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 755
+clients/nsh/transports/nativeDesktop.ts
+  s_7582a8a41750f6::t_5b1970ceb39992 70-82,87,92,97-111
+clients/nsh/features/chat/workflows.ts
+  s_7582a8a41750f6::t_5b1970ceb39992 241-246,678-682
+core/host/src/gateway/session.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 192-196,208-211,213-219,221
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_7582a8a41750f6::t_5b1970ceb39992 78-87,123-126,203,258,277-293,361-371,406-429,516
+clients/nsh/App.tsx
+  s_7582a8a41750f6::t_5b1970ceb39992 7,13,28-29,38-50,64-73
+core/host/src/provider_catalog.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 345-393,399,404,466-470
+clients/nsh/app-shell/AppShell.tsx
+  s_7582a8a41750f6::t_5b1970ceb39992 67-72,271-272,700,871-906,3354-3363
+clients/nsh/app-shell/notifications.ts
+  s_7582a8a41750f6::t_5b1970ceb39992 2-3,168-249
+clients/nsh/tests/Terminal.test.tsx
+  s_7582a8a41750f6::t_5b1970ceb39992 121-224
+core/engine/src/desktop/server.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 608,616,628-632
+core/host/src/credential_io.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 9,22-25,65-66,76-87,99,436-441,467-471,485-493,1107,1564-1594,1886
+core/host/src/provider_config.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 287,455,461-463,467-468,482-484,488-527,531-543
+  s_7582a8a41750f6::t_b77db642e20613 544
+scripts/tests/test_check_changed.py
+  s_7582a8a41750f6::t_5b1970ceb39992 1827-2158
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_7582a8a41750f6::t_5b1970ceb39992 814,817,823
+core/host/src/provider_vault.rs
+  s_7582a8a41750f6::t_5b1970ceb39992 1-132
+scripts/nsh-premerge-check.py
+  s_7582a8a41750f6::t_5b1970ceb39992 1-685
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7cbf52d5e35875ab43099d82636cb3f0a1d46f93",
+  "prompts": {},
+  "sessions": {
+    "s_7582a8a41750f6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c4da-c293-7693-a2e5-a8e31b852638",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5b1970ceb39992": 2,
+    "t_cae81fbcdd947f": 2,
+    "t_e3fbbbafac74da": 2
+  }
+}

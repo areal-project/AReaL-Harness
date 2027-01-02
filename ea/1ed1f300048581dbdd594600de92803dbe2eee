@@ -1,0 +1,26 @@
+clients/nsh/tests/FirstMessageProbe.tsx
+  s_715ea5b39c78fe::t_e501f0447684c6 12,22-23
+clients/nsh/tests/FirstMessage.test.tsx
+  s_715ea5b39c78fe::t_907a9e30e1ded9 8,13,73
+  s_715ea5b39c78fe::t_e501f0447684c6 30,47-49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ea1ed1f300048581dbdd594600de92803dbe2eee",
+  "prompts": {},
+  "sessions": {
+    "s_715ea5b39c78fe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c492-85ea-7343-be5c-1c0fa64f56ec",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_907a9e30e1ded9": 1,
+    "t_e501f0447684c6": 1
+  }
+}

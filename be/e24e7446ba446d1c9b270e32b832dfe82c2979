@@ -1,0 +1,44 @@
+scripts/verification.py
+  s_14f18e668280b1::t_bee3063d522f34 59,155,229-232
+  s_14f18e668280b1::t_a504a6cacef2e8 38-58,60-77,80-81,84-85,88,102,104-110,116-119,126-139,146,152,169,190-209,214-215,219-222,226-227,446-448
+scripts/pre-review.py
+  s_14f18e668280b1::t_4cd93cbeed11d9 56,441-444
+scripts/prepare-runtime-shell.py
+  s_14f18e668280b1::t_27cd9954ea80c5 120-138,142-157,159,298,300,303-304,306-307,310-315
+  s_14f18e668280b1::t_bee3063d522f34 139-141
+scripts/tests/test_runtime_shell.py
+  s_14f18e668280b1::t_cd8eef57c52e4b 99-178
+scripts/tests/test_verification.py
+  s_14f18e668280b1::t_c02f176df95d42 365-443
+  s_14f18e668280b1::t_bee3063d522f34 296-299
+  s_14f18e668280b1::t_29fa7a03f1e832 240,245-256,260-295,300-354,459,468-472
+scripts/tests/test_pre_review.py
+  s_14f18e668280b1::t_4867eeedec6d71 337-340,343,355-357
+  s_14f18e668280b1::t_bee3063d522f34 358-363
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "bee24e7446ba446d1c9b270e32b832dfe82c2979",
+  "prompts": {},
+  "sessions": {
+    "s_14f18e668280b1": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "ad552643-c25f-449e-9eff-da36afc3519d",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_27cd9954ea80c5": 2,
+    "t_29fa7a03f1e832": 1,
+    "t_4867eeedec6d71": 1,
+    "t_4cd93cbeed11d9": 2,
+    "t_a504a6cacef2e8": 2,
+    "t_bee3063d522f34": 2,
+    "t_c02f176df95d42": 2,
+    "t_cd8eef57c52e4b": 1
+  }
+}

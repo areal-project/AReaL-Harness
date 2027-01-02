@@ -1,0 +1,82 @@
+clients/client-ts/src/host-errors/index.test.ts
+  s_cc1e4b8adc6d4f::t_922043d680f000 1,4-12,17-38,40-51
+  s_cc1e4b8adc6d4f::t_f9d483988f81a3 3,39
+  s_cc1e4b8adc6d4f::t_f989cb43a03a43 13-16
+  s_cc1e4b8adc6d4f::t_00e37da29db299 2
+clients/nsh/transports/localHostTransport.ts
+  s_cc1e4b8adc6d4f::t_00e37da29db299 1,133,503,518,535,589-590,606,613,775,1057
+  s_cc1e4b8adc6d4f::t_aaea24173e5744 5
+clients/client-ts/src/host-errors/index.ts
+  s_cc1e4b8adc6d4f::t_f9d483988f81a3 35,70-71
+  s_cc1e4b8adc6d4f::t_00e37da29db299 1-28,33-34,36-50,56-69,72-76
+  s_cc1e4b8adc6d4f::t_f989cb43a03a43 29-32
+  s_cc1e4b8adc6d4f::t_ebe40854132431 51-55
+clients/nsh/shared/commandIdentity.ts
+  s_cc1e4b8adc6d4f::t_00e37da29db299 1-3
+clients/client-ts/src/command-identity/index.ts
+  s_cc1e4b8adc6d4f::t_00e37da29db299 1-11,13-16,18-26
+  s_cc1e4b8adc6d4f::t_f9d483988f81a3 12,17
+clients/client-ts/src/command-identity/index.test.ts
+  s_cc1e4b8adc6d4f::t_922043d680f000 1-5,7,10-13,17-20
+  s_cc1e4b8adc6d4f::t_f9d483988f81a3 6,8-9,14-16
+clients/gui/renderer/src/recoveryPresentation.ts
+  s_cc1e4b8adc6d4f::t_00e37da29db299 1,56
+clients/gui/renderer/src/errors/errorCopy.ts
+  s_cc1e4b8adc6d4f::t_f9d483988f81a3 1,5
+clients/gui/packages/client/src/node/host-client.ts
+  s_cc1e4b8adc6d4f::t_f989cb43a03a43 486,527
+  s_cc1e4b8adc6d4f::t_f9d483988f81a3 241-242,244
+  s_cc1e4b8adc6d4f::t_b69624c299c6fc 1,243,325,476-479,497-499,503,508,529,664
+  s_cc1e4b8adc6d4f::t_54c83af7fa61ba 495-496
+clients/client-ts/src/index.ts
+  s_cc1e4b8adc6d4f::t_00e37da29db299 1,7-8
+clients/nsh/shared/hostRpcError.ts
+  s_cc1e4b8adc6d4f::t_00e37da29db299 1-2,4-5,8-10,12,14-15,20,27
+  s_cc1e4b8adc6d4f::t_e51e1f3173234c 3
+clients/client-ts/src/host-errors/transport.ts
+  s_cc1e4b8adc6d4f::t_b69624c299c6fc 24
+  s_cc1e4b8adc6d4f::t_f989cb43a03a43 23
+  s_cc1e4b8adc6d4f::t_00e37da29db299 1-8,20-22,25-30
+  s_cc1e4b8adc6d4f::t_e04ba9c4b5735d 9-19
+clients/gui/vite.config.mts
+  s_cc1e4b8adc6d4f::t_e139fb24c8d6b3 319
+clients/gui/scripts/host-client.test.mjs
+  s_cc1e4b8adc6d4f::t_fe8e8d3d8b2b39 24-30,32,36-37
+  s_cc1e4b8adc6d4f::t_942e93b91d9f5f 31,34-35
+  s_cc1e4b8adc6d4f::t_b69624c299c6fc 33
+clients/client-ts/package.json
+  s_cc1e4b8adc6d4f::t_3f2361ef2f84b6 11-12
+clients/gui/packages/client/package.json
+  s_cc1e4b8adc6d4f::t_ef417274fb94e1 25
+clients/gui/pnpm-lock.yaml
+  s_cc1e4b8adc6d4f::t_4d25230b55ac1d 236-238,421-423
+clients/gui/renderer/package.json
+  s_cc1e4b8adc6d4f::t_860c13bef58a79 14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "26173f05917e021148edac8f9928278c95442ca2",
+  "prompts": {},
+  "sessions": {
+    "s_cc1e4b8adc6d4f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b607-3a4c-72d0-8cef-12e384aca16f",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00e37da29db299": 1,
+    "t_922043d680f000": 1,
+    "t_942e93b91d9f5f": 1,
+    "t_b69624c299c6fc": 1,
+    "t_e0114d53904660": 1,
+    "t_e139fb24c8d6b3": 1,
+    "t_f989cb43a03a43": 1,
+    "t_f9d483988f81a3": 1,
+    "t_fe8e8d3d8b2b39": 1
+  }
+}

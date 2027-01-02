@@ -1,0 +1,22 @@
+core/engine/src/plugin_hooks/runner.rs
+  s_5f9171ae82b705::t_17c3482a2efd22 225,309-331,353
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "bc58ec2db81e738b2adb5e85020a3309b5da0e81",
+  "prompts": {},
+  "sessions": {
+    "s_5f9171ae82b705": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca9b-3c08-7792-a1b0-2d5d9c5c0802",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_17c3482a2efd22": 1
+  }
+}

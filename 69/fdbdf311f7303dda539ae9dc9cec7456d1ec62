@@ -1,0 +1,19 @@
+core/engine/src/task_mode/desktop_schedules_tests.rs
+  s_01969369d11cff::t_f4b383fb1410de 1775-1837
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "69fdbdf311f7303dda539ae9dc9cec7456d1ec62",
+  "prompts": {},
+  "sessions": {
+    "s_01969369d11cff": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbec-b7cf-7142-9638-5f0708835ef0",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,58 @@
+clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/task-center.css
+  s_7ff545ebecc00a::t_f4c1161390d597 337,340,343,359-366,697-698,704-709
+clients/gui/renderer/src/task-center/taskPresentation.test.ts
+  s_7ff545ebecc00a::t_6b8b7c9400fe6f 249-337
+  s_7ff545ebecc00a::t_f1d0553dd92eed 5
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_7ff545ebecc00a::t_3f7c83cdf8807a 453-455
+  s_7ff545ebecc00a::t_0c660bf30a57da 26,116,161-171,173,188-201,203-206,209-214,291,435-452,456-465
+clients/gui/renderer/src/i18n/messages/operations.ts
+  s_7ff545ebecc00a::t_e9e8ae65e67661 657-664
+clients/gui/renderer/src/task-center/taskPresentation.ts
+  s_7ff545ebecc00a::t_8480536425e30a 8-22,24-42,123,128,131
+clients/gui/renderer/src/TaskCenter.test.tsx
+  s_7ff545ebecc00a::t_0909377a758cfa 513-626
+clients/gui/renderer/src/task-center/TaskCenterRedesign.browser.test.tsx
+  s_7ff545ebecc00a::t_3ebc8e0d435225 8
+  s_7ff545ebecc00a::t_b03ecde4d3730f 12,18,42-43,1285-1286
+  s_7ff545ebecc00a::t_c74d5afa7d750a 15,857,859-868,875-876
+  s_7ff545ebecc00a::t_b5faa78b60968d 813-816
+  s_7ff545ebecc00a::t_d0eefb60e19aa2 736-806,817-856,877-882,884-920,922-937,941-970,974-992,1011-1028,1038-1048,1063-1073,1088-1100,1108-1110,1114-1116,1119-1194,1202-1218,1227-1233,1236-1284,1287-1298,1303-1321,1324,1327-1333
+  s_7ff545ebecc00a::t_d22624d8839832 807-812,858,869-870,872-874,883
+  s_7ff545ebecc00a::t_3f7c83cdf8807a 871,921,938-940,971-973,993-1010,1029-1037,1049-1062,1074-1087,1101-1107,1111-1113,1117-1118,1195-1201,1219-1226,1234-1235,1299-1302,1322-1323,1325-1326
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "87fead48990bfa63ae20c57f3690e33029be1947",
+  "prompts": {},
+  "sessions": {
+    "s_7ff545ebecc00a": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "63de9203-f965-4bb0-b9c6-dbd3407247a1",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0909377a758cfa": 1,
+    "t_0c660bf30a57da": 1,
+    "t_3ebc8e0d435225": 1,
+    "t_3f7c83cdf8807a": 1,
+    "t_6b8b7c9400fe6f": 1,
+    "t_8480536425e30a": 1,
+    "t_a110f2fd25f2aa": 1,
+    "t_aa21f93ed5bc9f": 1,
+    "t_b03ecde4d3730f": 1,
+    "t_b5faa78b60968d": 1,
+    "t_c74d5afa7d750a": 1,
+    "t_d0eefb60e19aa2": 1,
+    "t_d22624d8839832": 1,
+    "t_d902aeb6c0bf3b": 1,
+    "t_e9e8ae65e67661": 1,
+    "t_f1d0553dd92eed": 1,
+    "t_f4c1161390d597": 1
+  }
+}

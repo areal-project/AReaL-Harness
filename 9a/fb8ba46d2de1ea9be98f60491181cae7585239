@@ -1,0 +1,43 @@
+clients/nsh/tests/TerminalTabsProbe.tsx
+  s_53668040deacae::t_c8790db7d8c392 17,19,25,43-59,158,162
+clients/nsh/transports/windowTerminal.ts
+  s_53668040deacae::t_4f9daaeb0c4752 183-184,188-192,196-203,205-212,214-215,217,219
+clients/nsh/tests/Terminal.test.tsx
+  s_53668040deacae::t_52395124091f58 948,954,1009,1031
+  s_53668040deacae::t_b53432a04d4426 934,944-945,947,949-950,953,974,991-1008,1010-1030,1032-1034
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_53668040deacae::t_0f70264a54ccb4 10,237,519-527
+clients/nsh/features/terminal/windowChannel.ts
+  s_53668040deacae::t_f49a3d5863a558 151-152,157-160,162-165
+clients/nsh/tests/localHostTransport.test.mjs
+  s_53668040deacae::t_889d3f9c52c88a 684-770
+clients/nsh/features/terminal/session.ts
+  s_53668040deacae::t_e8c6ac45ee82e3 219,410-411,417-420,422-425
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9afb8ba46d2de1ea9be98f60491181cae7585239",
+  "prompts": {},
+  "sessions": {
+    "s_53668040deacae": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "856ed6ce-c99f-44d5-aca1-b1d808c6644d",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0f70264a54ccb4": 1,
+    "t_4f9daaeb0c4752": 1,
+    "t_52395124091f58": 1,
+    "t_889d3f9c52c88a": 1,
+    "t_b53432a04d4426": 1,
+    "t_c8790db7d8c392": 1,
+    "t_cfb4fc24244646": 1,
+    "t_e8c6ac45ee82e3": 1,
+    "t_f49a3d5863a558": 1
+  }
+}

@@ -1,0 +1,22 @@
+scripts/mutation-gate.mjs
+  s_eac294683ac39a::t_8ed07d008c3337 5,7-8,11,15,263,265-266,269-324
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "eb4ea9ddcd8b112bad42391c076bd319cbd06be7",
+  "prompts": {},
+  "sessions": {
+    "s_eac294683ac39a": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "24263ac6-31ee-4757-b294-22fe38af0b54",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8ed07d008c3337": 1
+  }
+}

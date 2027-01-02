@@ -1,0 +1,25 @@
+clients/nsh/features/settings/copy.ts
+  s_8e8f2f0f6a2b9a::t_22731b5f4269d7 914-916,918-921,995,1002,1005,1054,1056,1119,1165,1264,1315
+clients/nsh/shared/i18n.ts
+  s_8e8f2f0f6a2b9a::t_c7f3f094e1cbac 38,184,195-196,203,211,220-222,224,229,262,288,293,295,301,303,321,339,374,399-400,517,988,1026,1029,1067-1068,1105-1106,1108,1119-1120,1209,1274,1300,1321,1333,1406,1410-1411,1444-1445,1448,1471,1481-1482,1499-1500,1503,1562,1590-1593,1611,1615,1617
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_8e8f2f0f6a2b9a::t_488034a31a8141 1023
+clients/nsh/tests/SideChat.test.tsx
+  s_8e8f2f0f6a2b9a::t_7f4a455bfed81b 3716
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "38c514f72be0f09f68c4eb05cb1f0f81201e10b7",
+  "prompts": {},
+  "sessions": {
+    "s_8e8f2f0f6a2b9a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abbf-bcfb-79d2-97f6-7001774a8dc9",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+clients/nsh/tests/Theme.test.tsx
+  s_ef41c2235d9afa::t_3f3fbec2c43b80 7-9,11-12,18,20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "187ddb461207a4b6eaa552e905db1df825a3849b",
+  "prompts": {},
+  "sessions": {
+    "s_ef41c2235d9afa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c06c-fa27-7641-98ee-cf539beb6da8",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

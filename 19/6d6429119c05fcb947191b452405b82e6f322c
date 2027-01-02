@@ -1,0 +1,22 @@
+scripts/set-version.py
+  s_fadf32b94aa595::t_ccf5ddb4981bbd 9-14,41-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "196d6429119c05fcb947191b452405b82e6f322c",
+  "prompts": {},
+  "sessions": {
+    "s_fadf32b94aa595": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "dcd4b0bb-509b-4a06-b8eb-3bd7113b9591",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ccf5ddb4981bbd": 3
+  }
+}

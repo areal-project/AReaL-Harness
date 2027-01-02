@@ -1,0 +1,102 @@
+clients/nsh/features/chat/Transcript.tsx
+  s_9673c555e788a6::t_2c02f1f5db9481 3,20,25-26,55-59,68-69,78,164-165,172-352,457,741,1315-1316,1423-1424,1439-1447,1461-1469,1517-1523,1558,1567,1592,1594-1598,1754-1760,1812,1814-1818,1854,1883,2068-2076
+  s_4d7a50d4278e25::t_28802e9f2a553f 2077
+clients/nsh/features/diff/Review.tsx
+  s_9673c555e788a6::t_1c86c3ec9370cb 2,54,61,161-165,195-200,243-258
+clients/nsh/tests/StreamFilePreviewProbe.tsx
+  s_9673c555e788a6::t_3dbf702004cf2d 203,213,293
+  s_9673c555e788a6::t_b25ca02ee3958b 32-34,37-45
+  s_9673c555e788a6::t_ab842d62456aad 6
+  s_9673c555e788a6::t_226feec6dbaa37 1-5,7-31,35-36,46-132,134-186,296-409
+  s_9673c555e788a6::t_5f809af7b6edab 133,226,230-236
+  s_9673c555e788a6::t_70e7bcd97e7bc8 187-202,204-212,214-225,227-229,237-292,294-295
+clients/nsh/features/chat/ToolEventCard.tsx
+  s_9673c555e788a6::t_4a8eb453c6bcf3 4,29-32,46-53,70-78,81-135,448-454,486-509,553-572,583,604,700,725-749
+clients/nsh/features/chat/ChatFeature.tsx
+  s_9673c555e788a6::t_d7a1dcdfa9fb81 166-175
+clients/nsh/app-shell/AppShell.tsx
+  s_9673c555e788a6::t_fe83dde0aa2670 528
+  s_9673c555e788a6::t_df7b89a54b9873 85-90,245-246,525-527,834-835,3476-3488,3929-3939,3985
+  s_9673c555e788a6::t_1566441b02b8da 820-830
+clients/nsh/features/chat/AttachmentPreview.tsx
+  s_9673c555e788a6::t_8156fbff01d2e8 2-3,5-15,18-25,34-35,51-55,60-62,66-67,72-74,76-85,95-104,120,122,140-142,144,152-174,179,182,189,192,217-240,249,265-274,315-316,319-320,322,326-331,341-350,357-358,361-362,364,366-369,392-399,401-428,450-478,483-488,492,494-513,515-522,528-570
+clients/nsh/features/files/fileRouting.ts
+  s_9673c555e788a6::t_e519994b01b762 327
+  s_9673c555e788a6::t_b7ab9735eeb2ac 113-120
+  s_9673c555e788a6::t_7eacd5a2cd9fb6 1-112,121-326,328-329
+clients/nsh/verification/style-budget.json
+  s_9673c555e788a6::t_aba303a64cdaf7 2-3
+clients/nsh/features/chat/StreamImageModal.tsx
+  s_9673c555e788a6::t_a786507405390c 1-60,63-65,67-161
+  s_9673c555e788a6::t_85d3e4d252cf56 61-62,66
+clients/nsh/features/chat/types.ts
+  s_9673c555e788a6::t_3341747133a82f 241,247-248
+clients/nsh/features/files/FilesPane.tsx
+  s_9673c555e788a6::t_5467b525441c47 1-24,26-36,38,40,42-45,47-57,60-78,84-87,90,94,98,101-111,114-116,118,129-136,139-141,149-156,159,163-219,222,224-247,250-254,257-312,316,324-326,328,333-365,367-378,381-389,393-398,400-413,415-443,450-464,468-472,475-546,548-689,691-725,728-733
+  s_9673c555e788a6::t_497253afefc102 690
+clients/nsh/shared/i18n.ts
+  s_9673c555e788a6::t_52f18664a1278c 75,78-79,83-100
+  s_9673c555e788a6::t_a460110f51070c 82
+clients/nsh/tests/StreamFilePreview.test.tsx
+  s_9673c555e788a6::t_ee54f771bbda01 134,142,152,157,162,168,172,176
+  s_9673c555e788a6::t_9785b2ce22c19e 1-133,135-141,143-151,153-156,158-161,163-167,169-171,173-175,177-219
+clients/nsh/features/chat/TurnFileSummaryCard.tsx
+  s_9673c555e788a6::t_3d262b9dce0cf2 3,5,21-22,192-208,261-266,268-288,310-319
+clients/nsh/features/chat/TurnExecutionGroup.tsx
+  s_9673c555e788a6::t_76f07659c31562 10-13,16,27-35,149-157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "61823511275f5314b08ae6bfc0caea33e9426e54",
+  "prompts": {},
+  "sessions": {
+    "s_4d7a50d4278e25": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c17c-2ccc-7fe3-b77b-f016cb295f7f",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_9673c555e788a6": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "7ddd1464-9647-4134-bb1e-fd1de4d51d04",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1566441b02b8da": 1,
+    "t_1c86c3ec9370cb": 1,
+    "t_226feec6dbaa37": 1,
+    "t_2c02f1f5db9481": 1,
+    "t_3341747133a82f": 1,
+    "t_3d262b9dce0cf2": 1,
+    "t_3dbf702004cf2d": 1,
+    "t_497253afefc102": 1,
+    "t_4a8eb453c6bcf3": 1,
+    "t_52f18664a1278c": 1,
+    "t_5467b525441c47": 1,
+    "t_5f809af7b6edab": 1,
+    "t_70e7bcd97e7bc8": 1,
+    "t_76f07659c31562": 1,
+    "t_7eacd5a2cd9fb6": 1,
+    "t_8156fbff01d2e8": 1,
+    "t_85d3e4d252cf56": 1,
+    "t_9785b2ce22c19e": 1,
+    "t_a460110f51070c": 1,
+    "t_a786507405390c": 1,
+    "t_ab842d62456aad": 1,
+    "t_aba303a64cdaf7": 1,
+    "t_b25ca02ee3958b": 1,
+    "t_b7ab9735eeb2ac": 1,
+    "t_d7a1dcdfa9fb81": 1,
+    "t_df7b89a54b9873": 1,
+    "t_e519994b01b762": 1,
+    "t_ee54f771bbda01": 1,
+    "t_fe83dde0aa2670": 1
+  }
+}

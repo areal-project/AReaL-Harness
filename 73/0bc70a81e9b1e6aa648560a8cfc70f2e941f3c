@@ -1,0 +1,55 @@
+clients/nsh/tests/AutomationsChromeBudgetProbe.tsx
+  s_e773f628ccb210::t_5785a92a166420 1-189
+clients/nsh/tests/visual/TasksParityVisual.test.tsx
+  s_e773f628ccb210::t_bcdb4dfc3ce43c 18-19
+clients/nsh/features/tasks/ScheduleListPane.tsx
+  s_e773f628ccb210::t_4e60f9fb4d5630 35-36,38,95,98-99,103-125,132-136,157-158,160-162,167-177,182-183,249-275,283,297-298,325-361,363-382,384-417,419-421,431-432,442,449,462-463,468,543,559,563-589,594,626-651,716,723-729,731,739,742
+clients/nsh/tests/AutomationsChromeBudget.test.tsx
+  s_e773f628ccb210::t_815c48ff47e697 1-138
+clients/nsh/features/tasks/schedulesCopy.ts
+  s_e773f628ccb210::t_6ba67d57a3dfd8 23-30,163,168-169,171-178,329,334-335,337-344
+clients/nsh/features/tasks/ScheduleInspectorPane.tsx
+  s_e773f628ccb210::t_37d01d4851422b 34,92,108,113-115,332-352,468
+clients/nsh/scripts/check-chrome-budget.mjs
+  s_e773f628ccb210::t_c55d67a41a6852 1-256
+clients/nsh/package.json
+  s_e773f628ccb210::t_6ea30ef4a58de0 6
+clients/nsh/scripts/check-chrome-budget.test.mjs
+  s_e773f628ccb210::t_d64e3ec5a80f8d 1-134
+clients/nsh/features/tasks/ScheduleRunHistory.tsx
+  s_e773f628ccb210::t_bec56a0f991385 46,105-106,132-139,176-183
+clients/nsh/tests/ScheduleTracking.test.tsx
+  s_e773f628ccb210::t_d39f523ce746c6 47,52-55,58,63,92,96-100,104-105,110,115,119
+clients/nsh/tests/ScheduledTasksRewrite.test.tsx
+  s_e773f628ccb210::t_1c64def808f8a3 61,68-71,73-75,77,79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "730bc70a81e9b1e6aa648560a8cfc70f2e941f3c",
+  "prompts": {},
+  "sessions": {
+    "s_e773f628ccb210": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "7a55b108-dcf0-4db0-957a-22c923246f83",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1c64def808f8a3": 1,
+    "t_37d01d4851422b": 1,
+    "t_4e60f9fb4d5630": 1,
+    "t_5785a92a166420": 1,
+    "t_6ba67d57a3dfd8": 1,
+    "t_6ea30ef4a58de0": 1,
+    "t_815c48ff47e697": 1,
+    "t_bcdb4dfc3ce43c": 1,
+    "t_bec56a0f991385": 1,
+    "t_c55d67a41a6852": 1,
+    "t_d39f523ce746c6": 1,
+    "t_d64e3ec5a80f8d": 1
+  }
+}

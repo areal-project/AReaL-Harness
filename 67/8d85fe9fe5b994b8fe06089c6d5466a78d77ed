@@ -1,0 +1,34 @@
+clients/gui/packages/harness-ui/src/workbench/scheduled-workspace/task-center.css
+  s_2b9fa7ce15fd88::t_3f3e84a7078078 14-17,21
+  s_2b9fa7ce15fd88::t_bca76d9802dbc0 6-13,18-20,22-35,647-649
+clients/gui/renderer/src/task-center/TaskCenterWorkspace.tsx
+  s_2b9fa7ce15fd88::t_39caadc47700f7 363
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_2b9fa7ce15fd88::t_d2177cbc2d4f80 267
+clients/gui/scripts/support/composer-transitions.mjs
+  s_2b9fa7ce15fd88::t_b796adc4990d67 877
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "678d85fe9fe5b994b8fe06089c6d5466a78d77ed",
+  "prompts": {},
+  "sessions": {
+    "s_2b9fa7ce15fd88": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "f516002b-0c54-41e0-9c14-1604c2aeef7a",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_39caadc47700f7": 4,
+    "t_3f3e84a7078078": 4,
+    "t_49333167d4c2d3": 4,
+    "t_b796adc4990d67": 4,
+    "t_bca76d9802dbc0": 4,
+    "t_d2177cbc2d4f80": 4
+  }
+}

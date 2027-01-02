@@ -1,0 +1,22 @@
+Cargo.toml
+  s_473c96733c7546::t_89a0d4187d0958 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "31e1a23ac176f73637a6221e9dab980803391cec",
+  "prompts": {},
+  "sessions": {
+    "s_473c96733c7546": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cad1-10a3-70d1-8d2e-e5f3482fbc7d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_89a0d4187d0958": 1
+  }
+}

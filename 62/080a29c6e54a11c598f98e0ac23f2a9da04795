@@ -1,0 +1,83 @@
+clients/nsh/tests/visual/settingsWorkbenchFixtures.ts
+  s_3add22ce86343e::t_4d830c26399c55 12,45-57,1283-1291
+  s_35641a1ce7250a::t_43ba82ab7c0cb7 1292
+clients/nsh/shared/i18n.ts
+  s_3add22ce86343e::t_e4fc4b47cfc8aa 678
+clients/nsh/features/browser/BrowserWorkbench.tsx
+  s_3add22ce86343e::t_3dff8d57afb042 1,13,453-524
+clients/nsh/features/settings/pages/McpAndSkillsSections.tsx
+  s_3add22ce86343e::t_cdc7e00d2269ef 71,993,1025-1026,1032,1036,1086-1089,1113-1116,1119,1123-1126,1132
+clients/nsh/scripts/check-ui-copy.test.mjs
+  s_3add22ce86343e::t_c19041a1beb105 66-80,150,154,159
+clients/nsh/tests/visual/ComposerVisual.test.tsx
+  s_3add22ce86343e::t_0db8fc12e27064 77-84
+clients/nsh/features/settings/pages/PluginsMcpWorkbench.tsx
+  s_3add22ce86343e::t_7b55630af3699f 1575,1908-1913
+clients/nsh/scripts/check-ui-copy.mjs
+  s_3add22ce86343e::t_98b852ce020df1 64-78
+clients/nsh/tests/ColdProjectSkillsProbe.tsx
+  s_3add22ce86343e::t_3116490038110d 1-37,59-61
+  s_3add22ce86343e::t_b77ceedc208f15 38-58
+clients/nsh/tests/SettingsWorkbenchUI.test.tsx
+  s_3add22ce86343e::t_15d53a330e05ab 1074-1103
+clients/nsh/features/chat/ComposerQueueBar.tsx
+  s_3add22ce86343e::t_c8d23991906d42 77,80,83,96-294,307,311,319
+clients/nsh/tests/ComposerUI.test.tsx
+  s_3add22ce86343e::t_a312b80dd36f48 57,178-189
+  s_35641a1ce7250a::t_9f89ae0d575503 190
+clients/nsh/tests/Browser.test.tsx
+  s_3add22ce86343e::t_57bda583fd2c4a 1,232,234-238,240-280
+  s_3add22ce86343e::t_f9f44303755117 233,239
+  s_35641a1ce7250a::t_eae2642cae8d86 281
+clients/nsh/features/chat/composer/uiHelpers.ts
+  s_3add22ce86343e::t_f5a18a52a5941b 427
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "62080a29c6e54a11c598f98e0ac23f2a9da04795",
+  "prompts": {},
+  "sessions": {
+    "s_35641a1ce7250a": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "ae6b05bb-a917-4922-aaa8-0d06ec1b7105",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_3add22ce86343e": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "4126771f-10b8-4cb7-88d9-fca3f5f2911e",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0db8fc12e27064": 1,
+    "t_15d53a330e05ab": 1,
+    "t_308336e5cb81fb": 1,
+    "t_3116490038110d": 1,
+    "t_3dff8d57afb042": 1,
+    "t_4b267281f78a71": 1,
+    "t_4d830c26399c55": 1,
+    "t_57bda583fd2c4a": 1,
+    "t_5e4c39ffd5e792": 1,
+    "t_7b55630af3699f": 1,
+    "t_96a6ebf734254e": 1,
+    "t_98b852ce020df1": 1,
+    "t_a312b80dd36f48": 1,
+    "t_af0b02f68d91a7": 1,
+    "t_b77ceedc208f15": 1,
+    "t_b7d55fb413bc73": 1,
+    "t_c19041a1beb105": 1,
+    "t_c8d23991906d42": 1,
+    "t_cdc7e00d2269ef": 1,
+    "t_e4fc4b47cfc8aa": 1,
+    "t_f5a18a52a5941b": 1,
+    "t_f6ee965e0d5066": 1,
+    "t_f9f44303755117": 1
+  }
+}

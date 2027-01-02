@@ -1,0 +1,94 @@
+runtime/exec-native/src/bin/areal-browser-worker.rs
+  s_3b0bf57fb6c697::t_74f0c22043afc4 135
+  s_3b0bf57fb6c697::t_1e2d1ba5130103 1-134,136-242
+clients/gui/packages/browser-automation/src/modeBCapture.ts
+  s_3b0bf57fb6c697::t_50a60ffcb0cfbb 69
+  s_3b0bf57fb6c697::t_2b970cf40f2c5d 4,23-27,67-68,70-73,105,111
+scripts/shared-host-schedule-smoke.mjs
+  s_3b0bf57fb6c697::t_0ed5fe93db678e 357
+  s_3b0bf57fb6c697::t_f78c94bd43468a 35-41,96-104,116,176,338,347-356,358-398,410-425,469-471,510-514,517,628-630,652-664,671,694-695,724-811,822-826,829,1019-1024
+docs/design/browser.md
+  s_3b0bf57fb6c697::t_cef51b27376b3c 9-61
+clients/gui/packages/browser-automation/scripts/build.mjs
+  s_3b0bf57fb6c697::t_50a60ffcb0cfbb 6
+clients/gui/packages/browser-automation/src/modeBWorker.ts
+  s_3b0bf57fb6c697::t_50a60ffcb0cfbb 1-10,12-18,20-21,24-26,28-54,56-66,68-108,113-158,161-180
+  s_3b0bf57fb6c697::t_74f0c22043afc4 181
+  s_3b0bf57fb6c697::t_5a89387debd44b 11,19,22-23,27,55,67,109-112,159-160
+clients/gui/packages/browser-automation/src/modeBSidecar.ts
+  s_3b0bf57fb6c697::t_50a60ffcb0cfbb 119-126,128,136-138,140-141,144-157,162,297-298,300-309,312-342,345-346
+  s_3b0bf57fb6c697::t_e0ced72be22486 1,127,139,142-143,299,310-311,343-344,347-348
+clients/gui/packages/browser-automation/src/modeBBroker.ts
+  s_3b0bf57fb6c697::t_74f0c22043afc4 1-11,13-28,30-42,45,47-51,53,55,57-59,62-64,66-69,71-76,78-83,86-91,93-116,118-153,155-166,168-169,171-179,181-183
+  s_3b0bf57fb6c697::t_0ed5fe93db678e 12,43
+  s_3b0bf57fb6c697::t_3e2ce4303ca812 29,44,46,52,54,56,60-61,65,70,77,84-85,92,117,154,167,170,180
+docs/design/browser.en.md
+  s_3b0bf57fb6c697::t_cef51b27376b3c 9-61
+clients/gui/packages/client/src/websocket.ts
+  s_3b0bf57fb6c697::t_0ed5fe93db678e 216-217,239-242,257,289-295,329-332,338-348,422
+  s_3b0bf57fb6c697::t_698e222d4a6df9 82-84
+clients/gui/package.json
+  s_3b0bf57fb6c697::t_cf0f0bced0ae51 114
+clients/gui/packages/browser-automation/acceptance/mode-b-sidecar.test.cjs
+  s_3b0bf57fb6c697::t_4442f23fb16d4b 356-381
+clients/gui/packages/browser-automation/src/modeBAx.ts
+  s_3b0bf57fb6c697::t_4a5ce2ff425bd3 1-36
+clients/gui/packages/client/src/browser.ts
+  s_3b0bf57fb6c697::t_943d4c667b5757 1-333
+clients/gui/packages/client/src/index.ts
+  s_3b0bf57fb6c697::t_18f6e90bdfba0b 127-132,134
+clients/gui/renderer/src/HostBrowserPanel.tsx
+  s_3b0bf57fb6c697::t_ec2e1087d62a5c 1-113
+clients/gui/renderer/src/Preview.tsx
+  s_3b0bf57fb6c697::t_2cdb557c5079b2 1,44-51
+clients/gui/renderer/src/host-browser-preview.test.ts
+  s_3b0bf57fb6c697::t_697a53c8458145 1-162
+clients/gui/renderer/src/host-browser-preview.ts
+  s_3b0bf57fb6c697::t_800f96bee97747 1-109
+clients/gui/renderer/src/host-services.ts
+  s_3b0bf57fb6c697::t_caf2d76496fcb1 1,1096,1795
+clients/gui/renderer/src/i18n/messages/browser.ts
+  s_3b0bf57fb6c697::t_0cbbf915d2bd2c 2-8
+clients/gui/renderer/src/services.ts
+  s_3b0bf57fb6c697::t_a46cd7294d1837 307
+clients/gui/renderer/src/state/useWorkspacePreview.ts
+  s_3b0bf57fb6c697::t_c78cbe734b52e3 115-117
+clients/gui/scripts/browser-candidate-electron.test.mjs
+  s_3b0bf57fb6c697::t_bc275865dd6778 1-139
+clients/gui/scripts/test-manifest.json
+  s_3b0bf57fb6c697::t_4763bb2d2bd489 639-646
+core/host/src/browser_service/control.rs
+  s_3b0bf57fb6c697::t_d16ad24fcd7db0 133-136
+core/host/src/browser_service/mod.rs
+  s_3b0bf57fb6c697::t_97cfc03628b795 72,74,76-95
+core/host/src/browser_service/provider.rs
+  s_3b0bf57fb6c697::t_a231e2f448e4d8 59-71
+core/host/src/gateway/browser.rs
+  s_3b0bf57fb6c697::t_45649a2619ef44 295-303,312-313
+core/host/src/workbench_frontend.rs
+  s_3b0bf57fb6c697::t_31eb2fc12a4c74 31
+runtime/supervisor/src/browser_policy.rs
+  s_3b0bf57fb6c697::t_4d5f822c72b3de 53-56,80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c60fb08d3e9ae7e24588f9ba5de2a483289a0244",
+  "prompts": {},
+  "sessions": {
+    "s_3b0bf57fb6c697": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26aff-cd09-7202-a8ae-83bdd0e7bbb1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0ed5fe93db678e": 1,
+    "t_50a60ffcb0cfbb": 1,
+    "t_74f0c22043afc4": 1,
+    "t_cef51b27376b3c": 1
+  }
+}

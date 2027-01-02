@@ -1,0 +1,35 @@
+scripts/check-nsh-macos.sh
+  s_6dede4fadb0a15::t_f69d7174e1cb6b 9,13-20
+clients/nsh/verification/verify.sh
+  s_6dede4fadb0a15::t_f46ac66b0a7367 4-7,11-250
+  s_6dede4fadb0a15::t_79f02a2316e16e 270,272-273,308-312,316,326,334,345
+scripts/tests/test_nsh_verify_fast_env.py
+  s_6dede4fadb0a15::t_c008e47b3f19f3 634-635,639-640,643
+  s_6dede4fadb0a15::t_3416d7bdc5bb50 344-346,375-377,380-382,397-399,428-430,498-500
+  s_6dede4fadb0a15::t_20b63fe2bd3209 1-343,347-374,378-379,383-396,400-427,431-497,501-633,636-638,641-642,644-694
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "edb414fe86fa6a68345145a76bae2b8f705a97d3",
+  "prompts": {},
+  "sessions": {
+    "s_6dede4fadb0a15": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c854b60d-7c54-45ae-b723-9aa2544e0525",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0d3d90911db41d": 1,
+    "t_20b63fe2bd3209": 1,
+    "t_3416d7bdc5bb50": 1,
+    "t_79f02a2316e16e": 1,
+    "t_c008e47b3f19f3": 1,
+    "t_f46ac66b0a7367": 1,
+    "t_f69d7174e1cb6b": 1
+  }
+}

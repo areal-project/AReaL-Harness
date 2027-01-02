@@ -1,0 +1,24 @@
+clients/gui/packages/client/src/index.ts
+  s_67272993940bad::t_9e93d4a7f669b9 217-219,221-224,233,728-729,731,919
+clients/gui/renderer/src/conversationStop.ts
+  s_67272993940bad::t_9e93d4a7f669b9 1,41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "2903d946d79fb2fd9344e68b335f432398fd591e",
+  "prompts": {},
+  "sessions": {
+    "s_67272993940bad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2de-92bc-79d2-8a27-08f5cfb27922",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9e93d4a7f669b9": 4
+  }
+}

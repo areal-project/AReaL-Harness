@@ -1,0 +1,88 @@
+clients/gui/package.json
+  s_71567a172eff43::t_7e426f51595c05 134
+clients/nsh/features/chat/ToolEventCard.tsx
+  s_71567a172eff43::t_7e426f51595c05 1,5,30-33,47-54,72-80,83-136,449-455,487-510,554-573,584,605,701,726-750
+clients/nsh/features/chat/Transcript.tsx
+  s_71567a172eff43::t_7e426f51595c05 3,20,25-26,55-59,68-69,78,101-102,163,165,172-344,447,449,733-734,1308-1309,1416-1417,1432-1440,1454-1462,1510-1516,1551,1560,1585,1587-1591,1747-1753,1805,1807-1811,1847,1876,2061-2069
+  s_71567a172eff43::t_230ba7ff3eb534 2070
+clients/nsh/transports/localHostTransport.ts
+  s_71567a172eff43::t_7e426f51595c05 2498
+clients/nsh/features/chat/detailReads.ts
+  s_71567a172eff43::t_7e426f51595c05 1,72-163,262-265
+clients/nsh/tests/StreamFilePreviewProbe.tsx
+  s_71567a172eff43::t_7e426f51595c05 1-426
+clients/nsh/features/browser/viewport.ts
+  s_71567a172eff43::t_7e426f51595c05 1,241,1528-1534
+clients/nsh/features/chat/chatFormat.ts
+  s_71567a172eff43::t_7e426f51595c05 37-41
+clients/nsh/features/chat/previewCache.ts
+  s_71567a172eff43::t_7e426f51595c05 1-123
+clients/nsh/features/chat/TurnExecutionGroup.tsx
+  s_71567a172eff43::t_7e426f51595c05 1,11-13,26-34,148-156
+clients/nsh/tests/StreamFilePreview.test.tsx
+  s_71567a172eff43::t_7e426f51595c05 1-331
+scripts/tests/test_release.py
+  s_71567a172eff43::t_7e426f51595c05 10,466-531
+  s_71567a172eff43::t_d3233c735e2775 532
+clients/nsh/features/diff/Review.tsx
+  s_71567a172eff43::t_7e426f51595c05 2,54,57-69,74,174-178,208-214,257-272
+clients/nsh/features/files/htmlPreview.ts
+  s_71567a172eff43::t_7e426f51595c05 1-23
+clients/nsh/features/files/FilesPane.tsx
+  s_71567a172eff43::t_7e426f51595c05 1-24,26-36,38,40,42-45,47-58,61-79,85-88,91,95,99,101-113,116-118,120,131-138,141-143,151-160,163,166-224,227-252,255-284,286-304,306-319,322-323,331-333,335,340-372,374-385,388-396,400-405,407-420,422-450,457-471,475-479,482-553,555-733,736-741
+clients/nsh/features/files/fileRouting.ts
+  s_71567a172eff43::t_7e426f51595c05 1-365
+clients/gui/scripts/packaging-dependencies.test.cjs
+  s_71567a172eff43::t_7e426f51595c05 379-380,454-455,459,497-503,565,630-662,704,707-709,715-719
+clients/gui/scripts/test-manifest.test.mjs
+  s_71567a172eff43::t_7e426f51595c05 872-932
+clients/gui/scripts/package-users.test.cjs
+  s_71567a172eff43::t_7e426f51595c05 85-86,140-146,176-177,225-228,289-292,302-305,354-358
+clients/nsh/features/chat/AttachmentPreview.tsx
+  s_71567a172eff43::t_7e426f51595c05 1,3-4,6-16,19-26,35-36,45,51-55,60-62,66-67,70-73,76-79,89-98,104-108,111-119,124-126,128-129,137-160,165,168,175,178,203-226,235,251-260,301-302,305-306,308,312-317,319-323,331-340,347-348,351-352,354,356-359,382-389,391-418,440-468,473-478,482,484-503,505-512,518-560
+clients/nsh/features/chat/hostMedia.ts
+  s_71567a172eff43::t_7e426f51595c05 12,18,47,50-69,71,81,100-101
+clients/nsh/shared/attachmentDownloads.ts
+  s_71567a172eff43::t_7e426f51595c05 1-16
+clients/nsh/features/chat/StreamImageModal.tsx
+  s_71567a172eff43::t_7e426f51595c05 1-161
+clients/nsh/features/chat/projection.ts
+  s_71567a172eff43::t_7e426f51595c05 252-260,273
+clients/nsh/tests/StreamResources.test.ts
+  s_71567a172eff43::t_7e426f51595c05 1-132
+clients/nsh/features/chat/types.ts
+  s_71567a172eff43::t_7e426f51595c05 241,247-248,267
+clients/nsh/shared/i18n.ts
+  s_71567a172eff43::t_7e426f51595c05 75,78-79,82-100,226
+clients/nsh/tests/StreamSecurity.test.ts
+  s_71567a172eff43::t_7e426f51595c05 1-19
+scripts/tests/test_verification.py
+  s_71567a172eff43::t_7e426f51595c05 28-29,31,46-47
+clients/nsh/features/chat/ChatFeature.tsx
+  s_71567a172eff43::t_7e426f51595c05 164-173
+clients/nsh/app-shell/AppShell.tsx
+  s_71567a172eff43::t_7e426f51595c05 83-88,242-243,522-538,855-866,870-871,3470-3483,3927-3937,3983
+clients/nsh/features/chat/TurnFileSummaryCard.tsx
+  s_71567a172eff43::t_7e426f51595c05 3,5,21-22,192-208,261-266,268-288,310-319
+clients/nsh/verification/style-budget.json
+  s_71567a172eff43::t_478c1e018a4be6 2-3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "66edc1bdfddb892513ab050ceadc1645f4cd4c0a",
+  "prompts": {},
+  "sessions": {
+    "s_71567a172eff43": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c20f-8bda-74b3-a83b-b315377124a2",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7e426f51595c05": 1
+  }
+}

@@ -1,0 +1,47 @@
+clients/client-ts/src/schedules/index.test.ts
+  s_89bb86090cc130::t_262ef2932285bc 28-56,138-156,165-167,180-187,191-192,196,203,209-211,220,225-230,239-240,263-266,268-269,271-272,288-291,293,313,315-317,320,352,354-356,393,410,414-418,421-434,438,440-441,449,453,458-459,463,468,470-471,475-477,481,486
+  s_89bb86090cc130::t_6b155d7bd832a0 1-27,57-137,157-164,168-179,188-190,193-195,197-202,204-208,212,214-219,221-224,231-238,241-262,267,270,273-287,292,294-312,314,318-319,321-351,353,357-392,394-409,411-413,419-420,435-437,439,442-448,450-452,454-457,460-462,464-467,469,472-474,478-480,482-485,487-496
+  s_89bb86090cc130::t_77e09ce631e491 213
+clients/client-ts/src/schedules/presentation.ts
+  s_89bb86090cc130::t_59c5294b31f61a 1-444
+clients/client-ts/package.json
+  s_89bb86090cc130::t_f62b404a938680 18
+clients/client-ts/src/schedules/normalize.ts
+  s_89bb86090cc130::t_2f6370c8dca0a9 1-177
+clients/client-ts/src/schedules/form.ts
+  s_89bb86090cc130::t_d43700e71ef0ca 1-162
+clients/client-ts/src/schedules/index.ts
+  s_89bb86090cc130::t_f05f34a906f153 1-4
+clients/client-ts/src/index.ts
+  s_89bb86090cc130::t_63e572e9a9c46d 15
+clients/client-ts/src/schedules/types.ts
+  s_89bb86090cc130::t_d52d6f456018b5 1-174
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d723a50b4f42ea658c02cd21daeb649743f9b2b9",
+  "prompts": {},
+  "sessions": {
+    "s_89bb86090cc130": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "7fc48528-97f1-426b-9405-1cbe11ea1d29",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_262ef2932285bc": 1,
+    "t_2f6370c8dca0a9": 1,
+    "t_59c5294b31f61a": 1,
+    "t_63e572e9a9c46d": 1,
+    "t_6b155d7bd832a0": 1,
+    "t_77e09ce631e491": 1,
+    "t_d43700e71ef0ca": 1,
+    "t_d52d6f456018b5": 1,
+    "t_f05f34a906f153": 1,
+    "t_f62b404a938680": 1
+  }
+}

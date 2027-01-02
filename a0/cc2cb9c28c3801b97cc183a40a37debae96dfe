@@ -1,0 +1,24 @@
+scripts/tests/test_check_changed.py
+  s_473c96733c7546::t_afc91d5c4eff3f 520
+scripts/tests/test_ci_scope.py
+  s_473c96733c7546::t_afc91d5c4eff3f 497
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a0cc2cb9c28c3801b97cc183a40a37debae96dfe",
+  "prompts": {},
+  "sessions": {
+    "s_473c96733c7546": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cad1-10a3-70d1-8d2e-e5f3482fbc7d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_afc91d5c4eff3f": 1
+  }
+}

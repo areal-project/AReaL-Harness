@@ -1,0 +1,29 @@
+clients/gui/scripts/support/core-observation.mjs
+  s_df00011abde2da::t_93a7e88418b10b 2,7-41
+  s_df00011abde2da::t_78092dc505225d 42-44,47,63,72
+scripts/core-ws-client.mjs
+  s_df00011abde2da::t_93a7e88418b10b 3,44-55
+scripts/host-project-stream.mjs
+  s_df00011abde2da::t_93a7e88418b10b 1-67
+clients/gui/scripts/skill-capacity-smoke.mjs
+  s_df00011abde2da::t_6db899959deeb3 8,100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9636729ebf690b8a51c826fdd5b0e48ffde53c5b",
+  "prompts": {},
+  "sessions": {
+    "s_df00011abde2da": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cb44-6bba-7d62-8136-c7719372d33b",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_93a7e88418b10b": 1
+  }
+}

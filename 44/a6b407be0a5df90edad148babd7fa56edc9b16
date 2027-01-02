@@ -1,0 +1,23 @@
+clients/gui/packages/client/src/browser.ts
+  s_c8333c66d0fca2::t_afb131dd7afd91 17,330
+clients/gui/packages/client/src/index.ts
+  s_c8333c66d0fca2::t_ae98c93c35e01c 192-194,831
+core/host/src/gateway/browser.rs
+  s_c8333c66d0fca2::t_2ddc3835546601 117-121,863-874,896-899
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "44a6b407be0a5df90edad148babd7fa56edc9b16",
+  "prompts": {},
+  "sessions": {
+    "s_c8333c66d0fca2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26c8a-fb57-7a62-90d7-a379bd1bc223",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

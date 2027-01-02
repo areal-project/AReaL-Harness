@@ -1,0 +1,30 @@
+clients/nsh/tests/ParityLoop2.test.tsx
+  s_34c3044b84de0e::t_6652922cdff7cc 454-497
+clients/nsh/tests/ParityLoop2Probe.tsx
+  s_34c3044b84de0e::t_cc54ee17d088c7 246
+clients/nsh/app-shell/AppShell.tsx
+  s_34c3044b84de0e::t_f3a50b8b878be4 603-614,1025,1062,2539,2579,2771-2781,3814,3817
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "0bd2fa00666a3e0a836b448cd559815066be8ae4",
+  "prompts": {},
+  "sessions": {
+    "s_34c3044b84de0e": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "a76419cb-748b-4b20-86b4-d5877c926382",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6652922cdff7cc": 2,
+    "t_9b12b1df697242": 2,
+    "t_c832e1d18cdb0c": 2,
+    "t_cc54ee17d088c7": 2,
+    "t_f3a50b8b878be4": 2
+  }
+}

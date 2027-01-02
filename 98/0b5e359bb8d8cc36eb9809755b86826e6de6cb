@@ -1,0 +1,17 @@
+core/engine/src/worktrees/landing.rs
+  h_6273be3493c652 85-119,573-620
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "980b5e359bb8d8cc36eb9809755b86826e6de6cb",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_c5c6867d754f03": 1
+  }
+}

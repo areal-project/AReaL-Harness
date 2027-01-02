@@ -1,0 +1,27 @@
+clients/nsh/features/chat/composer/controller.ts
+  s_715ea5b39c78fe::t_e394903d274b2c 47-48,110-122,127-130,139,382,392,730,734,736-737,746,766,778
+clients/nsh/features/chat/workflows.ts
+  s_715ea5b39c78fe::t_fdcda92061ad56 82,585,598,673
+clients/nsh/features/chat/composer/draft.ts
+  s_715ea5b39c78fe::t_e394903d274b2c 700
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "69be6b6367a7d9ad5bc1c19388cc14e8d13fd3c4",
+  "prompts": {},
+  "sessions": {
+    "s_715ea5b39c78fe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c492-85ea-7343-be5c-1c0fa64f56ec",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_e394903d274b2c": 1,
+    "t_fdcda92061ad56": 1
+  }
+}

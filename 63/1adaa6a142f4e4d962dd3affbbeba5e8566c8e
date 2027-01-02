@@ -1,0 +1,23 @@
+docs/design/execution-handoff.en.md
+  s_3c65d7e52c635a::t_457dbc010dec4c 31,34
+  s_3c65d7e52c635a::t_e9d5182473c8ae 27-30,32-33,35-37
+docs/design/execution-handoff.md
+  s_3c65d7e52c635a::t_e9d5182473c8ae 27-30,32-33,35-37
+  s_3c65d7e52c635a::t_457dbc010dec4c 31,34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "631adaa6a142f4e4d962dd3affbbeba5e8566c8e",
+  "prompts": {},
+  "sessions": {
+    "s_3c65d7e52c635a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210d8-fa65-7550-a4b2-60912747932f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

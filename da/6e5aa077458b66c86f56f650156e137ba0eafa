@@ -1,0 +1,84 @@
+clients/nsh/tests/TerminalTabsProbe.tsx
+  s_ac776d7fea981b::t_e42e94e96f9ec2 29,33,51-52
+clients/nsh/features/browser/BrowserPane.tsx
+  s_ac776d7fea981b::t_40fa523f75670e 11,733,744-746
+  s_ac776d7fea981b::t_6f4e332f1e3ec6 984,1385-1386
+  s_ac776d7fea981b::t_66d949ac9263ff 747
+clients/nsh/features/browser/viewport.ts
+  s_ac776d7fea981b::t_32066d021e71a6 631,843-844,1069-1075,1087,1350,1352,1354
+  s_ac776d7fea981b::t_6f4e332f1e3ec6 187-195,197-198,297-298,309,511,529-531,563,611-620,628-630,632-633,635-636,644,652,663-666,699-701,703,735,815,830-842,845-855,857,860,927-929,1010-1012,1064-1068,1086,1088,1260-1261,1269-1305,1319-1321,1343-1349,1351,1353,1355-1359,1466,1471,1534-1535
+clients/nsh/tests/visual/ComposerVisual.test.tsx
+  s_ac776d7fea981b::t_e5d7db8d5cbb7d 20,22-24,89-100
+  s_ac776d7fea981b::t_88df8368054229 101-102
+clients/nsh/tests/Browser.test.tsx
+  s_ac776d7fea981b::t_9aa864a00434c0 2000-2001,2036-2037,2043-2056,2059-2093,2095-2099
+  s_ac776d7fea981b::t_52e0ce93e0ea29 2094
+  s_ac776d7fea981b::t_2c93c28db54a26 2123-2227
+  s_ac776d7fea981b::t_4e18f888dc570b 2100
+clients/nsh/tests/BrowserR1FixesProbe.tsx
+  s_ac776d7fea981b::t_52e0ce93e0ea29 141-144
+  s_ac776d7fea981b::t_62c9ab1571cb6c 125-126,135,178-180
+  s_ac776d7fea981b::t_9aa864a00434c0 124,145,155-157,167-175,210-212,214-218
+  s_ac776d7fea981b::t_b856f881d59574 177
+clients/nsh/tests/ComposerUI.test.tsx
+  s_ac776d7fea981b::t_e5d7db8d5cbb7d 435,437-439,552
+clients/nsh/tests/Terminal.test.tsx
+  s_ac776d7fea981b::t_e42e94e96f9ec2 663-682
+clients/nsh/verification/style-budget.json
+  s_ac776d7fea981b::t_4598e16b6d34dd 2-3
+clients/nsh/tests/SettingsSlice5A.test.ts
+  s_ac776d7fea981b::t_67f58788cc5b36 629-651
+  s_ac776d7fea981b::t_e42e94e96f9ec2 599-628
+clients/nsh/tests/Stage2VisualContracts.test.tsx
+  s_ac776d7fea981b::t_e5d7db8d5cbb7d 98,110-112
+clients/nsh/features/chat/ChatFeature.tsx
+  s_ac776d7fea981b::t_12bef783ec07b4 2871
+clients/nsh/features/chat/ComposerControls.tsx
+  s_ac776d7fea981b::t_a3eaf8dd243aba 107,118,571-575
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_ac776d7fea981b::t_b148ff713a08ce 936
+clients/nsh/features/settings/controls/services.ts
+  s_ac776d7fea981b::t_465383c25b1894 310
+clients/nsh/features/settings/controls/state.ts
+  s_ac776d7fea981b::t_1456a6d4443eca 38,71,345-346,365-366,374,376-383
+clients/nsh/features/settings/pages/McpAndSkillsSections.tsx
+  s_ac776d7fea981b::t_97abd5dbf09c12 1373
+clients/nsh/features/settings/pages/PluginsMcpWorkbench.tsx
+  s_ac776d7fea981b::t_ed27a4fbd4fe0a 1790
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_ac776d7fea981b::t_563dc404ed6456 174,188
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "da6e5aa077458b66c86f56f650156e137ba0eafa",
+  "prompts": {},
+  "sessions": {
+    "s_ac776d7fea981b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c104-26e8-7221-803a-975147fba53b",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1ed2f17ae7734d": 1,
+    "t_2c93c28db54a26": 1,
+    "t_32066d021e71a6": 1,
+    "t_40fa523f75670e": 1,
+    "t_4598e16b6d34dd": 1,
+    "t_4e02546591b7c9": 1,
+    "t_52e0ce93e0ea29": 1,
+    "t_62c9ab1571cb6c": 1,
+    "t_67f58788cc5b36": 1,
+    "t_6f4e332f1e3ec6": 1,
+    "t_9aa864a00434c0": 1,
+    "t_b62a8e7494694c": 1,
+    "t_b856f881d59574": 1,
+    "t_cd8a20243a1dc9": 1,
+    "t_e42e94e96f9ec2": 1,
+    "t_e5d7db8d5cbb7d": 1
+  }
+}

@@ -1,0 +1,19 @@
+scripts/launcher-tests/test_rust_launcher.py
+  s_df00011abde2da::t_a9ba09ab3bf803 1,3,5,7-8,14-79,81-84,86-98,100-121,124-170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "348ab0ee8ae3ce7c144d157bc47623908a1eca24",
+  "prompts": {},
+  "sessions": {
+    "s_df00011abde2da": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cb44-6bba-7d62-8136-c7719372d33b",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

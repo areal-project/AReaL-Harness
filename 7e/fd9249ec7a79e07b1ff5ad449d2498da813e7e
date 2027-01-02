@@ -1,0 +1,103 @@
+clients/nsh/tests/DogfoodUiPolish.test.tsx
+  s_3d9df43bdcdb2e::t_2af747c1a06f80 1-33,36,38-39,41,43-210
+  s_3d9df43bdcdb2e::t_da371733b3f7c8 34-35,37,40,42
+clients/nsh/features/sidebar/index.ts
+  s_3d9df43bdcdb2e::t_efbe5703a69713 1,88,90
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_3d9df43bdcdb2e::t_fa53cd2626fb93 1098,1115,1460-1464,1467,1916,2154,2164,2169,2179
+  s_3d9df43bdcdb2e::t_1d3c3033e71b82 1922-1925,2177,2184,2188
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_3d9df43bdcdb2e::t_f4024f439dc199 31,43-44,49-55,95,184-185,219,239,278,407-414
+clients/nsh/features/chat/ForkActionAndInheritedHeader.tsx
+  s_3d9df43bdcdb2e::t_c9b977f86485ba 1,324
+clients/nsh/features/chat/TurnActivityLine.tsx
+  s_3d9df43bdcdb2e::t_684b0c80e25d97 1,146
+clients/nsh/features/settings/pages/BrowserSessionPluginsPages.tsx
+  s_3d9df43bdcdb2e::t_0d82f60140edd4 2,655-660,674,951-969
+clients/nsh/features/diff/Review.tsx
+  s_3d9df43bdcdb2e::t_05e9878d7ec0cc 76-77,178,180,198,233,264-270,273-286,290
+clients/nsh/ui-kit/design.ts
+  s_3d9df43bdcdb2e::t_cfe98831fc2eb5 184-193,205-210,217-222
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_3d9df43bdcdb2e::t_2ab21ebd7584b4 65,415,622
+clients/nsh/features/chat/ProjectlessEmptyComposer.tsx
+  s_3d9df43bdcdb2e::t_5321e701350b32 6-13,30,33-44,148-154,509-526
+clients/nsh/shared/i18n.ts
+  s_3d9df43bdcdb2e::t_611aa1a15cdede 1081-1085,1087-1091,2007-2048,2051
+  s_3d9df43bdcdb2e::t_3fb6b3c58f1949 1086
+clients/nsh/features/chat/TurnFileSummaryCard.tsx
+  s_3d9df43bdcdb2e::t_46ca9eb57054fe 224
+clients/nsh/features/side/SidePane.tsx
+  s_3d9df43bdcdb2e::t_88d7286d61252b 787-815
+clients/nsh/tests/DogfoodUiPolishProbe.tsx
+  s_3d9df43bdcdb2e::t_9058d74fa7c8d3 2,4-9,12-14,16-23,25-34,37-39,43-73,75-77,94-100,102-114,116-126,131-135,140,146-147,190-208,210-217,220-247,253-329,331-354,356-371,373-413,415,418-446,448-465,467-476
+  s_3d9df43bdcdb2e::t_6f4367f1ed1422 15
+  s_3d9df43bdcdb2e::t_18e0760bc910c6 40,93,209,416-417
+  s_3d9df43bdcdb2e::t_20711cdceebbb8 101,115,127-128,189,218-219,330,355,372,414,447
+  s_3d9df43bdcdb2e::t_531dc192a8d4d3 3,10-11,35-36,41-42,74,78-92,129-130,136-139,141-145,148-149,161-163,166-188
+  s_3d9df43bdcdb2e::t_6e52e8ab68e4e2 150-156,158
+  s_3d9df43bdcdb2e::t_0ce03eda9e404e 157,159-160,164-165
+  s_3d9df43bdcdb2e::t_0abacd0c439fe2 248,252
+  s_3d9df43bdcdb2e::t_e0d0a869ffba8a 249-251
+  s_3d9df43bdcdb2e::t_d6f0cadfcb2c85 1,24,466,477-478
+clients/nsh/app-shell/AppShell.tsx
+  s_3d9df43bdcdb2e::t_47190305780317 769,1011-1015,1017,2954,3469,3584,3600-3602,3996
+clients/nsh/features/chat/composer/catalog.ts
+  s_3d9df43bdcdb2e::t_b12ceae72ac6a8 68,70-75
+clients/nsh/features/chat/Transcript.tsx
+  s_3d9df43bdcdb2e::t_f61ec8884fcc41 1569-1570,1853
+clients/nsh/components/settings-kit/SettingsRow.tsx
+  s_3d9df43bdcdb2e::t_fde016b037160a 74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7efd9249ec7a79e07b1ff5ad449d2498da813e7e",
+  "prompts": {},
+  "sessions": {
+    "s_3d9df43bdcdb2e": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "a5ada2e9-ac50-46f7-925c-ba9bc94c35c4",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_05e9878d7ec0cc": 1,
+    "t_0abacd0c439fe2": 1,
+    "t_0ce03eda9e404e": 1,
+    "t_0d82f60140edd4": 1,
+    "t_18e0760bc910c6": 1,
+    "t_1d3c3033e71b82": 1,
+    "t_20711cdceebbb8": 1,
+    "t_2ab21ebd7584b4": 1,
+    "t_2af747c1a06f80": 1,
+    "t_3fb6b3c58f1949": 1,
+    "t_46ca9eb57054fe": 1,
+    "t_47190305780317": 1,
+    "t_531dc192a8d4d3": 1,
+    "t_5321e701350b32": 1,
+    "t_611aa1a15cdede": 1,
+    "t_684b0c80e25d97": 1,
+    "t_6e52e8ab68e4e2": 1,
+    "t_6f4367f1ed1422": 1,
+    "t_88d7286d61252b": 1,
+    "t_9058d74fa7c8d3": 1,
+    "t_a66016e340a4eb": 1,
+    "t_b12ceae72ac6a8": 1,
+    "t_c9b977f86485ba": 1,
+    "t_cfe98831fc2eb5": 1,
+    "t_d6f0cadfcb2c85": 1,
+    "t_da371733b3f7c8": 1,
+    "t_e0d0a869ffba8a": 1,
+    "t_e914690a581041": 1,
+    "t_eda014b644f6d7": 1,
+    "t_efbe5703a69713": 1,
+    "t_f4024f439dc199": 1,
+    "t_f61ec8884fcc41": 1,
+    "t_fa53cd2626fb93": 1,
+    "t_fde016b037160a": 1
+  }
+}

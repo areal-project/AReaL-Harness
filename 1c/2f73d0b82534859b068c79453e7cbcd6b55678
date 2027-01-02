@@ -1,0 +1,24 @@
+clients/nsh/tests/SlotPluginRegistry.test.tsx
+  s_6c7d8f03ec530f::t_62e464331cfbad 159-162
+clients/nsh/tests/SlotPluginRegistryProbe.tsx
+  s_6c7d8f03ec530f::t_62e464331cfbad 6,101,118-125,140-144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1c2f73d0b82534859b068c79453e7cbcd6b55678",
+  "prompts": {},
+  "sessions": {
+    "s_6c7d8f03ec530f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c7d3-65fc-7790-9274-1d42a5aefe57",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_62e464331cfbad": 1
+  }
+}

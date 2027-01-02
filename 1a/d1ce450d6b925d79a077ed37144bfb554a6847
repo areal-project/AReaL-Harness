@@ -1,0 +1,66 @@
+clients/nsh/ext/areal-nsh-native/browser-webkit/src/CookieImport.h
+  s_266fde603ddfa2::t_eb2fa5a2a769e1 37,48
+  s_266fde603ddfa2::t_6936221dd3f969 46
+clients/nsh/ext/areal-nsh-native/browser-webkit/src/Slot.m
+  s_266fde603ddfa2::t_b4e55bd129d200 103-125,156,547,602-617,659,665-681,684,699-700,704,707-709,712-728,740-744,746,758-782,792,796-803,852
+  s_266fde603ddfa2::t_1cdb166e0431c8 783-791,793-795
+clients/nsh/ext/areal-nsh-native/browser-webkit/src/PublicSuffixTable.h
+  s_266fde603ddfa2::t_72af2303bae932 1-1613
+clients/nsh/tests/visual/ProdChatApp.tsx
+  s_266fde603ddfa2::t_2c467d2d0e3f46 9,12-19,28-43,54-67
+clients/nsh/ext/areal-nsh-native/browser-webkit/src/CookieImport.m
+  s_266fde603ddfa2::t_b9efe062befa7d 2,55,69,74-79,87,89-92,95,253-299,360-363,378,392-398
+  s_266fde603ddfa2::t_78fcf098dd4fcd 88,93-94
+clients/nsh/features/browser/port.ts
+  s_266fde603ddfa2::t_09f0ef54c3e4af 14-15
+clients/nsh/tests/Browser.test.tsx
+  s_266fde603ddfa2::t_fcc86293fea280 129-136
+clients/nsh/ext/areal-nsh-native/browser-webkit/tests/SlotTests.m
+  s_266fde603ddfa2::t_4d1438e20c6dcf 725,734-735,738-740,748,765,768-770,777-778
+  s_266fde603ddfa2::t_a9cfa9d0d14b61 747
+  s_266fde603ddfa2::t_f300bd4063696e 288-309,334,336-340,345-367,370-371,375-378,382-383,387-396,538-539,547-550,556-574,625-626,632-719,721,723-724,726-733,736-737,741-746,751,754,756-760,762-764,776,779-781
+  s_266fde603ddfa2::t_e5108fffc162f9 720,722,749-750,752-753,755,761,766-767,771-775
+clients/nsh/features/browser/BrowserWorkbench.tsx
+  s_266fde603ddfa2::t_fa9a1e6da65f39 148-158,162,174,221-233,237,240-244,273,384-396
+clients/nsh/ext/areal-nsh-native/src/browser_slot.rs
+  s_266fde603ddfa2::t_8a3dfa2b1ebffb 87-104,181-184,190-192,196-206
+  s_266fde603ddfa2::t_bd861851149f68 207
+clients/nsh/ext/areal-nsh-native/browser-webkit/build.rs
+  s_266fde603ddfa2::t_379e1dbac1f2b4 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1ad1ce450d6b925d79a077ed37144bfb554a6847",
+  "prompts": {},
+  "sessions": {
+    "s_266fde603ddfa2": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "1391f9de-e921-4f49-89f3-7125f51f56b9",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07e240cd371d30": 1,
+    "t_09f0ef54c3e4af": 1,
+    "t_1cdb166e0431c8": 1,
+    "t_2c467d2d0e3f46": 1,
+    "t_379e1dbac1f2b4": 1,
+    "t_4d1438e20c6dcf": 1,
+    "t_6936221dd3f969": 1,
+    "t_72af2303bae932": 1,
+    "t_78fcf098dd4fcd": 1,
+    "t_8a3dfa2b1ebffb": 1,
+    "t_a9cfa9d0d14b61": 1,
+    "t_b4e55bd129d200": 1,
+    "t_b9efe062befa7d": 1,
+    "t_e5108fffc162f9": 1,
+    "t_eb2fa5a2a769e1": 1,
+    "t_f300bd4063696e": 1,
+    "t_fa9a1e6da65f39": 1,
+    "t_fcc86293fea280": 1
+  }
+}

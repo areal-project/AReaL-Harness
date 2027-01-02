@@ -1,0 +1,44 @@
+clients/nsh/tests/ScheduledTasksTranscriptProbe.tsx
+  s_47aeef009a6fa1::t_af40e557ecca8d 1-57
+clients/nsh/tests/ScheduledTasksTranscript.test.tsx
+  s_47aeef009a6fa1::t_af40e557ecca8d 1-31
+clients/nsh/app-shell/AppShell.tsx
+  s_47aeef009a6fa1::t_a94ca479ed316e 189-190,837,1969,1988,3910-3914,3932-3939
+clients/nsh/features/chat/ChatFeature.tsx
+  s_47aeef009a6fa1::t_be793d7e171dc5 1,182,765-768,770-786,2491,2836
+clients/nsh/features/chat/ScheduledTriggerNotice.tsx
+  s_47aeef009a6fa1::t_46f24ae6def4da 21,35,56,66,68-87,95,99,101-103,105
+clients/nsh/features/chat/Transcript.tsx
+  s_47aeef009a6fa1::t_b5a25151c77cd5 1,139,1486,1788
+clients/nsh/features/chat/projection.ts
+  s_47aeef009a6fa1::t_e166762c5c460a 487-490,511
+clients/nsh/features/chat/rows.ts
+  s_47aeef009a6fa1::t_cfe4a3a84a300a 188,202
+clients/nsh/features/chat/types.ts
+  s_47aeef009a6fa1::t_962ec46bb82334 331
+clients/nsh/features/tasks/ScheduledTasksWorkspace.tsx
+  s_47aeef009a6fa1::t_d759f0c6cc7df6 67,153
+clients/nsh/tests/ScheduledTasksRewriteProbe.tsx
+  s_47aeef009a6fa1::t_aa49ad43ecc536 291,294
+clients/nsh/tests/visual/ScheduledTasksParityVisualProbe.tsx
+  s_47aeef009a6fa1::t_b7a4e01e9b9961 78,81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "939634622b0f03f517f0dad06b1e0685bd167aa0",
+  "prompts": {},
+  "sessions": {
+    "s_47aeef009a6fa1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c76d-c51e-7272-9bd0-1c388d8ad1f7",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_af40e557ecca8d": 1
+  }
+}

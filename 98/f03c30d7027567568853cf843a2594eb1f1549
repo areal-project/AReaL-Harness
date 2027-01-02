@@ -1,0 +1,59 @@
+scripts/tests/test_package_nsh_local.mjs
+  s_14fd65885c1fe9::t_77f67ae43d680f 552,658-662
+  s_14fd65885c1fe9::t_ac34a22ef999b9 15,21,246,404-551,553-561,616-617,623-636,650-654
+scripts/nsh-local-cache.mjs
+  s_14fd65885c1fe9::t_9e781548104e19 2,7-20,198,203
+  s_14fd65885c1fe9::t_9b55d9c7564a6a 21,74-76,131-141,146-147,149,181-197,199
+  s_e5d0bb009eb098::t_205c7ce4af579a 200-202,204
+scripts/nsh-fast-pack.mjs
+  s_14fd65885c1fe9::t_cdf416244ac1a6 128-132,134-142,156,220,259-260,263
+  s_14fd65885c1fe9::t_77f67ae43d680f 133
+scripts/package.py
+  s_14fd65885c1fe9::t_44a17c5d9bdcb6 417-430,434-448,451-459,465-506,508-515,519-545,547-630
+  s_14fd65885c1fe9::t_77f67ae43d680f 431-433,516-518
+scripts/nsh-pack-resources.mjs
+  s_14fd65885c1fe9::t_77f67ae43d680f 16
+  s_14fd65885c1fe9::t_563c1c47bb653a 100-131,135,139-142,144,147-154,198-215
+scripts/package-nsh-local.mjs
+  s_14fd65885c1fe9::t_5019c8401016d0 248,268-277
+scripts/tests/test_release.py
+  s_14fd65885c1fe9::t_98810b27ddbdb7 869,871,873-976,978-1017
+  s_14fd65885c1fe9::t_06ba12657fed81 870,872
+  s_14fd65885c1fe9::t_77f67ae43d680f 977
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "98f03c30d7027567568853cf843a2594eb1f1549",
+  "prompts": {},
+  "sessions": {
+    "s_14fd65885c1fe9": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "20e0072b-d035-484c-872d-70dece3d294d",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_e5d0bb009eb098": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c9ef-043d-7a90-9cdb-6bd24d229589",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_06ba12657fed81": 2,
+    "t_44a17c5d9bdcb6": 2,
+    "t_5019c8401016d0": 2,
+    "t_563c1c47bb653a": 2,
+    "t_77f67ae43d680f": 2,
+    "t_98810b27ddbdb7": 2,
+    "t_9b55d9c7564a6a": 2,
+    "t_9e781548104e19": 2,
+    "t_ac34a22ef999b9": 2,
+    "t_cdf416244ac1a6": 2
+  }
+}

@@ -1,0 +1,23 @@
+scripts/sync-nsh-tokens.mjs
+  s_9e8bb4c75e4390::t_decfcb07a63166 23-24,57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "00ca0736919113ff3e1ac3d623bdefc1f824302a",
+  "prompts": {},
+  "sessions": {
+    "s_9e8bb4c75e4390": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c8a2-2b54-7852-83ec-58c4ac5a664d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3633c857ee55ab": 1,
+    "t_decfcb07a63166": 1
+  }
+}

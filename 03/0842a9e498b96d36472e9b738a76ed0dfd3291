@@ -1,0 +1,59 @@
+docs/guides/realtime.en.md
+  s_da520d041b19e7::t_7caebecff02d2a 1-61
+docs/guides/realtime.md
+  s_da520d041b19e7::t_2cd853e36d24b9 1-61
+realtime/.gitignore
+  s_da520d041b19e7::t_ac0da4c3474c8a 1
+realtime/Cargo.lock
+  s_da520d041b19e7::t_da43fb36b9d619 1-1080
+realtime/Cargo.toml
+  s_da520d041b19e7::t_3c3b70f9a39529 1-23
+realtime/src/lib.rs
+  s_da520d041b19e7::t_3caa4fec1d611a 1-2
+realtime/src/live.rs
+  s_da520d041b19e7::t_d3f822615a8924 1-393
+realtime/src/live/response.rs
+  s_da520d041b19e7::t_a0ab1b8ed806ea 1-263
+realtime/src/live/tests.rs
+  s_da520d041b19e7::t_e040b0412e2e93 1-483
+realtime/src/live_session.rs
+  s_da520d041b19e7::t_618f1ca7cf5a19 1-189
+realtime/src/main.rs
+  s_da520d041b19e7::t_7e539cd85d8095 1-115
+realtime/src/session.rs
+  s_da520d041b19e7::t_37ebe0ec0300c9 1-131
+realtime/src/turn.rs
+  s_da520d041b19e7::t_7211c41ab75425 1-264
+realtime/src/turn/settings.rs
+  s_da520d041b19e7::t_b1c8401854c1e1 1-150
+realtime/src/turn/tests.rs
+  s_da520d041b19e7::t_9537eb9d8e7add 1-456
+realtime/src/turn_transport.rs
+  s_da520d041b19e7::t_4a66d85a85739c 1-317
+realtime/src/wire.rs
+  s_da520d041b19e7::t_4236d2f57ea85a 1-292
+realtime/src/wire/unique.rs
+  s_da520d041b19e7::t_09424f94e1d488 1-86
+realtime/tests/transport.rs
+  s_da520d041b19e7::t_68134fda5485fe 1-349
+realtime/tests/transport/live_session.rs
+  s_da520d041b19e7::t_e4490dbb5f51db 1-216
+realtime/tests/transport/managed.rs
+  s_da520d041b19e7::t_69b7dd814d1816 1-234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "030842a9e498b96d36472e9b738a76ed0dfd3291",
+  "prompts": {},
+  "sessions": {
+    "s_da520d041b19e7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ae1b-b325-7d90-9710-e91e14439880",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

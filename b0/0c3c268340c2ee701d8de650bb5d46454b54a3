@@ -1,0 +1,33 @@
+.agents/skills/verify/SKILL.md
+  s_d1d8463669c9dd::t_4165c7469f0e03 1-80
+PRODUCT.en.md
+  s_d1d8463669c9dd::t_0fde9ba88e9ac4 1-75
+PRODUCT.md
+  s_d1d8463669c9dd::t_1f736c90b06018 1-2,23-30,33-35
+SECURITY.en.md
+  s_d1d8463669c9dd::t_500b0f1434450d 12-33
+SECURITY.md
+  s_d1d8463669c9dd::t_ade2dada33f625 12-33
+clients/gui/AGENTS.md
+  s_d1d8463669c9dd::t_eaa22a669b90cc 3-9
+clients/nsh/AGENTS.md
+  s_d1d8463669c9dd::t_a469e63f4ad078 1-5
+core/AGENTS.md
+  s_d1d8463669c9dd::t_579cef67fceecd 3-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "b00c3c268340c2ee701d8de650bb5d46454b54a3",
+  "prompts": {},
+  "sessions": {
+    "s_d1d8463669c9dd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a764-a558-7c83-8164-9d8511aabacc",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

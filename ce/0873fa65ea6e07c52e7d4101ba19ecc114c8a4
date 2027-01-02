@@ -1,0 +1,25 @@
+clients/cli/src/acp/backend.rs
+  s_473c96733c7546::t_4b2202c738c910 1292-1295
+clients/cli/src/local.rs
+  s_473c96733c7546::t_6553a05fcdc273 11-24,26,107-114,396,406-410,418,420-434,441
+clients/cli/src/rpc.rs
+  s_473c96733c7546::t_06b9e96674ed79 117
+clients/cli/src/run/recovery.rs
+  s_473c96733c7546::t_2e84a0d6fafa8e 10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ce0873fa65ea6e07c52e7d4101ba19ecc114c8a4",
+  "prompts": {},
+  "sessions": {
+    "s_473c96733c7546": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cad1-10a3-70d1-8d2e-e5f3482fbc7d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

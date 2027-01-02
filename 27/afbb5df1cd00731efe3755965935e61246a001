@@ -1,0 +1,58 @@
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_f1c4d85c677b66::t_3a506b73aa50b3 239,288,290-294
+clients/nsh/features/terminal/windowChannel.ts
+  s_f1c4d85c677b66::t_3a506b73aa50b3 30-32,58-62,70,73-74,76-87,92-95,100,103
+  s_f1c4d85c677b66::t_36494568ec72f8 2,88-91
+clients/nsh/features/terminal/session.ts
+  s_f1c4d85c677b66::t_3a506b73aa50b3 3-10,174,180,182-184,188,333,371,432-433
+  s_f1c4d85c677b66::t_479d39514f0dc0 11,161,181,185-187,434-439
+clients/nsh/tests/localHostTransport.test.mjs
+  s_f1c4d85c677b66::t_46ec4415f20657 30,522-642
+  s_f1c4d85c677b66::t_7a1a84f8a53b9a 643
+clients/nsh/tests/visual/SwarmApp.tsx
+  s_f1c4d85c677b66::t_867252167d3435 193-206,219,226
+  s_f1c4d85c677b66::t_402664511d6904 1-2,190-192,215-218,221-225,535-538
+clients/nsh/transports/windowTerminal.ts
+  s_f1c4d85c677b66::t_3a506b73aa50b3 29,195-199,201-202,210,213
+clients/nsh/app-shell/AppShell.tsx
+  s_f1c4d85c677b66::t_a159473a46c700 208,3460,3467,3523-3525,4161
+clients/nsh/features/chat/Transcript.tsx
+  s_f1c4d85c677b66::t_db187964ab98ea 490,494-496,756,1194-1198
+clients/nsh/features/chat/readingAnchor.ts
+  s_f1c4d85c677b66::t_b3209f3520c3f7 10,501-503,511-515,565,596-601,604
+clients/nsh/features/swarm/Sidecar.tsx
+  s_f1c4d85c677b66::t_9b1428c07b6272 142,153,168-183,190
+clients/nsh/tests/ChatReading.test.tsx
+  s_f1c4d85c677b66::t_e1ad4e0dd6016b 228-241
+clients/nsh/tests/ChatStream.test.tsx
+  s_f1c4d85c677b66::t_e482d78ebe4522 1039-1061
+clients/nsh/tests/RightPaneWorkbench.test.tsx
+  s_f1c4d85c677b66::t_e3c8a8a657f8c3 376-377,380-381,537-562
+clients/nsh/tests/SwarmLiveUxPolish.test.tsx
+  s_f1c4d85c677b66::t_897b5fb368ca05 371-407
+clients/nsh/tests/Terminal.test.tsx
+  s_f1c4d85c677b66::t_9500a31dae4cb4 877-893
+clients/nsh/tests/TerminalTabsProbe.tsx
+  s_f1c4d85c677b66::t_9ea1ab4296284f 82-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "27afbb5df1cd00731efe3755965935e61246a001",
+  "prompts": {},
+  "sessions": {
+    "s_f1c4d85c677b66": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc47-14c3-7232-8630-6395934f2cd8",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3a506b73aa50b3": 1,
+    "t_46ec4415f20657": 1,
+    "t_867252167d3435": 1
+  }
+}

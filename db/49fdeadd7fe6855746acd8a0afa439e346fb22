@@ -1,0 +1,22 @@
+clients/nsh/features/diff/patchLineMap.ts
+  s_7b0568fd5d1b37::t_dbef017bcfb5b4 1-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "db49fdeadd7fe6855746acd8a0afa439e346fb22",
+  "prompts": {},
+  "sessions": {
+    "s_7b0568fd5d1b37": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bdbf-2d29-7e03-b618-9610935bc098",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_dbef017bcfb5b4": 2
+  }
+}

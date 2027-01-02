@@ -1,0 +1,22 @@
+scripts/check-changed.py
+  s_f30e96f4885d05::t_770e9703af6d5d 844-850
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a0f034a1d4e6ebd547dba3162c55611fc8c0d6d5",
+  "prompts": {},
+  "sessions": {
+    "s_f30e96f4885d05": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "1f72d963-c3e0-408c-842c-2bb7e4011d29",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_770e9703af6d5d": 1
+  }
+}

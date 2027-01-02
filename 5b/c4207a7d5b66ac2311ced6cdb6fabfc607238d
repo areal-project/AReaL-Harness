@@ -1,0 +1,19 @@
+scripts/nsh-local-cache.mjs
+  s_f1e484b830f806::t_7079af0a99d39f 44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5bc4207a7d5b66ac2311ced6cdb6fabfc607238d",
+  "prompts": {},
+  "sessions": {
+    "s_f1e484b830f806": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "17eb1f84-4563-45d1-a667-06f8bc3fba56",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

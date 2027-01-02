@@ -1,0 +1,39 @@
+clients/client-ts/src/trajectory/inspection.ts
+  s_cba48c642078e8::t_b5875fbc7dfe0b 253
+  s_cba48c642078e8::t_f4c96112a4ff58 5-14,17-18
+  s_cba48c642078e8::t_46bac63d728861 1-4,15-16,19-252,254-330
+  s_cba48c642078e8::t_a9eeda4c82f013 331
+clients/client-ts/src/trajectory/helpers.ts
+  s_cba48c642078e8::t_46bac63d728861 1-227
+clients/client-ts/src/index.ts
+  s_cba48c642078e8::t_46bac63d728861 16-19
+clients/client-ts/src/trajectory/entries.ts
+  s_cba48c642078e8::t_f4c96112a4ff58 5
+  s_cba48c642078e8::t_46bac63d728861 1-4,6-231
+clients/client-ts/src/trajectory/ledger-model.ts
+  s_cba48c642078e8::t_b5875fbc7dfe0b 1012
+  s_cba48c642078e8::t_46bac63d728861 1-1011,1013-1550
+clients/client-ts/src/trajectory/trajectory.test.ts
+  s_cba48c642078e8::t_f4c96112a4ff58 1-262
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7db98916f0b7b334fce299106f289d281b097f0c",
+  "prompts": {},
+  "sessions": {
+    "s_cba48c642078e8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c685-a771-7442-9023-79e1fd7f0f37",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_46bac63d728861": 1,
+    "t_b5875fbc7dfe0b": 1,
+    "t_f4c96112a4ff58": 1
+  }
+}

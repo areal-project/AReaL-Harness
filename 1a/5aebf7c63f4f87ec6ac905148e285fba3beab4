@@ -1,0 +1,34 @@
+clients/nsh/tests/visual/SwarmVisual.test.tsx
+  s_8d210251b1431b::t_29862a1e1d6609 48-53,56-57,83-88
+clients/nsh/tests/Swarm.test.tsx
+  s_8d210251b1431b::t_81d08d3214b319 425-455
+clients/nsh/features/swarm/Sidecar.tsx
+  s_8d210251b1431b::t_39e5edc60daa46 7,11,15,24-27,344-394,399-400,402-417,450-457,503-545,562-565,567,572-578,580-604,852,855-856,861-865,868-869,874-878,880-886,889-891,913,915-917,920-923,928-931,933-934,941-942,948-951,960-967,986-988,1123-1143
+clients/nsh/shared/i18n.ts
+  s_8d210251b1431b::t_f46424284c634a 63,68
+clients/nsh/tests/SwarmLiveUxPolish.test.tsx
+  s_8d210251b1431b::t_9d192a6b70ec67 308,312-323
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1a5aebf7c63f4f87ec6ac905148e285fba3beab4",
+  "prompts": {},
+  "sessions": {
+    "s_8d210251b1431b": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "27898fc7-bfac-4345-80fc-9a6d05a902bc",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_29862a1e1d6609": 1,
+    "t_39e5edc60daa46": 1,
+    "t_81d08d3214b319": 1,
+    "t_9d192a6b70ec67": 1,
+    "t_f46424284c634a": 1
+  }
+}

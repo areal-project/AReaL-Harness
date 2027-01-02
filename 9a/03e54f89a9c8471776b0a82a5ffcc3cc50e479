@@ -1,0 +1,64 @@
+clients/nsh/features/diff/Review.tsx
+  s_7b0568fd5d1b37::t_c8f7884164fb92 2-3,5-6,10-11,13-18,20,23-28,32-33,35,38-49,51-65
+clients/nsh/app-shell/AppShell.tsx
+  s_7b0568fd5d1b37::t_fc38bf69118073 442,3354,3773
+clients/nsh/features/diff/patchLineMap.ts
+  s_7b0568fd5d1b37::t_8ebeff57ce884e 20,24-27,29-38,47-48,51-56,63-75,80-87,90-91,93-106,108-114,116-122,125-134,137-160
+  s_7b0568fd5d1b37::t_d578a85274c72e 22,40
+clients/nsh/tests/DiffReview.test.ts
+  s_7b0568fd5d1b37::t_642711fb1a667e 2-17,19-31,47-52
+  s_7b0568fd5d1b37::t_11685a7c33a291 42
+  s_7b0568fd5d1b37::t_9ebd29f290d484 1,18,32-41,43-46,53-62
+clients/nsh/features/diff/reviewComments.ts
+  s_7b0568fd5d1b37::t_8ebeff57ce884e 4-16,19-28,30-33,35-43,47-56,61-72,74-122,124-133,135-193,195-196,200-226,229-240
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9a03e54f89a9c8471776b0a82a5ffcc3cc50e479",
+  "prompts": {},
+  "sessions": {
+    "s_7b0568fd5d1b37": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bdbf-2d29-7e03-b618-9610935bc098",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01c82c3bed5fa6": 2,
+    "t_020d9d6d8f8358": 2,
+    "t_0b67b8f25b9ca2": 2,
+    "t_11685a7c33a291": 2,
+    "t_1bda5d81dc946e": 2,
+    "t_2049add0e46a4e": 2,
+    "t_20e7350211dd6e": 2,
+    "t_225b199df3d95b": 2,
+    "t_2a005527d77708": 2,
+    "t_4baf084bad7449": 2,
+    "t_642711fb1a667e": 2,
+    "t_6545e339cb2eb9": 2,
+    "t_66ea7739968abe": 2,
+    "t_6e05d66686eb84": 2,
+    "t_7315727a5f0331": 2,
+    "t_7b2d195e359570": 2,
+    "t_7c52bbea26bad0": 2,
+    "t_819e1b68079399": 2,
+    "t_86aa3b3247fbdd": 2,
+    "t_8959da667246f9": 2,
+    "t_8e4d5a5c7364cd": 2,
+    "t_8ebeff57ce884e": 2,
+    "t_91aa4c0ecf5c87": 2,
+    "t_96afa58c9ef8a4": 2,
+    "t_986972fe1ab75c": 2,
+    "t_9ebd29f290d484": 2,
+    "t_c73651d73ac0a8": 2,
+    "t_c8f7884164fb92": 2,
+    "t_cefe0f2dd01da2": 2,
+    "t_d578a85274c72e": 2,
+    "t_f9ef32c6cc9834": 2,
+    "t_fc38bf69118073": 2
+  }
+}

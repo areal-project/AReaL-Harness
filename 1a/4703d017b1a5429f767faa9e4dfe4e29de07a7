@@ -1,0 +1,26 @@
+clients/nsh/tests/SettingsSlice5A.test.ts
+  s_aa489072f4f87e::t_4a3aa4d371462c 510,521-523
+clients/nsh/tests/SettingsSlice5AUI.test.tsx
+  s_aa489072f4f87e::t_4a3aa4d371462c 70,75
+clients/nsh/features/settings/pages/BrowserSessionPluginsPages.tsx
+  s_aa489072f4f87e::t_4a3aa4d371462c 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1a4703d017b1a5429f767faa9e4dfe4e29de07a7",
+  "prompts": {},
+  "sessions": {
+    "s_aa489072f4f87e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c782-d730-76a3-b588-afb8274f6632",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5027b183536aff": 1
+  }
+}

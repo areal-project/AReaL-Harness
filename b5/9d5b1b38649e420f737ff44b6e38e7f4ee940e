@@ -1,0 +1,76 @@
+clients/gui/renderer/src/views/ConversationWorkspace.test.tsx
+  s_45d0bec7835e6d::t_7fa8da0f9bf165 1,23-30,84,87,97,105,172-190
+  s_45d0bec7835e6d::t_be68a080c9e944 85-86
+clients/gui/renderer/src/ForkHistory.test.tsx
+  s_45d0bec7835e6d::t_fdeebaa5299a3b 86,88-93,101
+  s_45d0bec7835e6d::t_7fa8da0f9bf165 8,14-20,22-23,29-30,33-47,51-63,65-74,76-79,85,94-100,102-115
+  s_45d0bec7835e6d::t_11cc67bdca5a6f 21,64,87
+clients/gui/scripts/host-client.test.mjs
+  s_45d0bec7835e6d::t_7fa8da0f9bf165 1912
+clients/gui/packages/client/src/websocket.ts
+  s_45d0bec7835e6d::t_a5cedcc2829555 24
+clients/gui/packages/harness-ui/src/workbench/resource-controls/plugins.css
+  s_45d0bec7835e6d::t_24de4c9a4394f7 443-452
+clients/gui/renderer/src/ComposerModelMenu.test.tsx
+  s_45d0bec7835e6d::t_93c2e4f2b4e745 486,501
+clients/gui/renderer/src/ComposerModelMenu.tsx
+  s_45d0bec7835e6d::t_397c7c99eb1352 495-520,522-523
+clients/gui/renderer/src/ForkHistory.tsx
+  s_45d0bec7835e6d::t_214726ca82300b 13-14,17-22,28-31,103-109,114-119
+clients/gui/renderer/src/TaskCenter.test.tsx
+  s_45d0bec7835e6d::t_5243cb26ce32fc 103-111,140-142
+clients/gui/renderer/src/i18n/messages/plugins.ts
+  s_45d0bec7835e6d::t_2a42a1fa7552f7 1238-1245
+clients/gui/renderer/src/i18n/messages/remote.ts
+  s_45d0bec7835e6d::t_d6a53212407209 1223-1228
+clients/gui/renderer/src/messages/TimelineChrome.tsx
+  s_45d0bec7835e6d::t_0d34c77bda63be 26-27,31
+clients/gui/renderer/src/projectLabels.ts
+  s_45d0bec7835e6d::t_88466dd74c2da3 1-37
+clients/gui/renderer/src/settings/PluginCenter.tsx
+  s_45d0bec7835e6d::t_7ff91516cc17bf 60
+clients/gui/renderer/src/settings/PluginSkillsPage.browser.test.tsx
+  s_45d0bec7835e6d::t_6f30d0d69b93b8 1-131
+clients/gui/renderer/src/settings/PluginSkillsPage.tsx
+  s_45d0bec7835e6d::t_6274d80055bc40 18,25-26,114,130,164-180,210,360-403,418-419,432,467,530,532,569,571-573,601-608
+clients/gui/renderer/src/settings/ServiceStatusSettings.tsx
+  s_45d0bec7835e6d::t_ac19ee90036aa5 102-120,222
+clients/gui/renderer/src/settings/plugin-center/PluginResourceLists.tsx
+  s_45d0bec7835e6d::t_bb1df5ed4a94c6 28-31,55
+clients/gui/renderer/src/settings/plugin-center/useSkillInventory.ts
+  s_45d0bec7835e6d::t_977527e5255126 1-114
+clients/gui/renderer/src/task-center/TaskList.tsx
+  s_45d0bec7835e6d::t_fbf9fb8dc95b43 1-2,45-47,95-96,98,100,156-164,172,190-191
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_45d0bec7835e6d::t_1a93969aead250 1,849-857,942,957,962,966-975
+clients/gui/renderer/src/views/SidebarScrollTree.tsx
+  s_45d0bec7835e6d::t_b65c427d4f563d 1,109
+clients/gui/renderer/src/views/WorkbenchPlugins.tsx
+  s_45d0bec7835e6d::t_3353c4c76bb7a1 41
+clients/gui/renderer/src/views/WorkbenchSettings.tsx
+  s_45d0bec7835e6d::t_5555eb69ad3463 1,217-223
+clients/gui/renderer/src/workspace.layout.css
+  s_45d0bec7835e6d::t_55d45efcbc1ee0 60-64
+clients/gui/vite.ui-browser.config.mts
+  s_45d0bec7835e6d::t_24cbe49e7095a6 13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "b59d5b1b38649e420f737ff44b6e38e7f4ee940e",
+  "prompts": {},
+  "sessions": {
+    "s_45d0bec7835e6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a5e7-8728-7ce0-a0b0-2353bb4be35c",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7fa8da0f9bf165": 1,
+    "t_fdeebaa5299a3b": 1
+  }
+}

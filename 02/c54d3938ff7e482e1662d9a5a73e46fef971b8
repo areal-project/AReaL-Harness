@@ -1,0 +1,59 @@
+clients/gui/packages/harness-ui/src/conversation/composer-surface/dock.css
+  s_8907f1cb515c92::t_3a9006aa8a3c0b 180-181,183
+  s_8907f1cb515c92::t_246675d43456dd 182
+clients/gui/packages/client/src/index.ts
+  s_8907f1cb515c92::t_80bfd227f6f1ec 1137-1138,1140,1142-1149,1152-1153,1156-1164,1166-1191
+  s_8907f1cb515c92::t_ea591082056538 1150-1151
+clients/gui/renderer/src/ComposerQueue.tsx
+  s_8907f1cb515c92::t_17a678d5ca3eef 426-428,432-434,436-461
+clients/gui/renderer/src/host-services.test.ts
+  s_8907f1cb515c92::t_4947e74ccf6e5b 6883,6975
+  s_8907f1cb515c92::t_ea591082056538 6892
+  s_8907f1cb515c92::t_41f2b9283a06a9 6940,6949-6974,6976-7028
+  s_8907f1cb515c92::t_5b619442d0d90d 6861-6882,6884-6891,6893-6939,6941-6948,7029-7033
+clients/gui/packages/harness-ui/src/conversation/composer-surface/queue.css
+  s_8907f1cb515c92::t_97aaff7f893399 17,25,32
+  s_8907f1cb515c92::t_d175a3e427639d 1,3-4,10-13,15-16,18-19,23-24,26-27,30-31,33-36,38-41,48,51-53,66-76,89-90,97-112
+clients/gui/renderer/src/Worktree.layout.css
+  s_8907f1cb515c92::t_94782919bbbbc8 34,50
+  s_8907f1cb515c92::t_60f0ec38bcba90 33,35-36,51-52
+clients/gui/renderer/src/draft-composer/DraftComposerSurface.tsx
+  s_8907f1cb515c92::t_796b6eab0d2edb 295-297,300-302,306
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_8907f1cb515c92::t_a80cd4c68b8e82 3076-3190
+clients/gui/renderer/src/host-services.ts
+  s_8907f1cb515c92::t_a4d69b969fd6eb 1977-1981,1983-1987,2010
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "02c54d3938ff7e482e1662d9a5a73e46fef971b8",
+  "prompts": {},
+  "sessions": {
+    "s_8907f1cb515c92": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "74daff0f-cb1e-4277-a423-7723bdc3ff85",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_17a678d5ca3eef": 1,
+    "t_246675d43456dd": 1,
+    "t_3a9006aa8a3c0b": 1,
+    "t_41f2b9283a06a9": 1,
+    "t_4947e74ccf6e5b": 1,
+    "t_5b619442d0d90d": 1,
+    "t_60f0ec38bcba90": 1,
+    "t_796b6eab0d2edb": 1,
+    "t_80bfd227f6f1ec": 1,
+    "t_94782919bbbbc8": 1,
+    "t_97aaff7f893399": 1,
+    "t_a4d69b969fd6eb": 1,
+    "t_a80cd4c68b8e82": 1,
+    "t_d175a3e427639d": 1,
+    "t_ea591082056538": 1
+  }
+}

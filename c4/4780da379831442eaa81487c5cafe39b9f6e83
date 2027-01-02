@@ -1,0 +1,44 @@
+scripts/tests/test_nsh_typecheck.py
+  s_c0a3cf7e4a89ca::t_5a5aa9a03aa921 5,10,175-176,178,180-184,187-196,202-217
+packages/ui-tokens/scripts/nsh-export.mts
+  s_c0a3cf7e4a89ca::t_4f79982c2fb6d9 11-21,25-51,53-119,121-168,170-178,180-199,201-229,234-235,245-256,260,263-303,305-319
+scripts/ci-preflight.py
+  s_c0a3cf7e4a89ca::t_548828b42915c2 581,611-612
+clients/nsh/package.json
+  s_c0a3cf7e4a89ca::t_3892fe1e7f2c39 6
+scripts/check-changed.py
+  s_c0a3cf7e4a89ca::t_1bd10ee19a47b9 751,755-763,765-767,769-777,800-803,809-810,817-818,1034-1037,1475-1476,1759,1762-1766
+scripts/tests/test_ci_scope.py
+  s_c0a3cf7e4a89ca::t_8820af16d1d21b 5,7-9,1152-1235,1237-1247,1249-1250,1252-1318
+  s_c0a3cf7e4a89ca::t_6dbfdd2ae6e786 1248,1251
+  s_c0a3cf7e4a89ca::t_76cc13edc92313 1236
+scripts/sync-nsh-types.py
+  s_c0a3cf7e4a89ca::t_5f20b35f1665c6 8,206-220
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c44780da379831442eaa81487c5cafe39b9f6e83",
+  "prompts": {},
+  "sessions": {
+    "s_c0a3cf7e4a89ca": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "efa7cd67-df3e-47da-9756-b80960feb4ba",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1bd10ee19a47b9": 1,
+    "t_3892fe1e7f2c39": 1,
+    "t_4f79982c2fb6d9": 2,
+    "t_548828b42915c2": 1,
+    "t_5a5aa9a03aa921": 1,
+    "t_5f20b35f1665c6": 1,
+    "t_670f8726a4aec6": 1,
+    "t_6dbfdd2ae6e786": 1,
+    "t_8820af16d1d21b": 1
+  }
+}

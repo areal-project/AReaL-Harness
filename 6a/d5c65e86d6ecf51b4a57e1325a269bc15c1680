@@ -1,0 +1,42 @@
+clients/nsh/ext/areal-nsh-native/browser-webkit/src/Slot.m
+  s_a0fe4066c7a2ea::t_1c6149d7cf5e70 13-25,180,587-589,723-728,744,804-805,809,811,944-947,953
+clients/nsh/tests/visual/ProdChatApp.tsx
+  s_a0fe4066c7a2ea::t_1f0f67796543e5 30-36,73-74
+clients/nsh/tests/Browser.test.tsx
+  s_a0fe4066c7a2ea::t_de54859cdff04f 137-151
+clients/nsh/ext/areal-nsh-native/browser-webkit/tests/SlotTests.m
+  s_a0fe4066c7a2ea::t_e2ace1260280f8 310-338,410-416,419,432-433,438-445,596-597,606,613-615,626-637,832-836,845,850-903
+  s_a0fe4066c7a2ea::t_5ddd424f7e2946 904
+clients/nsh/features/browser/port.ts
+  s_a0fe4066c7a2ea::t_ddccfa87372902 42-53,57,74
+clients/nsh/features/browser/BrowserWorkbench.tsx
+  s_a0fe4066c7a2ea::t_93a2bc027127d2 43-50,254,256-266,283-290
+clients/nsh/ext/areal-nsh-native/browser-webkit/src/PublicSuffixTable.h
+  s_a0fe4066c7a2ea::t_534dbbe7415c90 1-2,9-31,35-40,43-66,71-112,114-242,244-264,269-286,288-301,304-323,325-350,352-362,364-389,391-395,397-422,425-444,446-463,466-528,530-556,560-692,694-697,706-709,712-763,765-791,794-833,837-868,871-901,903-904,909-928,931-999,1002-1026,1029-1056,1058-1065,1067-1070,1083,1085-1146,1148-1160,1162-1184,1186-1211,1213,1215-1217,1219-1227,1229-1247,1249-1295,1300-1309,1311-1322,1324-1338,1340-1363,1365-1366,1368-1372,1374-1457,1460-1502,1511-1566,1568-1577,1579-1593,1596-1611,1613-1726,1728,1731-1785,1787
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6ad5c65e86d6ecf51b4a57e1325a269bc15c1680",
+  "prompts": {},
+  "sessions": {
+    "s_a0fe4066c7a2ea": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "eda9135a-7a57-4bf0-a543-b9d0183a11fe",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1c6149d7cf5e70": 1,
+    "t_1f0f67796543e5": 1,
+    "t_534dbbe7415c90": 1,
+    "t_93a2bc027127d2": 1,
+    "t_a78a3f5008deb8": 1,
+    "t_ddccfa87372902": 1,
+    "t_de54859cdff04f": 1,
+    "t_e2ace1260280f8": 1
+  }
+}

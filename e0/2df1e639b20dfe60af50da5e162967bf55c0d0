@@ -1,0 +1,87 @@
+core/host/src/domains/schema.rs
+  s_7f2114d2843238::t_00c4b3ecbedde0 194,220
+core/host/examples/generate-domain-contracts.rs
+  s_7f2114d2843238::t_27af9328845c10 25-27
+clients/nsh/generated/domains/_ping.ts
+  s_7f2114d2843238::t_1623ff4766294a 1-109
+core/host/src/domains/watch.rs
+  s_7f2114d2843238::t_27af9328845c10 50-55,96-100,287-288,327-331
+  s_7f2114d2843238::t_e201fa23f7aa63 420,431-432
+core/host/src/domains/mod.rs
+  s_7f2114d2843238::t_27af9328845c10 173-178,215-216,250-251,276-277,381
+  s_7f2114d2843238::t_59849687e4acce 13,19
+core/host/src/domains/tests.rs
+  s_7f2114d2843238::t_c973e208441bca 213,241-242,246
+  s_7f2114d2843238::t_27af9328845c10 5,12,46-52,60-66,74-77,124-127,130-139,261-267,292-295,390-404,417,431-434
+  s_7f2114d2843238::t_0767b427334002 95,98-102,120-121,144,147-151,169-170,190-194,248
+  s_7f2114d2843238::t_7b60afe4e1d483 228
+  s_7f2114d2843238::t_b4ac4d2f7ad679 91-92,97,103,115-116,122,140-141,146,152,164-165,171,196,208-209,214-215,225,229,247
+  s_7f2114d2843238::t_570727e68a439e 123,172,217,250
+  s_7f2114d2843238::t_5bacf28afb4a0d 441-445
+core/host/src/loopback.rs
+  s_7f2114d2843238::t_27af9328845c10 1211-1216,1467-1468,1474-1477,1480-1482
+core/host/src/domains_integration_tests.rs
+  s_7f2114d2843238::t_1ad22a1f1f08d0 616,618-619,626,808-810,818,973-974,976-978,984-985,987-989
+  s_7f2114d2843238::t_f2a354f1fb6c12 538-592,595-606,704,718,731,739-740,749,755,761,770,782,795,801,803,864,880,888,892-893,898,903,927-929,938,955,972,975,986
+  s_7f2114d2843238::t_5747d8e42528ea 16,979,990
+  s_7f2114d2843238::t_d224cb18c46d44 607
+  s_7f2114d2843238::t_27af9328845c10 235-236,240,515-516
+  s_7f2114d2843238::t_29ad1e76f317ab 9,15,21,26,28-33,35-38
+core/host/src/gateway/session.rs
+  s_7f2114d2843238::t_27af9328845c10 913,927-930,1114-1117,2596-2599,2694-2697,2887,2896-2897,2942-2947,3205,3349-3350,3510
+  s_7f2114d2843238::t_8febbe3db73c6f 2584
+  s_7f2114d2843238::t_89b926b302a163 2579,2581-2583,2585-2591
+core/host/src/lifecycle/receipt.rs
+  s_7f2114d2843238::t_27af9328845c10 250-252
+core/host/src/domains/ping.rs
+  s_7f2114d2843238::t_27af9328845c10 210-211,214,263-268,294-299,301-307,351-356
+core/host/src/staged_runtime/tests.rs
+  s_7f2114d2843238::t_1623ff4766294a 684,751,759,778,787,805-810,830,1005
+  s_7f2114d2843238::t_5747d8e42528ea 690,836,1011
+  s_b967e3dcff6604::t_89efff72343c33 552-558,644-653,677,726,858,890,911,1056,1076
+core/host/src/gateway/owner.rs
+  s_7f2114d2843238::t_5747d8e42528ea 122
+core/host/src/domains/codegen.rs
+  s_7f2114d2843238::t_27af9328845c10 44,255,555-559
+core/host/src/gateway/interaction_tests.rs
+  s_7f2114d2843238::t_db4b19e63b67e8 344-345
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e02df1e639b20dfe60af50da5e162967bf55c0d0",
+  "prompts": {},
+  "sessions": {
+    "s_7f2114d2843238": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c661-26b3-77a1-a5c1-314f3a971c7b",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_b967e3dcff6604": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "f90e3186-130b-438f-bf0c-a678b43e0298",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00c4b3ecbedde0": 1,
+    "t_0767b427334002": 1,
+    "t_1623ff4766294a": 1,
+    "t_1ad22a1f1f08d0": 1,
+    "t_27af9328845c10": 1,
+    "t_570727e68a439e": 1,
+    "t_5747d8e42528ea": 1,
+    "t_7b60afe4e1d483": 1,
+    "t_8febbe3db73c6f": 1,
+    "t_b4ac4d2f7ad679": 1,
+    "t_c973e208441bca": 1,
+    "t_d224cb18c46d44": 1,
+    "t_f2a354f1fb6c12": 1
+  }
+}

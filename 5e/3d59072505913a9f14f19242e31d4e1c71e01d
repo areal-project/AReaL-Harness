@@ -1,0 +1,60 @@
+clients/nsh/tests/ScheduledTasksRewriteProbe.tsx
+  s_89bb86090cc130::t_5b5765214c9677 1-13,20-422
+  s_89bb86090cc130::t_edaa9ef3bbc097 14-19
+clients/nsh/tests/visual/ScheduledTasksParityVisualProbe.tsx
+  s_89bb86090cc130::t_5708b2be6dbc51 17
+  s_f1e484b830f806::t_1f387a722a16e3 1-16,18-190
+clients/nsh/tests/ParityLoop2.test.tsx
+  s_89bb86090cc130::t_e86a27bcb12607 370,373,534-535
+clients/nsh/tests/scheduledTasksAuditFixture.ts
+  s_89bb86090cc130::t_c6dd722f85e266 1-179
+clients/nsh/features/tasks/ScheduledTaskModal.tsx
+  s_89bb86090cc130::t_b7b83b2a58a927 70,81-82,99-112,114,125,139,170,175,185-204,212-224,226,228-229,231-240,242-314,316-351,353-357,359-361,363-364,366-373,375-377,380,384-388,390-396,398-446,448,453-464,466-468,471,474,477-487,489,491-498,500-507,509-513,515-522,524-546
+clients/nsh/tests/ScheduledTasksRewrite.test.tsx
+  s_89bb86090cc130::t_c77acf8fab5576 1-283
+clients/nsh/tests/NativeSettingsTasksProbe.tsx
+  s_89bb86090cc130::t_a62ae4b0ef484a 233,307-323,331-334,874,936,998
+clients/nsh/features/tasks/ScheduleListPane.tsx
+  s_89bb86090cc130::t_3577f070370447 140-141,143-227,229-283,287,289-297,299,301-308,310-326,328-331,333-340,342,344-351,353,355-359,361-365,367-379,381-401,403-407,409-421,423,428-451,455-456,458-491,493-508,543-546,548-580,582-631
+  s_89bb86090cc130::t_7fd1970993dccf 509,515,524,533,536,542
+clients/nsh/tests/visual/ScheduledTasksParityVisual.test.tsx
+  s_89bb86090cc130::t_c3066ea4e16734 1-44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5e3d59072505913a9f14f19242e31d4e1c71e01d",
+  "prompts": {},
+  "sessions": {
+    "s_89bb86090cc130": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "7fc48528-97f1-426b-9405-1cbe11ea1d29",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_f1e484b830f806": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "17eb1f84-4563-45d1-a667-06f8bc3fba56",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3577f070370447": 2,
+    "t_4824ca88ba6370": 1,
+    "t_5708b2be6dbc51": 2,
+    "t_5b5765214c9677": 1,
+    "t_64d000d0bccf46": 3,
+    "t_7fd1970993dccf": 4,
+    "t_a62ae4b0ef484a": 2,
+    "t_b7b83b2a58a927": 2,
+    "t_c6dd722f85e266": 2,
+    "t_c77acf8fab5576": 1,
+    "t_e86a27bcb12607": 2,
+    "t_edaa9ef3bbc097": 2
+  }
+}

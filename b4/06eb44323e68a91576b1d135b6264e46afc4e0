@@ -1,0 +1,91 @@
+clients/nsh/tests/visual/ModelsOptionAVisual.test.tsx
+  s_a097023454e4a1::t_d7fee18046786a 7,9,12-16
+clients/nsh/tests/visual/SettingsWorkbenchVisual.test.tsx
+  s_a097023454e4a1::t_058b02fe793f3e 17
+clients/nsh/ui-kit/AnimatedNavIcon.tsx
+  s_a097023454e4a1::t_324cc8aa35836a 30-32,56-58
+  s_a097023454e4a1::t_0470d88768ab2b 1-29,33-55,59-92
+clients/nsh/components/settings-kit/SPEC.md
+  s_a097023454e4a1::t_f569c0c3119d4f 14-20,27,45,87
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_a097023454e4a1::t_5c3bf4db7ba318 260-267,883,920,934,943,974-975,1137,1149
+clients/nsh/tests/SettingsWorkbenchUI.test.tsx
+  s_a097023454e4a1::t_432cee12f730bc 23-25,237-238,493-494,513-514,528-529,655-656,679-680,712-713,735-736,762-763,807,809-812,816-819,884-885,926-927,972-973,1058-1059
+clients/nsh/tests/SettingsKitDiscipline.test.ts
+  s_a097023454e4a1::t_77459566fccea0 1154-1191,1198
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_a097023454e4a1::t_b4fadf74c95115 831-836,950,983
+clients/nsh/components/settings-kit/SettingsGroup.tsx
+  s_a097023454e4a1::t_ecdb4ed0aad893 1,4-8,19-28,36,39-40,44-46,56,65,69-70,72
+clients/nsh/tests/ModelsWorkbenchOptionA.test.tsx
+  s_a097023454e4a1::t_e87d6db19a7d19 2-16,22-91,142-145,153-155,180,182-183,224-225,246-247,284-285
+clients/nsh/features/settings/pages/ProviderCard.tsx
+  s_a097023454e4a1::t_b7d520102e70e3 17-23,204,207-232,277,295,311,313-314,318,322-323,328,332-333,338,355,399,408,434
+clients/nsh/features/settings/NativeSettingsWindow.tsx
+  s_a097023454e4a1::t_e6891d97aaaea9 10-11,31,34,39,103-183,259-260,460-470,473-480,482,484-505,510-581,583-588,590-636,655,660,663-696,707,709,718
+clients/nsh/features/settings/pages/ChatGPTSubscriptionSection.tsx
+  s_a097023454e4a1::t_3742f41058e709 60-61,215,218-224,265,273,306,326,357,377-378,380,384,394-397,399-412,414-420,422-456,474,477,493,543,623-659
+  s_a097023454e4a1::t_d0c5bc26fa9a20 660-662
+clients/nsh/tests/SettingsSlice5AUI.test.tsx
+  s_a097023454e4a1::t_8744182b5022e7 21-22,24,26,29-41
+  s_6746d380c00e4f::t_adff2f4a20e518 42
+clients/nsh/tests/Stage2VisualContracts.test.tsx
+  s_a097023454e4a1::t_ab45ecb2378740 169-170
+clients/nsh/components/settings-kit/SettingsShell.tsx
+  s_a097023454e4a1::t_5790c8d674bad5 12,194
+clients/nsh/ui-kit/design.ts
+  s_a097023454e4a1::t_2beb9620173d7d 9,11-17
+clients/nsh/tests/Stage3SecondarySurfaces.test.tsx
+  s_a097023454e4a1::t_4a0bf6b2caa1f4 8,10,20,23
+clients/nsh/components/settings-kit/SettingsRow.tsx
+  s_a097023454e4a1::t_3ea290a56fdcf3 4,34-35,42-43,78
+clients/nsh/features/settings/pages/ProviderConnectionEditor.tsx
+  s_a097023454e4a1::t_1f63122917209b 87-131,354,509,615,741,746-747,769,808,822,833,838,862,872,882
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "b406eb44323e68a91576b1d135b6264e46afc4e0",
+  "prompts": {},
+  "sessions": {
+    "s_6746d380c00e4f": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "d44fc528-c4a2-418b-bef8-6f140d9a4abc",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_a097023454e4a1": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "fe8b4dee-e046-47c3-bfc9-576e76ebfb9c",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0470d88768ab2b": 1,
+    "t_058b02fe793f3e": 1,
+    "t_1f63122917209b": 1,
+    "t_2beb9620173d7d": 1,
+    "t_324cc8aa35836a": 1,
+    "t_3742f41058e709": 1,
+    "t_3ea290a56fdcf3": 1,
+    "t_432cee12f730bc": 1,
+    "t_4a0bf6b2caa1f4": 1,
+    "t_5790c8d674bad5": 1,
+    "t_5c3bf4db7ba318": 1,
+    "t_77459566fccea0": 1,
+    "t_8744182b5022e7": 1,
+    "t_ab45ecb2378740": 1,
+    "t_b4fadf74c95115": 1,
+    "t_b7d520102e70e3": 1,
+    "t_d7fee18046786a": 1,
+    "t_e6891d97aaaea9": 1,
+    "t_e87d6db19a7d19": 1,
+    "t_ecdb4ed0aad893": 1,
+    "t_f569c0c3119d4f": 1
+  }
+}

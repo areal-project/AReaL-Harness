@@ -1,0 +1,43 @@
+clients/nsh/features/settings/pages/usagePlotSeries.ts
+  s_72ae52c9b4cccb::t_70310cee0eb550 1-11,26
+  s_72ae52c9b4cccb::t_9ad1833aa91aff 12-25
+clients/nsh/nsh.json
+  s_72ae52c9b4cccb::t_0b90f7f57875ff 6
+clients/nsh/tests/visual/settingsSlice5AFixtures.tsx
+  s_72ae52c9b4cccb::t_0b90f7f57875ff 34
+  s_72ae52c9b4cccb::t_e0e8c3691cfd64 226
+clients/nsh/DESIGN.md
+  s_72ae52c9b4cccb::t_c67d09203c8179 96
+clients/nsh/features/settings/copy.ts
+  s_72ae52c9b4cccb::t_663bb428969eca 339-344,529,788,790-796,978,1235-1241
+clients/nsh/features/settings/pages/UsageAndHooksPages.tsx
+  s_72ae52c9b4cccb::t_4b545bf781a025 2,9,18,41,72-74,92,95,100,103
+clients/nsh/features/settings/pages/UsageChart.tsx
+  s_72ae52c9b4cccb::t_9c09311b337864 1-138
+clients/nsh/tests/UsagePlot.test.ts
+  s_72ae52c9b4cccb::t_47dc5c677038b3 1-24
+clients/nsh/tests/UsagePlotUI.test.tsx
+  s_72ae52c9b4cccb::t_2e5c87312c32b7 1-26
+clients/nsh/tests/visual/UsageErrorApp.tsx
+  s_72ae52c9b4cccb::t_249943e7117eef 1-3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "2302971e1eb7ef9e24a4c5aab60b177e4de02192",
+  "prompts": {},
+  "sessions": {
+    "s_72ae52c9b4cccb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b82a-2c5d-7933-b99d-528290228ea5",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0b90f7f57875ff": 1,
+    "t_70310cee0eb550": 1
+  }
+}

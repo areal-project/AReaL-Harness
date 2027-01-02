@@ -1,0 +1,19 @@
+core/protocol/src/desktop.rs
+  s_78ba5fb08ee27a::t_a721c16b665f40 965-996,1219-1259
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "01e48c4e6c6f72c8e30c0826e4f386fce2e4f850",
+  "prompts": {},
+  "sessions": {
+    "s_78ba5fb08ee27a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bda5-a80b-7c01-b596-33320a168da4",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

@@ -1,0 +1,25 @@
+scripts/tests/test_ci_scope.py
+  s_9f7cbaaf54b428::t_2134b36eb242b4 664,797-823,876-878,921-922,924-929,931-964,972-976,995
+scripts/ci-scope.py
+  s_9f7cbaaf54b428::t_400eaf27189334 559
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6d02f40a5f6e1bafeb498d8973d8c1ec3e82867c",
+  "prompts": {},
+  "sessions": {
+    "s_9f7cbaaf54b428": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "476bc08e-0e4d-40d2-aec6-3659a932d9a5",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2134b36eb242b4": 2,
+    "t_400eaf27189334": 2
+  }
+}

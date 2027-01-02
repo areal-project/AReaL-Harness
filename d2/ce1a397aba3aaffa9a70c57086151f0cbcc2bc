@@ -1,0 +1,44 @@
+clients/client-core/src/history.rs
+  s_12be1930bdb4de::t_e393ac0208d39a 1-460
+clients/client-core/src/lib.rs
+  s_12be1930bdb4de::t_e393ac0208d39a 2,4,11-12,111-115,141-147,163-164,175,190,211-215,218,220,278,292,296-307,312,315-322,327,359,516,521,538,607,716-719,731-732,744-745,749,761-767,805,1013-1014,1043
+clients/client-core/src/patch.rs
+  s_12be1930bdb4de::t_e393ac0208d39a 272-286,290-292
+clients/client-core/src/remote/tests.rs
+  s_12be1930bdb4de::t_e393ac0208d39a 72,74,148,172,194,201
+schemas/client-history-contract-vectors.json
+  s_12be1930bdb4de::t_e393ac0208d39a 1-61
+schemas/client-commit-contract-vectors.json
+  s_12be1930bdb4de::t_e393ac0208d39a 1-93
+clients/client-core/src/remote.rs
+  s_12be1930bdb4de::t_e393ac0208d39a 3-4,215-216,218,267-276,278,287-288
+clients/client-core/tests/client_state_contract_vectors.rs
+  s_12be1930bdb4de::t_e393ac0208d39a 93
+clients/client-core/src/history/fragment.rs
+  s_12be1930bdb4de::t_e393ac0208d39a 1-131
+clients/client-core/tests/window.rs
+  s_12be1930bdb4de::t_e393ac0208d39a 1-451
+clients/client-core/src/commit.rs
+  s_12be1930bdb4de::t_e393ac0208d39a 1-206
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "d2ce1a397aba3aaffa9a70c57086151f0cbcc2bc",
+  "prompts": {},
+  "sessions": {
+    "s_12be1930bdb4de": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a781-b409-75c0-9031-be054a37c5e2",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_45323f6788528b": 1,
+    "t_c23acbef22c5d9": 1,
+    "t_e393ac0208d39a": 1
+  }
+}

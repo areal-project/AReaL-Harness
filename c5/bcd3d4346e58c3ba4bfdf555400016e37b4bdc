@@ -1,0 +1,32 @@
+clients/nsh/verification/style.mjs
+  s_685bb3a7968051::t_70f2f89b7b16d6 9-10
+clients/nsh/package.json
+  s_685bb3a7968051::t_70f2f89b7b16d6 6
+  s_685bb3a7968051::t_a3f25dc8807e72 5
+  s_685bb3a7968051::t_1ff172eadedcca 7-10
+clients/nsh/.gitignore
+  s_685bb3a7968051::t_133360196371ef 3
+clients/nsh/package-lock.json
+  s_685bb3a7968051::t_69428bbe815fd3 1-423
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c5bcd3d4346e58c3ba4bfdf555400016e37b4bdc",
+  "prompts": {},
+  "sessions": {
+    "s_685bb3a7968051": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c101-d706-7f62-847e-38fb200e1ea3",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_70f2f89b7b16d6": 3,
+    "t_a3f25dc8807e72": 3,
+    "t_fc282d2ecec493": 3
+  }
+}

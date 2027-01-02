@@ -1,0 +1,57 @@
+clients/nsh/features/swarm/Graph.tsx
+  s_821971398418e0::t_c7c7a651df0ce3 10,40,53
+clients/nsh/features/chat/ChatFeature.tsx
+  s_821971398418e0::t_326559119b7afa 89,3001
+clients/nsh/features/swarm/Sidecar.tsx
+  s_821971398418e0::t_c90f7f3c63d999 3-21,23,27,74,79-131,137-139,141-147,149-152,398-402,406-410,449-455,458-464,467-472,474,477-518,520-555,557-595,597-610,613-616,629-638,658-662,671,693-717,726-731,803,810-811,813-815,817-818
+clients/nsh/tests/visual/SwarmApp.tsx
+  s_821971398418e0::t_2346bfaf84aafc 95-98
+clients/nsh/tests/Swarm.test.tsx
+  s_821971398418e0::t_b5803bc6b77b8c 56-57,62-70,100,103-105,107,109-113,128-130,137-140,143-151,162-181,187-195,197-198,200,202-223,377-378
+  s_821971398418e0::t_e094621ae39377 51-55,199,201,294-295
+  s_821971398418e0::t_352218d7522c80 196
+  s_4dc7142f827f55::t_6d646ad139a0e6 224-225
+clients/nsh/tests/visual/SwarmVisual.test.tsx
+  s_821971398418e0::t_14b0e47606ed67 58
+  s_821971398418e0::t_6092324131e7f8 61-64
+  s_821971398418e0::t_eba0a9e1b33e04 25,57,59-60,68-69,72,75-76,82-88,99-100
+clients/nsh/shared/i18n.ts
+  s_821971398418e0::t_129651c853fe50 21-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f821a516be8728577b0c6af25d2eef99a372338a",
+  "prompts": {},
+  "sessions": {
+    "s_4dc7142f827f55": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "dde11c53-99bf-4f4c-b367-56fd12afbe0a",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_821971398418e0": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "5eb7545a-b79e-4e6b-b8ab-a7d178983c99",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_129651c853fe50": 1,
+    "t_14b0e47606ed67": 1,
+    "t_2346bfaf84aafc": 1,
+    "t_326559119b7afa": 1,
+    "t_352218d7522c80": 1,
+    "t_6092324131e7f8": 1,
+    "t_b5803bc6b77b8c": 1,
+    "t_c7c7a651df0ce3": 1,
+    "t_c90f7f3c63d999": 1,
+    "t_e094621ae39377": 1,
+    "t_eba0a9e1b33e04": 1
+  }
+}

@@ -1,0 +1,25 @@
+docs/development/guardrails.en.md
+  s_8163fda98a4033::t_2940fe06310760 46-47
+docs/development/guardrails.md
+  s_8163fda98a4033::t_372d9bc564f0a3 46-47
+docs/development/testing.en.md
+  s_8163fda98a4033::t_0922a99c5d4112 145-150
+docs/development/testing.md
+  s_8163fda98a4033::t_9e0850e19497bc 143-148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "0f78a817140529264f05294cb5ff6589dd260ee5",
+  "prompts": {},
+  "sessions": {
+    "s_8163fda98a4033": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a604-a5c8-7e10-b1bf-fbc96a3d5d60",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

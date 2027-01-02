@@ -1,0 +1,28 @@
+clients/nsh/features/chat/Transcript.tsx
+  s_6e99a32688b8c9::t_427fc165a72dbb 1592-1593
+core/host/src/workspace_media.rs
+  s_6e99a32688b8c9::t_427fc165a72dbb 33-37,41,47,58-63,80
+core/host/src/loopback_tests.rs
+  s_6e99a32688b8c9::t_427fc165a72dbb 2284-2287
+  s_6e99a32688b8c9::t_a7da8434043d20 2212,2221,2228,2266-2283,2288-2291
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1a4924b0582f7b51ba29b318e40ac064330be58c",
+  "prompts": {},
+  "sessions": {
+    "s_6e99a32688b8c9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c103-e3ae-7422-9e57-5c1278893dc4",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_427fc165a72dbb": 1,
+    "t_a7da8434043d20": 1
+  }
+}

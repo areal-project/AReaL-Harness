@@ -1,0 +1,29 @@
+clients/nsh/features/worktree/model.ts
+  s_14ce5d7d5ca6b6::t_9aeed48f090e30 165-167,175,178-184,188,192,194-195,197,199,202-269,273-277
+clients/nsh/tests/Worktree.test.tsx
+  s_14ce5d7d5ca6b6::t_251cae6b64b9f2 71-73,75-84,86-200,202-243,245-247,249-313
+  s_14ce5d7d5ca6b6::t_449fb634e92762 2-7,9-32
+  s_14ce5d7d5ca6b6::t_d0e83a2579629b 8,74,85,201,244,248
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "889ded3547bd5e86369726f4c4a7913dff70eb60",
+  "prompts": {},
+  "sessions": {
+    "s_14ce5d7d5ca6b6": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "db520e16-54c7-4a57-a310-628edbd61d8c",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_251cae6b64b9f2": 1,
+    "t_449fb634e92762": 1,
+    "t_9aeed48f090e30": 1,
+    "t_d0e83a2579629b": 1
+  }
+}

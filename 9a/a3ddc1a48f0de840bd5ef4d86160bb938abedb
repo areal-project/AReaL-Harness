@@ -1,0 +1,24 @@
+core/engine/src/desktop/plugin_mcp.rs
+  s_5f9171ae82b705::t_13b3246ec70eec 898-899
+core/engine/src/tools/plugins.rs
+  s_5f9171ae82b705::t_13b3246ec70eec 20,46,59-65,67-68,75-78,155-165,168
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9aa3ddc1a48f0de840bd5ef4d86160bb938abedb",
+  "prompts": {},
+  "sessions": {
+    "s_5f9171ae82b705": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca9b-3c08-7792-a1b0-2d5d9c5c0802",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_13b3246ec70eec": 1
+  }
+}

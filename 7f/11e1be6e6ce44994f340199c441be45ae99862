@@ -1,0 +1,96 @@
+clients/gui/scripts/send-admission-smoke.mjs
+  s_89a9df59f92402::t_c8e62c88111831 279-280
+  s_89a9df59f92402::t_3e5ad0d2336161 282,289-292,295,347-354,357,371-381
+  s_89a9df59f92402::t_3c3b2f655a36af 415-419
+  s_89a9df59f92402::t_fce9b2c7867bcc 488-490,501,509-512
+  s_cdaaa57a18a8f8::t_f852964f541888 343-346,382-387,485-487,500
+clients/gui/app/src/core/main.cjs
+  s_89a9df59f92402::t_6d1138c18a7604 725-728
+  s_89a9df59f92402::t_147111dc839e6a 677,723,730
+  s_cdaaa57a18a8f8::t_6abb1a45b7a85e 724,729
+clients/gui/renderer/src/DraftComposer.tsx
+  s_89a9df59f92402::t_b58c758ad98a17 1,8,23,108,299,309,357-358,367-373,378,384,392,406-410,413,422-424,427-428,435-436,464-471
+  s_cdaaa57a18a8f8::t_f852964f541888 2-7,109-114,359-366,425-426,429-434
+clients/gui/renderer/src/views/ConversationWorkspace.tsx
+  s_89a9df59f92402::t_b497f445cb37a4 968
+clients/gui/renderer/src/draft-composer/useDraftEditor.ts
+  s_89a9df59f92402::t_b58c758ad98a17 186,204-205
+clients/gui/renderer/src/pendingMessage.ts
+  s_89a9df59f92402::t_b58c758ad98a17 10
+clients/gui/renderer/src/prompt-editor/ChatPromptEditor.tsx
+  s_89a9df59f92402::t_b58c758ad98a17 71,139
+  s_cdaaa57a18a8f8::t_f852964f541888 645-649
+clients/gui/renderer/src/LexicalChatInput.tsx
+  s_89a9df59f92402::t_b58c758ad98a17 99,114,1200,1391-1394
+  s_89a9df59f92402::t_fce9b2c7867bcc 432,476,478,1317
+  s_cdaaa57a18a8f8::t_f852964f541888 1217-1218
+clients/gui/renderer/src/composer/useComposerSession.ts
+  s_cdaaa57a18a8f8::t_f852964f541888 324-325
+clients/gui/renderer/src/draft-composer/sendFirstDraftTurn.ts
+  s_89a9df59f92402::t_b58c758ad98a17 3,23,34,86-87,90,115
+clients/gui/scripts/host-quit.test.cjs
+  s_cdaaa57a18a8f8::t_f852964f541888 11-14,18-25,35-38
+  s_89a9df59f92402::t_147111dc839e6a 10,15-17,26-34,39-40
+clients/gui/renderer/src/draft-composer/DraftComposerSurface.tsx
+  s_89a9df59f92402::t_fce9b2c7867bcc 125
+  s_cdaaa57a18a8f8::t_f852964f541888 267-273
+  s_89a9df59f92402::t_b58c758ad98a17 289-290,377-382
+clients/gui/packages/harness-ui/src/conversation/composer-surface/dock.css
+  s_89a9df59f92402::t_3c3b2f655a36af 112-113
+clients/gui/renderer/src/draftComposerState.ts
+  s_89a9df59f92402::t_b58c758ad98a17 119,122
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_89a9df59f92402::t_1adb3541aacbfd 12,104-105,400-405,407-408,415-418,433-441,445-464,470-486,490-491
+  s_cdaaa57a18a8f8::t_f852964f541888 406,409-414,419-432,442-444,465-469,487-489
+  s_cdaaa57a18a8f8::t_4e77a9d14a7526 492
+clients/gui/renderer/src/composer/useComposerDraft.ts
+  s_89a9df59f92402::t_b58c758ad98a17 1,49,55-59
+clients/gui/renderer/src/composer/ComposerEditor.tsx
+  s_cdaaa57a18a8f8::t_f852964f541888 93-95
+  s_89a9df59f92402::t_b58c758ad98a17 92,169
+clients/gui/renderer/src/draft-composer/firstTurn.ts
+  s_89a9df59f92402::t_b58c758ad98a17 1-19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "7f11e1be6e6ce44994f340199c441be45ae99862",
+  "prompts": {},
+  "sessions": {
+    "s_89a9df59f92402": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a745-8386-7f71-a08f-b3576e1c218f",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_cdaaa57a18a8f8": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "6b616ca2-b9d8-4e15-aaaa-b070ab3fd040",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0a361538cc93c0": 1,
+    "t_147111dc839e6a": 1,
+    "t_1adb3541aacbfd": 1,
+    "t_3c3b2f655a36af": 1,
+    "t_3e5ad0d2336161": 1,
+    "t_501f742f0b5939": 1,
+    "t_6abb1a45b7a85e": 1,
+    "t_6d1138c18a7604": 1,
+    "t_779f9799a54285": 1,
+    "t_a5d7e1dd717e3a": 1,
+    "t_b497f445cb37a4": 1,
+    "t_b58c758ad98a17": 1,
+    "t_c02778c011a0ed": 1,
+    "t_c8e62c88111831": 1,
+    "t_cf0eb11fa0b6c3": 1,
+    "t_f852964f541888": 1,
+    "t_fce9b2c7867bcc": 1
+  }
+}

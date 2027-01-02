@@ -1,0 +1,22 @@
+clients/nsh/tests/ParityLoop2.test.tsx
+  s_89bb86090cc130::t_988cc0ce16cdf4 373,377-378
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d334ad892adc5eab835dee5dc6bccb217518d53b",
+  "prompts": {},
+  "sessions": {
+    "s_89bb86090cc130": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "7fc48528-97f1-426b-9405-1cbe11ea1d29",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_988cc0ce16cdf4": 6
+  }
+}

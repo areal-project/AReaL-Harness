@@ -1,0 +1,23 @@
+core/host/src/gateway/deferred_dispatch.rs
+  s_0b2ee327374958::t_07e44501cc16c3 41,150-155,157-160,185,362,364
+core/host/src/journal/deferred.rs
+  s_0b2ee327374958::t_77075bd9ad8301 342-349,392-398
+core/host/src/journal/deferred/tests.rs
+  s_0b2ee327374958::t_84b7d8106ec560 532-542
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6758b393acd8ced629694781df9f2822908746c0",
+  "prompts": {},
+  "sessions": {
+    "s_0b2ee327374958": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd2d-ece8-74d0-b4cf-d1f397f3c410",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

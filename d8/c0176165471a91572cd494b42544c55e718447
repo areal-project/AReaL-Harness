@@ -1,0 +1,37 @@
+clients/gui/renderer/src/prompt-editor/ComposerSurface.layout.css
+  s_17d71720b54b4b::t_574ed28e650e81 26-29
+clients/gui/renderer/src/ComposerModelMenu.test.tsx
+  s_17d71720b54b4b::t_9e8b49dd369332 466,485-489,502-505
+clients/gui/scripts/support/composer-transitions.mjs
+  s_17d71720b54b4b::t_8fd2ecabf5b26c 620-622,625,628-630,635-637,640,645-646,655-662
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_17d71720b54b4b::t_737c0c05aa55f7 39,43-46,951-1008
+clients/gui/renderer/src/ComposerModelMenu.tsx
+  s_17d71720b54b4b::t_e1678a625803c1 309,313,370,375,495-515,518-520,522-528
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "d8c0176165471a91572cd494b42544c55e718447",
+  "prompts": {},
+  "sessions": {
+    "s_17d71720b54b4b": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c119d1ca-59a8-4a76-b85b-4f63dd5a0342",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1ce54026db3176": 1,
+    "t_574ed28e650e81": 1,
+    "t_5b881b1d58eb19": 1,
+    "t_62d12447750b53": 1,
+    "t_737c0c05aa55f7": 1,
+    "t_8fd2ecabf5b26c": 2,
+    "t_9e8b49dd369332": 1,
+    "t_e1678a625803c1": 1
+  }
+}

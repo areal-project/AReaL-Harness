@@ -1,0 +1,28 @@
+clients/nsh/App.test.tsx
+  s_64baff8cc80025::t_c90829e5830681 11
+clients/nsh/scripts/check-ui-copy.mjs
+  s_64baff8cc80025::t_02b513d17d7839 525-531,774
+clients/nsh/scripts/check-ui-copy.test.mjs
+  s_64baff8cc80025::t_1cf6d58e1b07d7 56-65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "40dded1fad22f1a9ae4aff78425709f60ed02633",
+  "prompts": {},
+  "sessions": {
+    "s_64baff8cc80025": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "947273c1-1a9b-457d-9b7f-4a02de9ecbf2",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_02b513d17d7839": 1,
+    "t_1cf6d58e1b07d7": 1,
+    "t_c90829e5830681": 1
+  }
+}

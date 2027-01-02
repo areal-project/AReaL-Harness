@@ -1,0 +1,120 @@
+core/host/src/shell_subscription.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 182
+core/host/src/worktree_catalog/domain.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 1-825
+core/host/src/server.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 98,360
+core/host/src/worktree_catalog/lifecycle.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 92,126,137,160
+clients/gui/scripts/journey-manifest.json
+  s_cb1bdae6195d89::t_e505ab45e57c39 393
+core/engine/src/worktrees.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 16,116-117,127-130,173-175,199-207,238,787-791
+clients/nsh/app-shell/AppShell.tsx
+  s_cb1bdae6195d89::t_e505ab45e57c39 1-2,907,1058,1103,2048-2059,2743,3574,3675-3676,4215-4219
+core/engine/src/worktrees/include.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 176-186,191
+scripts/tests/test_desktop_schemas.py
+  s_cb1bdae6195d89::t_e505ab45e57c39 380-435
+core/host/src/domains/worktree/mod.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 1-313
+core/host/src/activation_recovery_tests.rs
+  s_cb1bdae6195d89::t_9cd5863090e108 2713-2715,2730
+  s_cb1bdae6195d89::t_e505ab45e57c39 2384,2405,2633-2712,2716-2729,2731-3004,3006
+  s_cb1bdae6195d89::t_18187721e92fd7 3005
+core/app-server/src/port.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 39,138-140
+clients/client-ts/package.json
+  s_cb1bdae6195d89::t_e505ab45e57c39 19
+clients/nsh/features/chat/composer/controller.ts
+  s_cb1bdae6195d89::t_e505ab45e57c39 1,52,231-235
+clients/nsh/scripts/nsh_test_cache.py
+  s_cb1bdae6195d89::t_e505ab45e57c39 5,1744,1746-1766,1937-1943,1950-1952
+core/host/src/worktree_catalog.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 8-9,12,540,871,874-879,900-904,922,980-988,1085-1092,1114,1120-1122,1182-1184,1186-1191,1265-1271
+clients/nsh/features/chat/ChatFeature.tsx
+  s_cb1bdae6195d89::t_e505ab45e57c39 1-3,154-155,1870-1873,1875,2937-2938,3436
+core/engine/src/worktrees/landing.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 1-723
+core/host/src/workspace_ops.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 18,21,225-229,231-251,833,4588-4615
+core/host/src/worktree_catalog/db.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 19,30,46-89,91-93,99-110,137,143,145,150-157,160,195-196,198-203,281-282,288,299-318
+  s_cb1bdae6195d89::t_d7c82fd57541e6 319
+scripts/cargo-shim/cargo
+  s_cb1bdae6195d89::t_e505ab45e57c39 1-60
+scripts/desktop-schemas.py
+  s_cb1bdae6195d89::t_e505ab45e57c39 14,71,130-185,187,193-199,261-266,273-282
+clients/nsh/features/worktree/model.ts
+  s_cb1bdae6195d89::t_e505ab45e57c39 1-163
+scripts/tests/test_local_cargo.py
+  s_cb1bdae6195d89::t_e505ab45e57c39 1923-2348
+clients/nsh/features/chat/composer/draft.ts
+  s_cb1bdae6195d89::t_e505ab45e57c39 1,43-44,54,64-77,367,753-760,901-904,907,917-927,944-947
+clients/nsh/shared/i18n.ts
+  s_cb1bdae6195d89::t_e505ab45e57c39 7-30
+core/host/src/idle.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 221-222,337-339
+clients/client-ts/src/worktree/index.test.ts
+  s_cb1bdae6195d89::t_e505ab45e57c39 1-59
+clients/client-ts/src/worktree/index.ts
+  s_cb1bdae6195d89::t_e505ab45e57c39 1-71
+scripts/tests/test_nsh_test_cache.py
+  s_cb1bdae6195d89::t_e505ab45e57c39 3067-3187
+core/host/src/domains/mod.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 12,35,396,401-402,587,604-606,624-631,644,655-663,679
+clients/nsh/generated/domains/worktree.ts
+  s_cb1bdae6195d89::t_e505ab45e57c39 1-235
+core/host/src/gateway/deferred_tests.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 74-107
+  s_cb1bdae6195d89::t_0e728466109f13 73
+core/host/src/gateway/send.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 425
+core/host/src/gateway/session.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 3123-3124,3229-3230,3490-3506,3511-3512
+scripts/local-cargo.py
+  s_cb1bdae6195d89::t_e505ab45e57c39 21,40-41,492-493,505-513,523-537,552-553,555-557,559-560,563-573,575-577,582,584-600,602,605-623,654-657,1441-1496,1522,1566,1570,1575,1577,1582
+core/host/src/gateway/deferred.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 259-263
+clients/nsh/features/chat/WorktreeStarterPopover.tsx
+  s_cb1bdae6195d89::t_e505ab45e57c39 138,289
+core/host/src/gateway/deferred_dispatch.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 415-418
+core/engine/src/desktop/server.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 157-166
+clients/nsh/tests/WorktreeProbe.tsx
+  s_cb1bdae6195d89::t_e505ab45e57c39 1-62
+core/host/src/loopback.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 229-231,1464-1467,1489,1496,1512-1514
+clients/nsh/features/worktree/WorktreeBar.tsx
+  s_cb1bdae6195d89::t_e505ab45e57c39 1-107
+core/host/Cargo.toml
+  s_cb1bdae6195d89::t_e505ab45e57c39 32-33
+clients/nsh/tests/Worktree.test.tsx
+  s_cb1bdae6195d89::t_e505ab45e57c39 1-39
+core/host/src/shell.rs
+  s_cb1bdae6195d89::t_e505ab45e57c39 801-809
+Cargo.lock
+  s_cb1bdae6195d89::t_17cc8f6a8be04d 299,301
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6be62b70b04af4bd0057ab6f418cd4b22f909331",
+  "prompts": {},
+  "sessions": {
+    "s_cb1bdae6195d89": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ccd8-0ca8-7760-8849-f12b61d46fcf",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9cd5863090e108": 2,
+    "t_e505ab45e57c39": 2,
+    "t_e595ef08f6c448": 2
+  }
+}

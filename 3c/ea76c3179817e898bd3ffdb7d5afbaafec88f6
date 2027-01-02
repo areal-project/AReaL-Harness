@@ -1,0 +1,22 @@
+clients/nsh/verification/L1Journeys.test.tsx
+  s_e7b0c70f198503::t_a7828a247da34b 182-183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "3cea76c3179817e898bd3ffdb7d5afbaafec88f6",
+  "prompts": {},
+  "sessions": {
+    "s_e7b0c70f198503": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b514-3aff-7c32-bb7d-4904633aa573",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a7828a247da34b": 5
+  }
+}

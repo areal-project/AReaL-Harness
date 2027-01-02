@@ -1,0 +1,24 @@
+runtime/exec-native/src/sandbox.rs
+  s_5f9171ae82b705::t_6d0ac84edcd6d7 847,849-881,898-899,901-903
+core/mcp/src/stdio.rs
+  s_5f9171ae82b705::t_6d0ac84edcd6d7 124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5992bfa578c6647868471fa0736e8947e0b5b8f9",
+  "prompts": {},
+  "sessions": {
+    "s_5f9171ae82b705": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca9b-3c08-7792-a1b0-2d5d9c5c0802",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6d0ac84edcd6d7": 1
+  }
+}

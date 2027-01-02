@@ -1,0 +1,31 @@
+core/engine/src/worktrees/archive_tests.rs
+  s_8705607b4a9540::t_cb613c62436cbd 1-104
+core/engine/src/worktrees.rs
+  s_8705607b4a9540::t_0f549e27d17088 15-16,297-378,431-443,650-651,666-668,675,679-682,751-753,759-760,766-769,812,818-821
+  s_8705607b4a9540::t_cb613c62436cbd 833,960-962
+core/engine/src/worktrees/include.rs
+  s_8705607b4a9540::t_cb613c62436cbd 11
+  s_8705607b4a9540::t_5ff82cd6df9f6f 1-10,39-49,61,66-68,70-73,75-80,85-88,90-91,95,120-122,124-126,132-134,136-138,151,158-159,161-163,165-166,168-169,180-184,189,210-211
+  s_8705607b4a9540::t_0f549e27d17088 12-38,50-60,62-65,69,74,81-84,89,92-94,96-119,123,127-131,135,139-150,152-157,160,164,167,170-179,185-188,190-209
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "0ee0f56b396e305fe66ce7fbd8e349490702436b",
+  "prompts": {},
+  "sessions": {
+    "s_8705607b4a9540": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbec-7376-70f0-a971-75d475f7202e",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0f549e27d17088": 1,
+    "t_5ff82cd6df9f6f": 1,
+    "t_cb613c62436cbd": 1
+  }
+}

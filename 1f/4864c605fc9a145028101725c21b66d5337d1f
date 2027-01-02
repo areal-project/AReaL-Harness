@@ -1,0 +1,35 @@
+clients/gui/renderer/src/pendingMessage.ts
+  s_bcd7d8a6c33077::t_bf9e86d2f92de4 115-127
+clients/gui/renderer/src/pendingMessage.test.ts
+  s_bcd7d8a6c33077::t_5811d6bae22491 107-140
+clients/gui/scripts/composer-smoothness-bench.mjs
+  s_bcd7d8a6c33077::t_babb0752dac1f4 197
+  s_bcd7d8a6c33077::t_769be45d33e0f8 312,353,1055-1059
+  s_bcd7d8a6c33077::t_e7c0c472ebbc69 286-291,304,350-352
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1f4864c605fc9a145028101725c21b66d5337d1f",
+  "prompts": {},
+  "sessions": {
+    "s_bcd7d8a6c33077": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "cbf2b02f-136e-4421-9824-eb9f11b37b51",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_166dbb55febea5": 1,
+    "t_5811d6bae22491": 1,
+    "t_769be45d33e0f8": 1,
+    "t_a280f1129648d5": 1,
+    "t_babb0752dac1f4": 1,
+    "t_bf9e86d2f92de4": 1,
+    "t_e7c0c472ebbc69": 1,
+    "t_fd8aa7831ccdd5": 1
+  }
+}

@@ -1,0 +1,108 @@
+clients/nsh/app-shell/AppShell.tsx
+  s_2712ad08ac52ca::t_01ba2cd8a7aa08 147-151,819-821,3532-3546,3550-3555
+clients/nsh/features/browser/BrowserPane.tsx
+  s_2712ad08ac52ca::t_b3ae5a53183c5b 1223,1234-1236
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_2712ad08ac52ca::t_cb563392f39e23 302-303,317-318,353-369
+clients/nsh/tests/Dogfood5UiBugsProbe.tsx
+  s_2712ad08ac52ca::t_3279d55efc29b9 207-210
+  s_2712ad08ac52ca::t_a20d258f21f0fd 286-287,296-303,305-361
+  s_2712ad08ac52ca::t_d756861bcd9bdb 1-17
+  s_2712ad08ac52ca::t_f75b2332d9a2bd 142,154-155,157,172-173,175,190-191,193,195-196,234-235,239-242,244-251,253-256,289
+  s_2712ad08ac52ca::t_629b4bb2321f65 54-135,146,164,182,236-238,252,263,269,271,292-295
+  s_2712ad08ac52ca::t_d7b874a6392cd8 139-140
+  s_2712ad08ac52ca::t_a51b197c143aa5 144,156,158-162,174,176-180,192,194,268,270,272-275,277-285
+  s_2712ad08ac52ca::t_9bcded54b381e0 276,304
+  s_2712ad08ac52ca::t_52d9e65998a3b5 243
+  s_f1e484b830f806::t_71ca3baaf752fe 18-53,136-138,141,143,145,147-153,163,165-171,181,183-189,197-206,211-233,257-262,264-267,288,290-291,362-405
+clients/nsh/tests/DefaultIdleAbsence.test.tsx
+  s_2712ad08ac52ca::t_0dcc0ed6aa3412 10-13
+clients/nsh/tests/Dogfood5UiBugs.test.tsx
+  s_2712ad08ac52ca::t_7d477bb56a84dd 56-57
+  s_2712ad08ac52ca::t_417790c26be43d 118-134
+  s_2712ad08ac52ca::t_4d64f1b835b4e1 15
+  s_2712ad08ac52ca::t_d624648909bd50 3,23-45,96,140
+  s_8bab3c215ab1c2::t_4e4db74b925eae 1-2,4-14,16-22,46-55,58-95,97-117,135-139,141-165
+clients/nsh/features/chat/ChatFeature.tsx
+  s_7f2114d2843238::t_6beceb8f3e54d4 96,224-236,429-431,485,919-931,3313-3315,3318,3373-3376,3389-3397,3399-3402,3425-3436
+clients/nsh/tests/ComposerUI.test.tsx
+  s_528c1c9bd321ab::t_8e75029b447f28 178-181,204,206
+clients/nsh/verification/L1Journeys.test.tsx
+  s_3dfc6a36b26d61::t_87382cf2faf0df 275-276
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "26cf40742fe8c91d1fa60b76646c2c1c6f951edf",
+  "prompts": {},
+  "sessions": {
+    "s_2712ad08ac52ca": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "a41416d1-2482-44d9-bbfd-2d3862968110",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_3dfc6a36b26d61": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "85ddc828-d9e3-4c29-bf2e-9bc90ba68d1b",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_528c1c9bd321ab": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c6b1-a51d-7fe0-9c90-8a86b298da0b",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_7f2114d2843238": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c661-26b3-77a1-a5c1-314f3a971c7b",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_8bab3c215ab1c2": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "f3b2a042-54c1-4145-bd40-dcda8194f2f2",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_f1e484b830f806": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "17eb1f84-4563-45d1-a667-06f8bc3fba56",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01ba2cd8a7aa08": 1,
+    "t_0dcc0ed6aa3412": 1,
+    "t_3279d55efc29b9": 2,
+    "t_417790c26be43d": 2,
+    "t_49875c22dcdee0": 1,
+    "t_4d64f1b835b4e1": 2,
+    "t_52d9e65998a3b5": 2,
+    "t_629b4bb2321f65": 2,
+    "t_7d477bb56a84dd": 2,
+    "t_9bcded54b381e0": 2,
+    "t_a20d258f21f0fd": 2,
+    "t_a51b197c143aa5": 2,
+    "t_b3ae5a53183c5b": 1,
+    "t_cb563392f39e23": 1,
+    "t_d624648909bd50": 2,
+    "t_d756861bcd9bdb": 2,
+    "t_d7b874a6392cd8": 2,
+    "t_f75b2332d9a2bd": 2
+  }
+}

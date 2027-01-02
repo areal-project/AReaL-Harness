@@ -1,0 +1,36 @@
+scripts/macos-async-sweep.py
+  s_9fcf5767b35001::t_80f91a2268c960 28,31,39,287-386,394-401,403-417,440-448,450,453,463-464,466,479-481,731-754
+scripts/tests/test_macos_async_sweep.py
+  s_9fcf5767b35001::t_b26cd93864c1d7 41-43,48,78,457
+  s_9fcf5767b35001::t_5f5779bc594641 7,9-10,346-456,458-494
+  s_cde8758b0b1ff3::t_e83a20c68a0e9b 495
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "27da45ae94a725c98084e5a3fc7b936069abae20",
+  "prompts": {},
+  "sessions": {
+    "s_9fcf5767b35001": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "3069d011-7a86-4607-9d38-893145ca8da6",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_cde8758b0b1ff3": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "29e7896b-7406-4004-a1cf-19c298a76e3d",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5f5779bc594641": 1,
+    "t_80f91a2268c960": 1,
+    "t_b26cd93864c1d7": 1
+  }
+}

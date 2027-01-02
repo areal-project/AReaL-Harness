@@ -1,0 +1,24 @@
+core/engine/src/context/media.rs
+  h_247f0d3940ae9c 1-114
+core/engine/src/context.rs
+  h_247f0d3940ae9c 5,7-10,1337-1342,1348,1382-1407,1411,1433,1718,1851,2064,2228,2260-2261,2294
+core/engine/tests/http_model.rs
+  h_247f0d3940ae9c 3803-4269
+core/engine/src/model/history_thinking.rs
+  h_247f0d3940ae9c 231-232,234-249,253-257,263-295
+core/engine/src/history.rs
+  h_247f0d3940ae9c 1088,1097,1106,1112-1128
+core/engine/src/lib.rs
+  h_247f0d3940ae9c 359,437
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "410f502728149a75f26c20163431dd0ea1b86b6b",
+  "prompts": {},
+  "humans": {
+    "h_247f0d3940ae9c": {
+      "author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

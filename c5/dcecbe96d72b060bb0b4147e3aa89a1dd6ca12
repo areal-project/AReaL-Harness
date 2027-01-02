@@ -1,0 +1,29 @@
+clients/gui/renderer/src/composer/deferredSubmission.ts
+  s_47b4773980f23b::t_377e11c704c97d 19-24,52,61-68,75,79,83-84,104-106,114-115
+  s_47b4773980f23b::t_a2d628db45b05b 116-120,126-138,143-147,186-187
+clients/gui/renderer/src/ComposerQueue.tsx
+  s_47b4773980f23b::t_377e11c704c97d 438-442
+  s_47b4773980f23b::t_e75172b987fcf2 443-447
+clients/gui/renderer/src/composer/ComposerTurn.browser.test.tsx
+  s_47b4773980f23b::t_685e4b38a713e1 572
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c5dcecbe96d72b060bb0b4147e3aa89a1dd6ca12",
+  "prompts": {},
+  "sessions": {
+    "s_47b4773980f23b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2be14-8943-7d22-a8e9-e90b53cd10b1",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_377e11c704c97d": 2,
+    "t_685e4b38a713e1": 2
+  }
+}

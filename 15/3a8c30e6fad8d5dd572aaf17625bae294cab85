@@ -1,0 +1,25 @@
+scripts/audit-agent-traces.py
+  s_59427237564676::t_fe602548c76014 152,155-163,168-186,204,206-212
+scripts/tests/test_audit_agent_traces.py
+  s_59427237564676::t_3282dc28219047 14-64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "153a8c30e6fad8d5dd572aaf17625bae294cab85",
+  "prompts": {},
+  "sessions": {
+    "s_59427237564676": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d10e-31d4-7242-8aaa-fb70def0fa7d",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3282dc28219047": 1,
+    "t_fe602548c76014": 1
+  }
+}

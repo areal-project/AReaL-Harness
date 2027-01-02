@@ -1,0 +1,25 @@
+clients/client-ts/src/testing/deterministicSim.ts
+  s_eac294683ac39a::t_39f057d7958593 251-255
+clients/client-ts/src/testing/deterministicSim.test.ts
+  s_eac294683ac39a::t_e06748e7400dbf 36-39,41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "76a75fdcea29506667ae86766454f43ec41f42ee",
+  "prompts": {},
+  "sessions": {
+    "s_eac294683ac39a": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "24263ac6-31ee-4757-b294-22fe38af0b54",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_39f057d7958593": 1,
+    "t_e06748e7400dbf": 1
+  }
+}

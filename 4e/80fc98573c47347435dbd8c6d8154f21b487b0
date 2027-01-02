@@ -1,0 +1,47 @@
+clients/nsh/features/browser/viewport.ts
+  s_51f4e70e5f319e::t_9ac1f2e30d5203 291,324,326,342,458,480,609,628,645-647,666,671,876,899,1183,1185
+  s_51f4e70e5f319e::t_3598f04b4effac 19-20,292-293,327-331,510,584-589,593,595-600,603,632-640,648-650,653,676,678
+clients/nsh/tests/ChatDemoCitationProbe.tsx
+  s_51f4e70e5f319e::t_96921f712061d1 1-19
+clients/nsh/tests/Browser.test.tsx
+  s_51f4e70e5f319e::t_96921f712061d1 5,52-53,55-56,70,1919-1950,1952-1953,1955-1969,1974-1975,1977-1997
+  s_51f4e70e5f319e::t_eec1c1706b6f7b 1872,1875,1951,1954,1970-1973,1976
+clients/nsh/features/chat/ChatFeature.tsx
+  s_51f4e70e5f319e::t_3598f04b4effac 1868
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_51f4e70e5f319e::t_3598f04b4effac 158
+clients/nsh/tests/Chat.test.tsx
+  s_51f4e70e5f319e::t_96921f712061d1 978-988
+clients/nsh/tests/ThreadRenameProbe.tsx
+  s_51f4e70e5f319e::t_96921f712061d1 8-12
+clients/nsh/features/browser/BrowserPane.tsx
+  s_51f4e70e5f319e::t_4de55c5be2b9bd 323,325,327,329-338,340-343,345,350,353-357,359-362,438,579,1474,1486,1488,1490
+  s_51f4e70e5f319e::t_3598f04b4effac 324,326,328,339,344,346-349,351-352,358,1489
+clients/nsh/tests/BrowserR1FixesProbe.tsx
+  s_51f4e70e5f319e::t_96921f712061d1 1,159-160
+clients/nsh/tests/ThreadRename.test.tsx
+  s_51f4e70e5f319e::t_96921f712061d1 93-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "4e80fc98573c47347435dbd8c6d8154f21b487b0",
+  "prompts": {},
+  "sessions": {
+    "s_51f4e70e5f319e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bff0-b6df-7bd0-afc3-ba996af2d297",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3598f04b4effac": 1,
+    "t_4de55c5be2b9bd": 1,
+    "t_96921f712061d1": 1,
+    "t_9ac1f2e30d5203": 1,
+    "t_eec1c1706b6f7b": 1
+  }
+}

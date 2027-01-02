@@ -1,0 +1,29 @@
+clients/nsh/scripts/nsh.sh
+  s_fc2f7a109138fc::t_5495288d37a2e0 229-230
+scripts/tests/test_verification.py
+  s_1302ecfff1fb2f::t_ac4ac078a5fc2a 1499,1544-1552,1558-1569,1597,1603,1608-1692,1714,1716-1721,1750,1752
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d5835abe17d0046146ec4873a01820d13bcbabac",
+  "prompts": {},
+  "sessions": {
+    "s_1302ecfff1fb2f": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "139de6e8-bd89-4f46-9d07-64898671bb60",
+        "model": "gemini-4-neon-medium"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_fc2f7a109138fc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c748-3a2c-74f3-973b-141ed4adefec",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

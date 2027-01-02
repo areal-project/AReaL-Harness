@@ -1,0 +1,62 @@
+clients/gui/scripts/host-protocol-conformance.test.mjs
+  s_3a49dd193dcba8::t_687e2e49a80ecd 610-611,698-700,954
+  s_3a49dd193dcba8::t_838ce659ee3818 397,399
+  s_3a49dd193dcba8::t_a191e306cbb3ff 339-344,517,528,543,585
+  s_3a49dd193dcba8::t_ba6fb436e6b9e8 952-953
+  s_3a49dd193dcba8::t_fb5d1a95b34143 496-498
+clients/gui/scripts/host-protocol-conformance-manifest.test.mjs
+  s_3a49dd193dcba8::t_b0fe803ef28bfc 22,72-73,81,84-85
+  s_3a49dd193dcba8::t_a9e8d2a43deaa6 44
+  s_3a49dd193dcba8::t_7e8595c6436679 74,80,82,86-89
+  s_3a49dd193dcba8::t_f1cf763ab3f2c5 76-77
+  s_3a49dd193dcba8::t_6ccdda98ff1b70 11,14,33-34,38,46,48,75,78-79,83
+  s_3a49dd193dcba8::t_09979983db15d0 10,49,55-56
+clients/gui/scripts/host-protocol-conformance-manifest.mts
+  s_3a49dd193dcba8::t_735e90df669af9 60,62,64-66,129
+  s_3a49dd193dcba8::t_cc689efc889c4a 15,28,46,84,89-90,94,96-98,106
+  s_3a49dd193dcba8::t_5aa563ebdee88b 7-8,38,135
+  s_3a49dd193dcba8::t_d80ddb6654dd41 14,19-20,27,30,88,104,112-113,148,150-151
+  s_3a49dd193dcba8::t_6f9013d31b4582 26,35-36,50,52,54-55,57-59,61,67,74,77,79,105,107-109,128,137-138,143-144,146,149
+  s_3a49dd193dcba8::t_97d98dde09919e 29,48,51,53,71,81,117-118,134
+  s_3a49dd193dcba8::t_875d60c9df682f 121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "93de1ec8b7934ed0dba7d26a44fb5f2d542baa94",
+  "prompts": {},
+  "sessions": {
+    "s_3a49dd193dcba8": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "97fc9697-afe9-4ae3-9129-3e5110532330",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_09979983db15d0": 1,
+    "t_429e77deec8197": 1,
+    "t_5aa563ebdee88b": 1,
+    "t_687e2e49a80ecd": 1,
+    "t_6ccdda98ff1b70": 1,
+    "t_6f9013d31b4582": 1,
+    "t_735e90df669af9": 1,
+    "t_7e8595c6436679": 1,
+    "t_7f28f8e9e950e6": 1,
+    "t_838ce659ee3818": 1,
+    "t_875d60c9df682f": 1,
+    "t_97d98dde09919e": 1,
+    "t_a191e306cbb3ff": 1,
+    "t_a6720209115998": 1,
+    "t_a9e8d2a43deaa6": 1,
+    "t_b0fe803ef28bfc": 1,
+    "t_ba6fb436e6b9e8": 1,
+    "t_cc689efc889c4a": 1,
+    "t_d80ddb6654dd41": 1,
+    "t_e4af6b140238f3": 1,
+    "t_f1cf763ab3f2c5": 1,
+    "t_fb5d1a95b34143": 1
+  }
+}

@@ -1,0 +1,716 @@
+clients/nsh/ext/areal-nsh-native/src/projection.rs
+  s_123153e45aadac::t_670971a45f3a39 1-4,9,11-15,17-33,35-46,48-52,55-96
+  s_123153e45aadac::t_6cd1a525c4dbfe 5-8,10,16,34,47,53-54
+clients/nsh/ext/areal-nsh-native/src/projection/history.rs
+  s_123153e45aadac::t_670971a45f3a39 1,3-414
+  s_123153e45aadac::t_e06d6c4a631872 2
+clients/nsh/components/settings-kit/TaskListRow.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-148
+clients/nsh/features/chat/ComposerQueueBar.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-383
+clients/nsh/features/chat/ComposerTriggerMenu.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-625
+clients/nsh/features/chat/ModelTrajectoryInspector.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-375
+clients/nsh/features/settings/controls/state.ts
+  s_123153e45aadac::t_f7b7f205877494 353-357
+  s_123153e45aadac::t_f5c376fc3db754 1-352,358-495
+clients/nsh/features/chat/AttachmentPreview.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-374
+clients/nsh/features/tasks/TaskDraftPanel.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-834
+clients/nsh/ui-kit/desktopTokens.ts
+  s_123153e45aadac::t_50b9e50fbd1c32 1-357
+clients/nsh/features/tasks/NativeTasksWorkspace.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-2555
+clients/nsh/tests/visual/chatAdvancedScenes.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-699
+clients/nsh/features/chat/SessionControls.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-5,14-33,40,43,50,69,76,81,98,100,105-106,113,117-134,138-143,151,157-158,161-162,164,174-182,184,193-198
+clients/nsh/tests/Chat.test.tsx
+  s_123153e45aadac::t_670971a45f3a39 1-5,8,123-137,157-223,231,234,257-258,304-977
+clients/nsh/features/browser/BrowserPane.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-12,14-45,48-336,338-385,387-391,397-399,401-403,406,410-516,518-637,639-651,653-687,689-770,772-894,896-906,908-970,972-986,988-991,993-995,998-1110,1112-1115,1119-1124,1126-1127,1133-1134,1139-1141,1145,1148-1156,1158,1163-1164,1166-1172,1176-1201,1203-1204,1206-1276,1278-1288,1290-1425,1428-1432,1435-1470
+clients/nsh/features/settings/pages/MobileAndLabsPages.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-484
+clients/nsh/features/settings/pages/UsageAndHooksPages.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-714
+clients/nsh/features/tasks/TaskDetailComponents.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-990
+clients/nsh/tests/UxVerifierL0L1.test.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-106
+clients/nsh/transports/localHostTransport.ts
+  s_123153e45aadac::t_f7b7f205877494 1765-1775
+  s_123153e45aadac::t_4be0b2c73be58e 1,1764,1776-1785
+  s_123153e45aadac::t_7a17017cc6578c 1093-1098,1271-1273,1917-1922,1932,2090-2095,2719-2721
+  s_123153e45aadac::t_515f35337945fd 974
+  s_123153e45aadac::t_95259ead796256 2-25,30,33-34,37-50,53-353,355-362,374,382-400,402-403,406-413,426-528,531-546,548,553,572-587,600,608-617,620,622-665,668-674,678-688,690,696,699-714,723,741-784,788-791,802-803,805-809,812-837,853-857,860-861,868-874,887,890-891,895,897,912,952-973,975-1000,1003-1004,1006-1033,1037,1039-1045,1050-1053,1056-1072,1076-1092,1099-1114,1118-1120,1122,1124,1147-1160,1169-1173,1175-1189,1196-1197,1212-1213,1229-1230,1235-1240,1265-1267,1277-1288,1292-1420,1422-1570,1577-1763,1786-1916,1923-1930,1933-1978,1980,1982-2089,2096-2217,2219-2223,2235,2237-2246,2248-2262,2278-2283,2287-2319,2331-2332,2334,2382-2388,2393,2395-2397,2400-2405,2443-2449,2456,2463,2499-2689,2692-2693,2708-2713,2728-2734,2737,2740-2744
+  s_123153e45aadac::t_57fd60fd9ab151 1268,1931,1979,1981
+clients/nsh/components/settings-kit/SettingsNotice.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-72
+clients/nsh/components/settings-kit/SettingsShell.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-200
+clients/nsh/features/chat/composerLook.ts
+  s_123153e45aadac::t_50b9e50fbd1c32 1-101
+clients/nsh/tests/SettingsSlice5A.test.ts
+  s_123153e45aadac::t_f7b7f205877494 1-539
+clients/nsh/scripts/dev-with-isolated-host.mjs
+  s_123153e45aadac::t_136ced154465d9 176
+  s_123153e45aadac::t_20610b5fe45149 312
+clients/nsh/features/chat/DraftComposerView.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-1427
+clients/nsh/features/chat/UserFeedbackBar.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-280
+clients/nsh/app-shell/AppShell.tsx
+  s_123153e45aadac::t_95259ead796256 1-7,14,17,26-60,64-66,69,75-76,78-128,130-132,135-144,153-214,224-242,245-258,263-276,295-304,308-312,315,322-323,329-364,371,384,386,390-414,425-426,431-461,463-468,470-538,543-563,582-584,589-664,666-667,669-672,674-683,685-687,689,691,693,695-696,698,700-705,710-802,813-821,823-828,830-843,846-854,860-1382,1404-1418,1420-1428,1430-1562,1564-1602,1604-1605,1607-1679,1681-1932,1934-1937,1944-1945,1947,1950-1958,1974-1995,2014-2016,2018-2019,2023-2025,2027-2031,2034-2038,2044,2046-2061,2063,2065,2068-2140,2144-2145,2148-2149,2153-2166,2168-2175,2177-2178,2180-2200,2206-2209,2211,2214-2218,2224,2234-2235,2251-2398,2402-2404,2416-2418,2420,2422-2426,2429-2440,2442-2453,2458,2463-2465,2467-2475,2482-2487,2496-2506,2508-2518,2520-2523,2528-2535,2538-2575,2578,2580-3023,3025-3044,3047-3070,3073-3084,3086-3091,3102-3165,3177-3180,3182-3189,3192-3236,3238-3260,3262-3421,3426-3442,3447-3471,3476-3484,3486-3497,3499-3506,3509-3511,3524,3534-3535,3542,3547-3548,3553,3555,3558,3560,3563,3567-3568,3572,3576,3580-3581,3594,3596,3598,3601,3603,3606,3608,3616-3636
+  s_123153e45aadac::t_f5c376fc3db754 462,2146-2147
+  s_123153e45aadac::t_50b9e50fbd1c32 145
+  s_123153e45aadac::t_38614d24ab38cd 803-812,822,829
+  s_123153e45aadac::t_4be0b2c73be58e 3261
+clients/nsh/features/terminal/windowChannel.ts
+  s_123153e45aadac::t_95259ead796256 1-4,10,13,27-41,52-53,66,70-72,83,89-96,110,112-113,119,122-124,127-130,145,147-150,155-157,168,173,185-188
+  s_123153e45aadac::t_6807529bc027a6 5-9,11-12,14-26,42-51,54-56,58-63,65,67-69,73-75,77-82,84-88,97-109,114-118,120-121,125-126,132-144,146,152-154,158-167,169-172,174-184
+  s_123153e45aadac::t_4be0b2c73be58e 57,64,76,111,131,151
+clients/nsh/tests/Shell.test.tsx
+  s_123153e45aadac::t_515f35337945fd 6-8,82,174,270-436
+  s_123153e45aadac::t_a7df71763ca8ab 5
+clients/nsh/features/chat/DecisionCards.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-1163
+clients/nsh/ext/areal-nsh-native/src/projection/commit.rs
+  s_123153e45aadac::t_670971a45f3a39 1-207
+clients/nsh/DESIGN.md
+  s_123153e45aadac::t_50b9e50fbd1c32 1-95
+clients/nsh/features/settings/pages/slice5aSupport.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-386
+clients/nsh/features/chat/ToolEventCard.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-828
+clients/nsh/tests/SettingsCrud.test.ts
+  s_123153e45aadac::t_515f35337945fd 1-1151
+clients/nsh/components/settings-kit/TaskDetailSheet.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-64
+clients/nsh/features/settings/pages/McpAndSkillsSections.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-1733
+clients/nsh/ui-kit/material.ts
+  s_123153e45aadac::t_50b9e50fbd1c32 1-79
+clients/nsh/features/chat/SelectionQuoteBar.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-285
+clients/nsh/tests/client-commit-contract-vectors.json
+  s_123153e45aadac::t_670971a45f3a39 1-93
+clients/nsh/features/chat/TurnUsagePopover.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-270
+clients/nsh/features/surfaces/ManageWindow.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-2265
+clients/nsh/features/tasks/TaskEditorDialog.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-1504
+clients/nsh/ui-kit/SurfacePrimitives.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 4,10,12,15,20,24,34,50-52,54,57,60-61,64,68-69,71-74,76-83,91,96-97,100,104,106,111,114,119,135,139-145,154-217,219,226-228
+clients/nsh/features/settings/controls/editors.ts
+  s_123153e45aadac::t_95259ead796256 1-511
+clients/nsh/features/chat/TurnActivityLine.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-238
+clients/nsh/tests/SideChat.test.tsx
+  s_123153e45aadac::t_515f35337945fd 1-1334,1336-3754
+  s_123153e45aadac::t_567a39ff9ab769 1335
+clients/nsh/transports/nativeDesktop.ts
+  s_123153e45aadac::t_6807529bc027a6 15-30,41-45,49,53-58,60-65,68-70,77-90
+  s_123153e45aadac::t_95259ead796256 1-14,31-40,46-48,50-52,59,66-67,71-76,91-96
+clients/nsh/features/chat/ChatFeature.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 110
+  s_123153e45aadac::t_95259ead796256 1-2,5-76,78-84,86-109,121,126-135,138-156,163,167-171,175-197,215,221,223-251,254-323,331-600,620-621,634,636-683,687-794,796-810,812-823,825-851,854-867,912-913,998,1034-1042,1044-1069,1072-1095,1098-1103,1105-1107,1109-1124,1127-1158,1161-1189,1192-1231,1233-1818,1820-1821,1823-1862,1865-1872,1875-1910,1919-1943,1947-1948,1952,1967-2333,2335-2353,2355-2383,2386,2389-2395,2399-2619,2621-2643,2645-2663,2665-2736,2741-2744,2747-2752,2754-2781,2783,2791-2796,2799,2801-2806,2808-2828,2831,2838-2881,2883-2886,2891-2923,2925-3045,3047-3175
+  s_123153e45aadac::t_b891ac92225e78 1819,1822,2334,2354
+clients/nsh/features/chat/TurnNavigationRail.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-95
+clients/nsh/features/settings/pages/GeneralAndAppearancePages.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 21
+  s_123153e45aadac::t_577ea1de8b11fa 1-20,22-1791
+clients/nsh/transports/windowTerminal.ts
+  s_123153e45aadac::t_6807529bc027a6 1-5,16,21-180
+  s_123153e45aadac::t_cfb55f702ff93b 6-15,17-20,181
+clients/nsh/features/diff/Review.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1,3-15,17-18,76,105-106,110,115,118-120,129,132-136,139,161,163-168,170-179,181-189,192-226,228-517,519-535
+clients/nsh/features/chat/Transcript.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1,3,9,14,16-55,57-88,90-112,120-121,131-175,179-183,186-199,201-211,214-216,224-228,233-240,243-246,250,252-255,265-277,279-298,300,302-303,307-308,311,318-319,325,330-344,347-360,362-369,371-382,384-395,397-399,401-407,409-413,415,420,423-428,430-432,434,440-462,466-476,478,483-507,511-558,561-565,568-571,574-846,850-851,857,859-873,876-897,899-905,908-1099,1101-1106,1108-1113,1116-1356,1358-1363,1366-1788,1791-1814,1816-1834,1836-1837
+clients/nsh/verification/gate0.cjs
+  s_123153e45aadac::t_50b9e50fbd1c32 74
+  s_123153e45aadac::t_420239cca729dc 227
+  s_123153e45aadac::t_6807529bc027a6 2-72,75-226,228-308,310-414,416-482,484-662,664-1027
+  s_123153e45aadac::t_136ced154465d9 415
+  s_123153e45aadac::t_468dcb2debf385 483
+  s_123153e45aadac::t_27a417a6e74b67 309
+  s_123153e45aadac::t_c59bb3c4dca343 663
+  s_123153e45aadac::t_25671b11f0b982 1,73
+clients/nsh/verification/local-host-e2e.mjs
+  s_123153e45aadac::t_136ced154465d9 173
+  s_123153e45aadac::t_f5c376fc3db754 386-387,401,404,421
+  s_123153e45aadac::t_fb19bed09166e7 514
+clients/nsh/features/terminal/TerminalPane.tsx
+  s_123153e45aadac::t_f5c376fc3db754 1-8,10-351
+  s_123153e45aadac::t_50b9e50fbd1c32 9
+clients/nsh/features/chat/ForkActionAndInheritedHeader.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-383
+clients/nsh/App.tsx
+  s_123153e45aadac::t_95259ead796256 12-13,33
+  s_123153e45aadac::t_7a17017cc6578c 15-16,34-39,49
+  s_123153e45aadac::t_cf75772cc5e6aa 1-2,4,6-9,17-32,40-48,50-55,58-92
+clients/nsh/tests/ModeA.test.tsx
+  s_123153e45aadac::t_515f35337945fd 1-3513
+clients/nsh/ext/areal-nsh-native/src/projection/history/fragment.rs
+  s_123153e45aadac::t_670971a45f3a39 1,3-50,52-131
+  s_123153e45aadac::t_1fa386e59a1a7e 2,51
+clients/nsh/tests/ModeAR1AppShellProbe.tsx
+  s_123153e45aadac::t_515f35337945fd 1-1640
+clients/nsh/ui-kit/design.ts
+  s_123153e45aadac::t_f5c376fc3db754 1-4,6-216
+  s_123153e45aadac::t_50b9e50fbd1c32 5
+clients/nsh/verification/src/main.rs
+  s_123153e45aadac::t_f5c376fc3db754 20
+clients/nsh/components/settings-kit/SettingsKitGallery.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-199
+clients/nsh/components/settings-kit/InlinePathField.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-55
+clients/nsh/features/chat/TurnFileSummaryCard.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-340
+clients/nsh/features/chat/UserPromptEditPanel.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-297
+clients/nsh/features/settings/pages/CloudAndTrajectoryPages.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-438
+clients/nsh/ext/areal-nsh-native/src/lib.rs
+  s_123153e45aadac::t_670971a45f3a39 2,4-5,9,11,14-16,21-23,37-42,68,74,78-83,89,101-103,105,111-153,160,162,179,184,194,196,198,203,208-209,217-218,246,258,269,304,309-316,318,320,325-363,518,529-530,533-550
+  s_123153e45aadac::t_0ad4ec9eaddb8a 104,317,319
+clients/nsh/features/settings/crud/skills.ts
+  s_123153e45aadac::t_95259ead796256 1-394
+clients/nsh/features/side/SidePane.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-995
+clients/nsh/features/sidebar/Sidebar.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-2,4-29,31,33-41,55-57,64-70,75,81-82,89,101,105,112,123,133,143,145,147,149,152,172-302,319,329-405,407-514,516-517,519-535,537-630,632,637-643,645,649-726,729,751-789
+  s_123153e45aadac::t_cc952271ee2123 790-792
+clients/nsh/README.md
+  s_123153e45aadac::t_50b9e50fbd1c32 3,19,38,40,42,46-60,74
+clients/nsh/features/surfaces/WorkspaceSlot.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-352
+clients/nsh/tests/LayerStackProbe.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-151
+clients/nsh/tests/Stage3SecondarySurfaces.test.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-55
+clients/nsh/features/settings/NativeSettingsWindow.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-685
+clients/nsh/verification/gate0-bridge.mjs
+  s_123153e45aadac::t_6807529bc027a6 1-39,42-173,175-181
+  s_123153e45aadac::t_27a417a6e74b67 40-41,174
+  s_123153e45aadac::t_6e1a50e39f1869 182
+clients/nsh/features/chat/TurnExecutionGroup.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-145
+clients/nsh/ext/areal-nsh-native/modeA.ts
+  s_123153e45aadac::t_510d16ed7fbf30 1-42
+clients/nsh/features/settings/pages/PluginsMcpWorkbench.tsx
+  s_123153e45aadac::t_38614d24ab38cd 1-59,61-2082
+  s_123153e45aadac::t_50b9e50fbd1c32 60
+clients/nsh/features/chat/composer/catalog.ts
+  s_123153e45aadac::t_7a17017cc6578c 1-408
+clients/nsh/features/settings/pages/DiagnosticsAndSnapshotsPages.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-713
+clients/nsh/features/settings/pages/ModelsWorkbench.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-2746
+clients/nsh/tests/ShellWidgets.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 5-6,44,48
+clients/nsh/features/chat/ComposerControls.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-1764
+clients/nsh/ui-kit/Workbench.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-2,9,14-16,25,27-34,41-48,52-53,65,73-95,97,100-106,111-112,120
+clients/nsh/features/chat/WorktreeStarterPopover.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-525
+clients/nsh/features/settings/pages/ModelsAndWorktreePages.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-895
+clients/nsh/ext/areal-nsh-native/src/stream.rs
+  s_123153e45aadac::t_670971a45f3a39 1-2,5-74,76-161
+  s_123153e45aadac::t_166c0a16f794d6 3-4,75
+clients/nsh/features/chat/CommandDetailsView.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-399
+clients/nsh/tests/client-history-contract-vectors.json
+  s_123153e45aadac::t_670971a45f3a39 1-61
+clients/nsh/features/settings/controls/wire.ts
+  s_123153e45aadac::t_f7b7f205877494 70
+  s_123153e45aadac::t_95259ead796256 1-69,71-165
+clients/nsh/components/settings-kit/SettingsGroup.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-88
+clients/nsh/features/chat/RichComposer.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-2,7,11-15,17,19-21,26-53,56-75,79-80,82,84-85,87-88,91-92,96-102,106,113-119,121,126-127,129,131,136-150,153,155,160-161,164-182
+clients/nsh/tests/BrowserR1FixesProbe.tsx
+  s_123153e45aadac::t_567a39ff9ab769 1-703
+clients/nsh/app-shell/RepairModeView.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-164
+clients/nsh/features/chat/types.ts
+  s_123153e45aadac::t_4be0b2c73be58e 485,491
+  s_123153e45aadac::t_f7b7f205877494 484
+  s_123153e45aadac::t_95259ead796256 1-14,21-27,30-31,33-47,54-128,130-297,303-316,318-328,341-346,352-357,394-403,423-481,483,486-490,492-502,504-558,561-579,581,587-610,618,622,624-629,640-647,656-674,677-678,682-692,694-696,698-700,702-733,735-744,746-751,754
+clients/nsh/features/settings/controls/services.ts
+  s_123153e45aadac::t_7a17017cc6578c 1-467
+clients/nsh/features/settings/crud/session.ts
+  s_123153e45aadac::t_136ced154465d9 1-417,423-615
+  s_123153e45aadac::t_f7b7f205877494 418-422
+clients/nsh/components/settings-kit/SettingsRow.tsx
+  s_123153e45aadac::t_50b9e50fbd1c32 1-95
+clients/nsh/features/settings/crud/models.ts
+  s_123153e45aadac::t_95259ead796256 1-428
+clients/nsh/features/settings/crud/plugins.ts
+  s_123153e45aadac::t_95259ead796256 1-496
+clients/nsh/features/settings/pages/BrowserSessionPluginsPages.tsx
+  s_123153e45aadac::t_7a17017cc6578c 94,130,157,164
+  s_123153e45aadac::t_50b9e50fbd1c32 24
+  s_123153e45aadac::t_95259ead796256 1-23,25-93,95-129,131-156,158-163,165-1233
+clients/nsh/App.test.tsx
+  s_123153e45aadac::t_67d48a3a599f88 133-134,387,446-466
+clients/nsh/app-shell/actions.ts
+  s_123153e45aadac::t_4171fb64a47444 1-4,6-16,22-29,31-60,63,65-79,81-85,88,90-109,119-128
+clients/nsh/app-shell/commands.ts
+  s_123153e45aadac::t_72a8dbda86ba11 6-7,19-25,27,35-37,52,55-178,181,214,219-221,223
+clients/nsh/app-shell/contracts.ts
+  s_123153e45aadac::t_18dc1d5422c6a6 2,5
+clients/nsh/app-shell/focusGuard.ts
+  s_123153e45aadac::t_2c405b9d79348e 1-222
+clients/nsh/app-shell/hostRestart.ts
+  s_123153e45aadac::t_9bba6e42f5b044 1-71
+clients/nsh/app-shell/notifications.ts
+  s_123153e45aadac::t_764958b74f3182 1-165
+clients/nsh/app-shell/quitCoordinator.ts
+  s_123153e45aadac::t_c43689e5c22ff7 1-225
+clients/nsh/app-shell/repairMode.ts
+  s_123153e45aadac::t_e270b2db5c7212 1-181
+clients/nsh/app-shell/updater.ts
+  s_123153e45aadac::t_98f453e26cb33f 1-483
+clients/nsh/app-shell/windowLifecycle.ts
+  s_123153e45aadac::t_9bdf49058cf3cd 1-72
+clients/nsh/components/settings-kit/RunStatusBadge.tsx
+  s_123153e45aadac::t_72517fd5a3941a 1-36
+clients/nsh/components/settings-kit/SPEC.md
+  s_123153e45aadac::t_a72e190d180228 1-164
+clients/nsh/components/settings-kit/index.ts
+  s_123153e45aadac::t_9b7d5bf32fec7c 1-17
+clients/nsh/components/settings-kit/types.ts
+  s_123153e45aadac::t_31b5c9e8829986 1-42
+clients/nsh/ext/areal-nsh-native/Cargo.toml
+  s_123153e45aadac::t_9bd2d37564e1bf 9,12,20
+clients/nsh/ext/areal-nsh-native/examples/gate0.rs
+  s_123153e45aadac::t_a69432a452f896 1-103
+clients/nsh/ext/areal-nsh-native/mode-a/Cargo.toml
+  s_123153e45aadac::t_e4afc06735a5f9 1-13
+clients/nsh/ext/areal-nsh-native/mode-a/src/lib.rs
+  s_123153e45aadac::t_26c03a77a432d0 1-248
+clients/nsh/ext/areal-nsh-native/src/assets.rs
+  s_123153e45aadac::t_987a467715ca49 1-448
+clients/nsh/ext/areal-nsh-native/src/auth.rs
+  s_123153e45aadac::t_cdca74d119887b 1-3,19,65,136-190,192,194-209,223-261,264-274,276-282,284-322,324-343,345-367,369-399,401-407,409-451,453-547
+clients/nsh/ext/areal-nsh-native/src/auth/lifecycle.rs
+  s_123153e45aadac::t_06e6ffd37491b1 1-350
+clients/nsh/ext/areal-nsh-native/src/browser.rs
+  s_123153e45aadac::t_a813ced9e57524 1,3-39,119-135,147-148,152-156,160-202,206,209,211-216,227-235,268-276,284-347
+clients/nsh/ext/areal-nsh-native/src/mode_a.rs
+  s_123153e45aadac::t_972349aaee18fa 1-222
+clients/nsh/ext/areal-nsh-native/src/updater.rs
+  s_123153e45aadac::t_84b478e4d03e69 1-181
+clients/nsh/features/browser/address.ts
+  s_123153e45aadac::t_7ef255dd71caaf 1-51
+clients/nsh/features/browser/inputAdapter.ts
+  s_123153e45aadac::t_77ea32c7809eaa 1-600
+clients/nsh/features/browser/viewport.ts
+  s_123153e45aadac::t_49e822920f614e 4,6-7,10,12-13,15,30,33-49,51,53-64,66-67,70-96,98-107,109,118-261,266-267,270-285,293,297-304,306-307,312,314-316,318-328,330-338,356,360,367,372-438,442-464,466,468-473,475-476,478-485,487,491-506,508,518,522-527,532,537,539,541-546,548,552,556,562-569,576-577,581-582,587-589,602,604,607-611,632-636,638-640,644,646,648-649,651-655,659-662,664,666-680,689-822,824-838,843-856,859-863,866-884,894-909,911-914,917-1089,1091-1093,1096,1099-1103,1106,1110,1117,1119-1124,1126-1128,1136-1153,1155-1171,1174-1188,1191,1195,1201,1217-1219,1226-1240,1250-1251,1254,1274,1294
+clients/nsh/features/chat/actions.ts
+  s_123153e45aadac::t_4f900543aafe1c 1-2,6,14-16,24-25,32-67,70-72,74-80,85,95,102,112-114,119-127,132-138,145-174,176-182,184,188-195,197,203,207-208,212-217,223,239-268
+clients/nsh/features/chat/advancedController.ts
+  s_123153e45aadac::t_c249852270fc55 1-620
+clients/nsh/features/chat/advancedFixtures.ts
+  s_123153e45aadac::t_fa0f99985ecf79 1-148
+clients/nsh/features/chat/advancedProjection.ts
+  s_123153e45aadac::t_b4cb6e0e039c8a 1-327
+clients/nsh/features/chat/advancedRpc.ts
+  s_123153e45aadac::t_0004036db82be1 1-319
+clients/nsh/features/chat/chatFormat.ts
+  s_123153e45aadac::t_7a6ef6bc91adf5 1-493
+clients/nsh/features/chat/commits.ts
+  s_123153e45aadac::t_02c32a9b5278b4 1-54
+clients/nsh/features/chat/composer/controller.ts
+  s_123153e45aadac::t_9d1843d3a20fed 1-874
+clients/nsh/features/chat/composer/draft.ts
+  s_123153e45aadac::t_481a521d2cb321 1-774
+clients/nsh/features/chat/composer/suggestions.ts
+  s_123153e45aadac::t_15e8e05834535b 1-127
+clients/nsh/features/chat/composer/uiHelpers.ts
+  s_123153e45aadac::t_a37d0bd7942689 1-520
+clients/nsh/features/chat/copy.ts
+  s_123153e45aadac::t_e38cfbb4129a4f 1-94
+clients/nsh/features/chat/decisions.ts
+  s_123153e45aadac::t_8aa6ab0062f456 1-348
+clients/nsh/features/chat/detailReads.ts
+  s_123153e45aadac::t_22d2c6a6a38541 1-283
+clients/nsh/features/chat/drafts.ts
+  s_123153e45aadac::t_7cbbceb28b5d57 1-115
+clients/nsh/features/chat/hostMedia.ts
+  s_123153e45aadac::t_cf38848c584bc0 1-98
+clients/nsh/features/chat/projection.ts
+  s_123153e45aadac::t_dedec3ff9374a5 1-516
+clients/nsh/features/chat/readingAnchor.ts
+  s_123153e45aadac::t_c4642aa71e80f5 1-594
+clients/nsh/features/chat/rows.ts
+  s_123153e45aadac::t_9fb2d4bdcc64c3 1-8,11-18,21,23-71,73-75,82,90,92-93,95,108-127,136-301,304-328
+clients/nsh/features/chat/shownSelection.ts
+  s_123153e45aadac::t_686300f7e7a9e5 1-65
+clients/nsh/features/chat/workflows.ts
+  s_123153e45aadac::t_b1a238fd5020f3 1,5,8,12,17-34,50,56-64,79,90-106,130,141-182,189-251,257-301,303-306,309,312,316,319-332,340-357,362-368,370-372,374-378,384-388,395-396,401-408,410-413,415-417,424-441,444-451,454,457-469,471-477,479-511,515-518,521,526-569,581,590,593,611-612,633-635,769,771-772
+clients/nsh/features/settings/controls/fixtures.ts
+  s_123153e45aadac::t_1e08e66642493b 1-48
+clients/nsh/features/settings/controls/index.ts
+  s_123153e45aadac::t_747e8d9f477764 1-10
+clients/nsh/features/settings/controls/preferences.ts
+  s_123153e45aadac::t_fc0d015f133289 1-334
+clients/nsh/features/settings/copy.ts
+  s_123153e45aadac::t_6c17cb4d63d9be 1-1352
+clients/nsh/features/settings/crud/mcp.ts
+  s_123153e45aadac::t_ecc74f0e13f45d 1-137
+clients/nsh/features/settings/crud/modelRecord.d.ts
+  s_123153e45aadac::t_40a8129bf7466e 1-4
+clients/nsh/features/settings/index.ts
+  s_123153e45aadac::t_0f9b53babcc6b6 1-32
+clients/nsh/features/settings/settingsController.ts
+  s_123153e45aadac::t_bbfcd6460fca31 1-294
+clients/nsh/features/side/sideController.ts
+  s_123153e45aadac::t_1c3a595a5c6d6d 1-2258
+clients/nsh/features/sidebar/index.ts
+  s_123153e45aadac::t_acea6f54c2578f 1,3,22,24,26,35,54-66,71-75,84-85,108,118
+clients/nsh/features/sidebar/projectLabels.ts
+  s_123153e45aadac::t_0194aedd31becc 1-64
+clients/nsh/features/surfaces/launch.ts
+  s_123153e45aadac::t_baf3469635d82e 2,6-10,18-48,50-55,69,86-136
+clients/nsh/features/tasks/catalog.ts
+  s_123153e45aadac::t_7e779d0f5fd5d6 1-219
+clients/nsh/features/tasks/conversation.ts
+  s_123153e45aadac::t_65db47f9b7eb34 1-151
+clients/nsh/features/tasks/copy.ts
+  s_123153e45aadac::t_39ff325d947831 1-651
+clients/nsh/features/tasks/details.ts
+  s_123153e45aadac::t_6e4bcb93d29686 1-309
+clients/nsh/features/tasks/draft.ts
+  s_123153e45aadac::t_754167ea76f88d 1-384
+clients/nsh/features/tasks/hostSchedules.ts
+  s_123153e45aadac::t_5ea56cad4bfb59 1-137
+clients/nsh/features/tasks/index.ts
+  s_123153e45aadac::t_0d146f2e4bdd05 1-14
+clients/nsh/features/tasks/schedule.ts
+  s_123153e45aadac::t_b77538717299ce 1-619
+clients/nsh/features/tasks/submissions.ts
+  s_123153e45aadac::t_ca54721e4a75e1 1-406
+clients/nsh/features/tasks/tasksController.ts
+  s_123153e45aadac::t_c573e200f67f8d 1-1037
+clients/nsh/features/terminal/session.ts
+  s_123153e45aadac::t_7eb222d5d25594 1-380
+clients/nsh/nsh.json
+  s_123153e45aadac::t_03d8984911d04c 6-22,36-40,42-46,55-56
+clients/nsh/scripts/nsh.sh
+  s_123153e45aadac::t_a1121d91de0936 229-237
+clients/nsh/shared/i18n.ts
+  s_123153e45aadac::t_64d80f001ad813 1-1702
+clients/nsh/shared/managementHost.ts
+  s_123153e45aadac::t_cad440d7cfcebe 1-8
+clients/nsh/shared/scopedAsync.ts
+  s_123153e45aadac::t_3c4c872c56954c 1-72
+clients/nsh/shared/scopedOperationLedger.ts
+  s_123153e45aadac::t_186e8f9d21663d 1-87
+clients/nsh/tests/Browser.test.tsx
+  s_123153e45aadac::t_0b87a86bd7fd8c 1-32,36,43-54,61-62,66-67,70-71,75-83,85-97,100,102,104,116-117,121,132,138,144,149,156,159-641,657,662-666,678-1708
+clients/nsh/tests/ChatAdvancedStageA.test.ts
+  s_123153e45aadac::t_33a942e1972fba 1-459
+clients/nsh/tests/ChatAdvancedUI.test.tsx
+  s_123153e45aadac::t_92699183ed70f8 1-249
+clients/nsh/tests/ChatFailure.tsx
+  s_123153e45aadac::t_ebd10242889d3b 1-52
+clients/nsh/tests/ChatHistory.tsx
+  s_123153e45aadac::t_d5716cf842cccf 28-44,54
+clients/nsh/tests/ChatSettingsProbe.tsx
+  s_123153e45aadac::t_8d2586b2698cd1 1-166
+clients/nsh/tests/ChatStream.test.tsx
+  s_123153e45aadac::t_40ccd95f275db8 1-958
+clients/nsh/tests/ChatStreamEdgeProbe.tsx
+  s_123153e45aadac::t_87377122c87f30 1-34
+clients/nsh/tests/ChatStreamR1Probe.tsx
+  s_123153e45aadac::t_5e58d9cc0b11b6 1-509
+clients/nsh/tests/ChatStreamUI.test.tsx
+  s_123153e45aadac::t_f21ba5475aac3d 1-390
+clients/nsh/tests/ChatStreamUnavailableProbe.tsx
+  s_123153e45aadac::t_ebe2a9122d6d8e 1-33
+clients/nsh/tests/Composer.test.ts
+  s_123153e45aadac::t_28093e852cd80f 1-1431
+clients/nsh/tests/ComposerLifecycle.test.tsx
+  s_123153e45aadac::t_cdd43b6a6701f1 1-102
+clients/nsh/tests/ComposerLifecycleProbe.tsx
+  s_123153e45aadac::t_0fa5a9ac39c059 1-72
+clients/nsh/tests/ComposerRaceProbe.tsx
+  s_123153e45aadac::t_7b343de98c150c 1-217
+clients/nsh/tests/ComposerUI.test.tsx
+  s_123153e45aadac::t_c84d6fc227b4b2 1-549
+clients/nsh/tests/ComposerUIProbe.tsx
+  s_123153e45aadac::t_3f37206d235202 1-378
+clients/nsh/tests/ContinuationRailProbe.tsx
+  s_123153e45aadac::t_73e0669310cf2b 1-24
+clients/nsh/tests/DefaultIdleAbsence.test.tsx
+  s_123153e45aadac::t_4baf5c4ee42102 1-188
+clients/nsh/tests/DefaultIdleProbe.tsx
+  s_123153e45aadac::t_4e93bef60676b7 1-34
+clients/nsh/tests/DesktopPolish.test.tsx
+  s_123153e45aadac::t_b44c45d3b3823b 1-711
+clients/nsh/tests/DraftGenerationProbe.tsx
+  s_123153e45aadac::t_8ca4bc340a6eac 1-41
+clients/nsh/tests/ForkHandoffProbe.tsx
+  s_123153e45aadac::t_498ffbc593dcf4 1-37
+clients/nsh/tests/Geometry.test.tsx
+  s_123153e45aadac::t_c76d39d0a1741b 1-80
+clients/nsh/tests/LayerStack.test.tsx
+  s_123153e45aadac::t_c96375ba8d3ad0 1-92
+clients/nsh/tests/LocalizedSurfacesProbe.tsx
+  s_123153e45aadac::t_87f124502f0188 1-46
+clients/nsh/tests/ModeAWindowProbe.tsx
+  s_123153e45aadac::t_24855a6feab0e7 1-119
+clients/nsh/tests/NativeSettingsTasks.test.tsx
+  s_123153e45aadac::t_dcbdbde58dc199 1-1024
+clients/nsh/tests/NativeSettingsTasksProbe.tsx
+  s_123153e45aadac::t_8bf3c54d946245 1-878
+clients/nsh/tests/OldHostSettingsProbe.tsx
+  s_123153e45aadac::t_7a12d8c0afffe8 1-2
+clients/nsh/tests/OldHostTasksProbe.tsx
+  s_123153e45aadac::t_3bb5653035d40c 1-22
+clients/nsh/tests/PartialSettingsProbe.tsx
+  s_123153e45aadac::t_1cbbe073771bd2 1-2
+clients/nsh/tests/PartialTasksProbe.tsx
+  s_123153e45aadac::t_e272928485daf0 1-2
+clients/nsh/tests/PluginAuthorityProbe.tsx
+  s_123153e45aadac::t_3b893e35be8a73 1-27
+clients/nsh/tests/ProviderLifecycleProbe.tsx
+  s_123153e45aadac::t_f9ef687ee0c34e 1-36
+clients/nsh/tests/RestartNoticeProbe.tsx
+  s_123153e45aadac::t_2f2e15b013e419 1-25
+clients/nsh/tests/RouteAEnterProbe.tsx
+  s_123153e45aadac::t_73bc515133e281 1-105
+clients/nsh/tests/ScopedTasksReadOnlyProbe.tsx
+  s_123153e45aadac::t_7cb71b963956ad 1-3
+clients/nsh/tests/SessionReceiptProbe.tsx
+  s_123153e45aadac::t_b04046f8f57545 1-88
+clients/nsh/tests/SettingsKitDiscipline.test.ts
+  s_123153e45aadac::t_785666ec211e87 1-1231
+clients/nsh/tests/SettingsSlice5AUI.test.tsx
+  s_123153e45aadac::t_59db20b14aa78d 1-293
+clients/nsh/tests/SettingsWorkbenchUI.test.tsx
+  s_123153e45aadac::t_b04467aa581313 1-509
+clients/nsh/tests/SettingsWorkbenchUIProbe.tsx
+  s_123153e45aadac::t_cb5488e2c29507 1-58
+clients/nsh/tests/SharedPrimitives.test.ts
+  s_123153e45aadac::t_76ceb0f3f7b8f6 1-222
+clients/nsh/tests/SideChatProbe.tsx
+  s_123153e45aadac::t_8a78e7979e07f7 1-485
+clients/nsh/tests/SidebarNoticeProbe.tsx
+  s_123153e45aadac::t_9e3d1fe9ec8dbd 1-19
+clients/nsh/tests/Stage2VisualContracts.test.tsx
+  s_123153e45aadac::t_ea205764924627 1-393
+clients/nsh/tests/Stage3GoldenChat.test.tsx
+  s_123153e45aadac::t_1081c62e95eb08 1-239
+clients/nsh/tests/Stage3GoldenChatProbe.tsx
+  s_123153e45aadac::t_712e32cbad5aa3 1-170
+clients/nsh/tests/Stage3SecondarySurfacesProbe.tsx
+  s_123153e45aadac::t_3232242ab68415 1-158
+clients/nsh/tests/Stage4RepairModeProbe.tsx
+  s_123153e45aadac::t_9099ec59c2c55f 1-67
+clients/nsh/tests/Stage4Standalone.test.tsx
+  s_123153e45aadac::t_98921979cbd8dc 1-319
+clients/nsh/tests/Standalone.test.tsx
+  s_123153e45aadac::t_b86c4710c6be66 1-106
+clients/nsh/tests/StandaloneShellProbe.tsx
+  s_123153e45aadac::t_66996b6727a512 1-42
+clients/nsh/tests/TasksParity.test.ts
+  s_123153e45aadac::t_273f5d156c7b4f 1-785
+clients/nsh/tests/TasksParityR1Fix.test.ts
+  s_123153e45aadac::t_227c1a309c4b11 1-858
+clients/nsh/tests/TasksParityR1UI.test.tsx
+  s_123153e45aadac::t_bf4d0dcb258786 1-336
+clients/nsh/tests/TasksParityR1UIProbe.tsx
+  s_123153e45aadac::t_552512e51bfb2c 1-461
+clients/nsh/tests/TasksParityUI.test.tsx
+  s_123153e45aadac::t_ff825ac65ca34a 1-274
+clients/nsh/tests/TasksParityUIProbe.tsx
+  s_123153e45aadac::t_2c3981a89a9ac9 1-275
+clients/nsh/tests/TasksPendingLockProbe.tsx
+  s_123153e45aadac::t_c0c8683cb1a051 1-3
+clients/nsh/tests/Terminal.test.tsx
+  s_123153e45aadac::t_6e58dda6bdd093 1-572
+clients/nsh/tests/localHostTransport.test.mjs
+  s_123153e45aadac::t_9c8a5b88e52448 13,15,18,41,59,69,83,86,89-95,103-104,107,111,153,188-263
+clients/nsh/tests/visual/ChatAdvancedVisual.test.tsx
+  s_123153e45aadac::t_7962eb7358f0b2 1-28
+clients/nsh/tests/visual/ChatStreamVisual.test.tsx
+  s_123153e45aadac::t_0941d90c90cc3e 1-95
+clients/nsh/tests/visual/ComposerVisual.test.tsx
+  s_123153e45aadac::t_a3b19681950509 1-85
+clients/nsh/tests/visual/MatrixApp.tsx
+  s_123153e45aadac::t_1e12d4183066ca 1-51
+clients/nsh/tests/visual/ProdChangesDiffApp.tsx
+  s_123153e45aadac::t_788199abc9b5af 1-3
+clients/nsh/tests/visual/ProdChatApp.tsx
+  s_123153e45aadac::t_37701a96ef8b1c 1-3
+clients/nsh/tests/visual/ProdChatRichApp.tsx
+  s_123153e45aadac::t_9eb9fcff8ca083 1-37
+clients/nsh/tests/visual/ProdChineseApp.tsx
+  s_123153e45aadac::t_1745e99f2c9d3a 1-3
+clients/nsh/tests/visual/ProdComposerActiveApp.tsx
+  s_123153e45aadac::t_1d0bda0526abb2 1-41
+clients/nsh/tests/visual/ProdComposerBusyApp.tsx
+  s_123153e45aadac::t_21120d05da04c0 1-55
+clients/nsh/tests/visual/ProdComposerDraftApp.tsx
+  s_123153e45aadac::t_0bd42ee0725128 1-50
+clients/nsh/tests/visual/ProdDecisionCardsApp.tsx
+  s_123153e45aadac::t_516481948ad8ae 1-30
+clients/nsh/tests/visual/ProdEmptyApp.tsx
+  s_123153e45aadac::t_4736d36005392e 1-3
+clients/nsh/tests/visual/ProdNativeSettingsModelsApp.tsx
+  s_123153e45aadac::t_d8525c5970e8b8 1-3
+clients/nsh/tests/visual/ProdNativeSettingsWorktreeApp.tsx
+  s_123153e45aadac::t_dfbb9ea51da048 1-3
+clients/nsh/tests/visual/ProdNativeTasksApp.tsx
+  s_123153e45aadac::t_4cca85a376575d 1-3
+clients/nsh/tests/visual/ProdOfflineApp.tsx
+  s_123153e45aadac::t_58ba62081b2ce4 1-3
+clients/nsh/tests/visual/ProdSettingsKitGalleryApp.tsx
+  s_123153e45aadac::t_a57690b1fd4abe 1-15
+clients/nsh/tests/visual/ProdSettingsModelsApp.tsx
+  s_123153e45aadac::t_85e86b66a72878 1-3
+clients/nsh/tests/visual/ProdSettingsPluginsApp.tsx
+  s_123153e45aadac::t_323aed0552aca2 1-3
+clients/nsh/tests/visual/ProdSettingsR1ModelsApp.tsx
+  s_123153e45aadac::t_68273178b4c042 1-222
+clients/nsh/tests/visual/ProdSettingsR1PluginsApp.tsx
+  s_123153e45aadac::t_5f95ee750f9eff 1-395
+clients/nsh/tests/visual/ProdSettingsSlice5AGeneralApp.tsx
+  s_123153e45aadac::t_e971e251c7e3a0 1-5
+clients/nsh/tests/visual/ProdSettingsSlice5AHooksApp.tsx
+  s_123153e45aadac::t_0a62f28a410411 1-20
+clients/nsh/tests/visual/ProdSettingsSlice5AMobileDiagApp.tsx
+  s_123153e45aadac::t_b47a968f903a22 1-3
+clients/nsh/tests/visual/ProdSettingsSlice5ASessionApp.tsx
+  s_123153e45aadac::t_5a5b24051429e7 1-5
+clients/nsh/tests/visual/ProdSettingsSlice5ASessionUnknownApp.tsx
+  s_123153e45aadac::t_86d2bfaa5c97f4 1-6
+clients/nsh/tests/visual/ProdSettingsSlice5ATrajectoryApp.tsx
+  s_123153e45aadac::t_102f08835b091a 1-3
+clients/nsh/tests/visual/ProdSettingsSlice5AUsageApp.tsx
+  s_123153e45aadac::t_9a12bc7573e323 1-3
+clients/nsh/tests/visual/ProdSettingsSlice5AWorktreeApp.tsx
+  s_123153e45aadac::t_d87faba85e2ed3 1-6
+clients/nsh/tests/visual/ProdSettingsZeroThreadUnknownApp.tsx
+  s_123153e45aadac::t_7bb1726d2990c7 1-7
+clients/nsh/tests/visual/ProdSideActiveApp.tsx
+  s_123153e45aadac::t_a377c3d8fe1477 1-3
+clients/nsh/tests/visual/ProdSideDiagnosticApp.tsx
+  s_123153e45aadac::t_2ab29fafaa55c2 1-3
+clients/nsh/tests/visual/ProdTasksDraftApp.tsx
+  s_123153e45aadac::t_1021027d95f730 1-3
+clients/nsh/tests/visual/ProdTasksEmptyApp.tsx
+  s_123153e45aadac::t_e5494c2c92452a 1-3
+clients/nsh/tests/visual/ProdTasksInteractionsApp.tsx
+  s_123153e45aadac::t_0979dae6b82b2d 1-3
+clients/nsh/tests/visual/ProdTasksListApp.tsx
+  s_123153e45aadac::t_7c7fb5a8c65bbc 1-3
+clients/nsh/tests/visual/ProdTasksR1DraftBusyApp.tsx
+  s_123153e45aadac::t_5bc5dd91cc9900 1-2
+clients/nsh/tests/visual/ProdTasksR1DraftCoexistApp.tsx
+  s_123153e45aadac::t_ac92478968bac5 1-2
+clients/nsh/tests/visual/ProdTasksR1DraftEmptyApp.tsx
+  s_123153e45aadac::t_02c10fd9aaa05a 1-2
+clients/nsh/tests/visual/ProdTasksR1DraftFailApp.tsx
+  s_123153e45aadac::t_babb86df2ee1a3 1-2
+clients/nsh/tests/visual/ProdTasksR1DraftRemountApp.tsx
+  s_123153e45aadac::t_cf0ef5ef22f439 1-3
+clients/nsh/tests/visual/ProdTasksR1DraftRetryApp.tsx
+  s_123153e45aadac::t_817cfdfdfcb50c 1-3
+clients/nsh/tests/visual/ProdTasksR1WorkspaceApp.tsx
+  s_123153e45aadac::t_03a85a5fb595a8 1-2
+clients/nsh/tests/visual/ProdTasksReadOnlyApp.tsx
+  s_123153e45aadac::t_f061d8ef03eade 1-3
+clients/nsh/tests/visual/ProdTerminalRunningApp.tsx
+  s_123153e45aadac::t_75d08034bb053b 1-3
+clients/nsh/tests/visual/ProdUnknownApp.tsx
+  s_123153e45aadac::t_4dceccfc4664bb 1-3
+clients/nsh/tests/visual/ProductionMatrixApp.tsx
+  s_123153e45aadac::t_79465871832dcc 1-590
+clients/nsh/tests/visual/SettingsSlice5AVisual.test.tsx
+  s_123153e45aadac::t_369fde64fdefd6 1-62
+clients/nsh/tests/visual/SettingsWorkbenchVisual.test.tsx
+  s_123153e45aadac::t_d1460b649bbd15 1-84
+clients/nsh/tests/visual/TasksParityVisual.test.tsx
+  s_123153e45aadac::t_f60507f2d6a1d0 1-92
+clients/nsh/tests/visual/VisualMatrix.test.tsx
+  s_123153e45aadac::t_7b81ffcf26a819 1-833
+clients/nsh/tests/visual/chatStreamFixtures.ts
+  s_123153e45aadac::t_4a56c34158d7a6 1-740
+clients/nsh/tests/visual/composerFixtures.ts
+  s_123153e45aadac::t_74c10d64e7e19a 1-884
+clients/nsh/tests/visual/settingsSlice5AFixtures.json
+  s_123153e45aadac::t_18492837a29274 1-931
+clients/nsh/tests/visual/settingsSlice5AFixtures.tsx
+  s_123153e45aadac::t_0c49338f749738 1-562
+clients/nsh/tests/visual/settingsWorkbenchFixtures.ts
+  s_123153e45aadac::t_ba36535332805d 1-1266
+clients/nsh/tests/visual/tasksParityFixtures.ts
+  s_123153e45aadac::t_2e15f1f4f84a68 1-1163
+clients/nsh/transports/hostRpcError.ts
+  s_123153e45aadac::t_42e1292945a117 1-44
+clients/nsh/transports/hostStopMonitor.ts
+  s_123153e45aadac::t_5a9e04f9aaabb7 1-40
+clients/nsh/tsconfig.json
+  s_123153e45aadac::t_84247fd36ac019 3
+clients/nsh/ui-kit/layerStack.ts
+  s_123153e45aadac::t_dce31e3edf5bc1 1-183
+clients/nsh/verification/Cargo.lock
+  s_123153e45aadac::t_86ae369621314e 52,136-142,148,155,732,812,814,846,884,886-889,899-900,914,931-932,935-936,939,941,1355,1440,2436-2437,2439,2449-2450,2453,2463-2465,2467,2616-2617,2626-2627,2719,2721,2733,2814,2820-2821,2823,2828,2835,2840,2850,3067-3068,3119-3120,3124,3127-3128,3362,3364,3485,3673,4595-4596
+clients/nsh/verification/verify.sh
+  s_123153e45aadac::t_f40bb42329e585 91-92
+clients/nsh/verification/visual.sh
+  s_123153e45aadac::t_9cd44c2933cc56 1-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "99c7d286ea0943ca027894f99aed059b53ec4247",
+  "prompts": {},
+  "sessions": {
+    "s_123153e45aadac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b2ec-513f-7f62-b454-02cd87a44c8b",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_136ced154465d9": 1,
+    "t_27a417a6e74b67": 1,
+    "t_2ef665c1c9d4be": 1,
+    "t_38614d24ab38cd": 1,
+    "t_420239cca729dc": 1,
+    "t_468dcb2debf385": 1,
+    "t_4be0b2c73be58e": 1,
+    "t_50b9e50fbd1c32": 1,
+    "t_510d16ed7fbf30": 1,
+    "t_515f35337945fd": 1,
+    "t_567a39ff9ab769": 1,
+    "t_670971a45f3a39": 1,
+    "t_6807529bc027a6": 1,
+    "t_6fe4bb386c1c88": 1,
+    "t_7a17017cc6578c": 1,
+    "t_95259ead796256": 1,
+    "t_a513404aa0197b": 1,
+    "t_b891ac92225e78": 1,
+    "t_c28585855f08d8": 1,
+    "t_c59bb3c4dca343": 1,
+    "t_c975383af2fc7e": 1,
+    "t_ccef95c4e9f3da": 1,
+    "t_cfb55f702ff93b": 1,
+    "t_f5c376fc3db754": 1,
+    "t_f7b7f205877494": 1
+  }
+}

@@ -1,0 +1,30 @@
+clients/nsh/tests/Composer.test.ts
+  s_356b04483f132d::t_3e2ebc94dc0d40 1453-1487
+  s_356b04483f132d::t_37fcefd8d2eaa8 1-3
+clients/nsh/features/diff/reviewComments.ts
+  s_356b04483f132d::t_37fcefd8d2eaa8 1,3-5,16-20,23,73-75,170-171
+clients/nsh/tests/DiffReview.test.ts
+  s_356b04483f132d::t_3e2ebc94dc0d40 65-81
+clients/nsh/features/chat/composer/controller.ts
+  s_356b04483f132d::t_37fcefd8d2eaa8 1-2,54,112,170,180,286,357,367,689-690,693,707,710,717,722
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f629348004de22ba8337ab13204b6e986800b8d2",
+  "prompts": {},
+  "sessions": {
+    "s_356b04483f132d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bde0-576b-7673-b78e-a26ebda3bef4",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_37fcefd8d2eaa8": 1,
+    "t_3e2ebc94dc0d40": 1
+  }
+}

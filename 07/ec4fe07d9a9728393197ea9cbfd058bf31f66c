@@ -1,0 +1,43 @@
+clients/client-core/src/recovery.rs
+  s_9eb50832c91b12::t_482a79d600e0a4 774,776,779-780,797-798,811
+clients/nsh/tests/domainTransportAndDevLoop.test.mjs
+  s_9eb50832c91b12::t_33001b31fc6459 282-284,314-316,887-980
+  s_09a9d36c9b4c97::t_b91c52235c7bf3 981
+clients/client-core/tests/client_state_contract_vectors.rs
+  s_9eb50832c91b12::t_56f23db796a46e 375-381,500-501
+clients/nsh/shared/domainTransport.ts
+  s_9eb50832c91b12::t_f888f250f2ed3f 60,76,543-554,577-579,582,590,597,605,624
+clients/client-core/tests/domain-command-locator-vectors.json
+  s_9eb50832c91b12::t_d61c5caff8fe2d 205-238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "07ec4fe07d9a9728393197ea9cbfd058bf31f66c",
+  "prompts": {},
+  "sessions": {
+    "s_09a9d36c9b4c97": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c6a1-0545-7a70-b1b7-1a59a6ddbae0",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    },
+    "s_9eb50832c91b12": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "5b1d9f37-be6b-49c9-8814-c17ba2017ae9",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_33001b31fc6459": 1,
+    "t_482a79d600e0a4": 1,
+    "t_56f23db796a46e": 1,
+    "t_d61c5caff8fe2d": 1,
+    "t_f888f250f2ed3f": 1
+  }
+}

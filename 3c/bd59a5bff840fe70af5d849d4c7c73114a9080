@@ -1,0 +1,47 @@
+Makefile
+  s_3c65d7e52c635a::t_7ea3c88b428e1b 382-386
+docs/development/execution-handoff-acceptance.md
+  s_3c65d7e52c635a::t_df55bbe7cc0205 42,60,80,82,86-91,93,96-98,100,103,107
+  s_3c65d7e52c635a::t_a3261eb736b6bf 58,75,78
+  s_3c65d7e52c635a::t_bc4d5454ff6896 31-39
+services/execution-handoff/tests/test_gateway_trip.py
+  s_3c65d7e52c635a::t_e7bbdb7d78ea44 36,38,60
+docs/development/execution-handoff-acceptance.en.md
+  s_3c65d7e52c635a::t_577ec23117a42b 42,60,80,82,86-91,93,96-98,100,103,107
+  s_3c65d7e52c635a::t_bc4d5454ff6896 31-39
+  s_3c65d7e52c635a::t_a3261eb736b6bf 58,75,78
+services/execution-handoff/tests/reconnect_journey.py
+  s_3c65d7e52c635a::t_23436f79de3d30 59-60,65,155-166,250,255
+  s_3c65d7e52c635a::t_a87ed9bf5aea15 1-9,11-14,16-17,19-24,29-58,61-64,66-73,75,80,89-94,104-111,116-117,122-133,135-137,142-146,151-154,167,172-173,177-179,183-196,198-207,212-213,220,225,229-230,254,257,264-269,273-283,287-288,313-316
+  s_3c65d7e52c635a::t_be915831b4fa76 290-293,296-312
+  s_3c65d7e52c635a::t_4acd6b40019941 197
+  s_3c65d7e52c635a::t_7ea3c88b428e1b 10,15,18,25-28,74,112-115,147-150,249,251,256,258-263,289,294-295
+  s_3c65d7e52c635a::t_02d8fcf4dff61b 76-79,81-88,95-103,118-121,134,138-141,168-171,174-176,180-182,208-211,214-219,221-224,226-228,231-248,252-253,270-272,284-286
+services/execution-handoff/tests/test_roundtrip.py
+  s_3c65d7e52c635a::t_2948bbed0e85d5 257-260,315,343
+  s_3c65d7e52c635a::t_23436f79de3d30 79-81,83-89,242-244
+  s_3c65d7e52c635a::t_02d8fcf4dff61b 222,231-239
+  s_3c65d7e52c635a::t_cfef444492a0dd 4,13,28-30,137,157,217-221,223-230,241,246-256
+  s_3c65d7e52c635a::t_46c9cad808f9b3 240,245
+services/execution-handoff/tests/evidence.py
+  s_3c65d7e52c635a::t_7ea3c88b428e1b 11,18-24,36
+services/execution-handoff/tests/model_fixture.py
+  s_3c65d7e52c635a::t_02d8fcf4dff61b 16-22
+  s_3c65d7e52c635a::t_828a32205246f9 30,63,74,110-117,135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "3cbd59a5bff840fe70af5d849d4c7c73114a9080",
+  "prompts": {},
+  "sessions": {
+    "s_3c65d7e52c635a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a210d8-fa65-7550-a4b2-60912747932f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

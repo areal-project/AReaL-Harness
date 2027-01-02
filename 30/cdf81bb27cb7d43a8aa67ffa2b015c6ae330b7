@@ -1,0 +1,19 @@
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  s_d5cc66c113bea5::t_0204ec8b760cc5 41-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "30cdf81bb27cb7d43a8aa67ffa2b015c6ae330b7",
+  "prompts": {},
+  "sessions": {
+    "s_d5cc66c113bea5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bf7e-9fb6-7213-bcd4-a6b47e334548",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

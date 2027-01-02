@@ -1,0 +1,24 @@
+core/local-service/src/inventory.rs
+  s_de21b96c3a3c99::t_7edd126dae2e13 25-29,663-677,687
+  s_de21b96c3a3c99::t_3edb07d5b2f846 678-686,688
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fd2b4fba337fdba8252b9dae4fe325d196079519",
+  "prompts": {},
+  "sessions": {
+    "s_de21b96c3a3c99": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca9a-bee8-7fb0-87a8-eed872b600c5",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_43d35a92ac9e08": 2,
+    "t_5d68cc254f9394": 2
+  }
+}

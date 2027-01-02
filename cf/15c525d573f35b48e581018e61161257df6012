@@ -1,0 +1,22 @@
+scripts/sync-nsh-tokens.mjs
+  s_7809aaa2f3432a::t_0c324d98363e3f 58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "cf15c525d573f35b48e581018e61161257df6012",
+  "prompts": {},
+  "sessions": {
+    "s_7809aaa2f3432a": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "ec83cdfc-c4eb-4b1b-82ac-797c743221ef",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0c324d98363e3f": 1
+  }
+}

@@ -1,0 +1,23 @@
+scripts/host-project-stream.mjs
+  s_13dba5232ee144::t_b50578478d1ddf 64-100,105
+scripts/runtime-rotation-smoke.mjs
+  s_13dba5232ee144::t_b50578478d1ddf 12-13,118,137,199-209,217,222-223,244-246,254,256,262-263,277-282
+scripts/host-release-soak.mjs
+  s_13dba5232ee144::t_2604f299bfaab3 7-8,54,75,123-145,149-150,162-163,213,266,316-317,321,332-333,341,349
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f1e2da8b9f2746fc3b703535316199a1a6f6d7f6",
+  "prompts": {},
+  "sessions": {
+    "s_13dba5232ee144": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbb8-08a8-7ed2-8f50-f4fcf17131b4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

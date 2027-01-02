@@ -1,0 +1,21 @@
+Cargo.toml
+  s_df00011abde2da::t_fec1854b63ef13 2
+clients/cli/src/main.rs
+  s_df00011abde2da::t_a5e6429f6ce888 89,362,603-604
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "da5977e4dcd5c216e78806c87b7f4adb01de1899",
+  "prompts": {},
+  "sessions": {
+    "s_df00011abde2da": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cb44-6bba-7d62-8136-c7719372d33b",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

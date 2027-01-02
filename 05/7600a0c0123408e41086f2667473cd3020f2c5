@@ -1,0 +1,34 @@
+clients/nsh/features/trajectory/TrajectoryLedger.tsx
+  s_cba48c642078e8::t_e0ede2c7ba332e 12-15,26-30,36-40,60,96,109,165,168-169,177-178,219,464,492
+  s_cba48c642078e8::t_9c49e9482ea8c3 1-11,16-25,31-35,41-59,61-95,97-108,110-164,166-167,170-176,179-218,220-463,465-491
+clients/nsh/features/trajectory/TrajectoryInspector.tsx
+  s_cba48c642078e8::t_7d6d8fb5061288 1-532
+clients/nsh/features/trajectory/TrajectoryJsonTree.tsx
+  s_cba48c642078e8::t_7d6d8fb5061288 1-112
+clients/nsh/features/trajectory/NativeTrajectoryWorkspace.tsx
+  s_cba48c642078e8::t_7d6d8fb5061288 12-163
+  s_cba48c642078e8::t_6c107d22a472bc 1-11,164
+clients/nsh/app-shell/AppShell.tsx
+  s_cba48c642078e8::t_d971212e81093e 1,265,280-281,284,1125,1757-1759,1763,1769,2003-2028,2089,2099,3203,3259-3264
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "057600a0c0123408e41086f2667473cd3020f2c5",
+  "prompts": {},
+  "sessions": {
+    "s_cba48c642078e8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c685-a771-7442-9023-79e1fd7f0f37",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7d6d8fb5061288": 1,
+    "t_9c49e9482ea8c3": 1,
+    "t_e0ede2c7ba332e": 1
+  }
+}

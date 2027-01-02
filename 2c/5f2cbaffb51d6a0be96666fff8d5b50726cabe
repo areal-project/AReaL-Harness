@@ -1,0 +1,45 @@
+.github/workflows/gui-daily-soak.yml
+  s_f2099073b55301::t_495246f44d3cd3 96
+scripts/tests/test_ci_rust_tools.py
+  s_f2099073b55301::t_53f7c573734a9c 422-424
+  s_f2099073b55301::t_8c5997b584e027 11,344,409-421,425-433,436,448-449,464,470,472,474-475,478-493,499-500
+.github/workflows/ci.yml
+  s_f2099073b55301::t_9b7821f6a22e6a 382,506,674
+docs/development/testing.md
+  s_f2099073b55301::t_b74a45dedbb2c5 139
+docs/development/testing.en.md
+  s_f2099073b55301::t_28a511f271664d 141
+scripts/tests/test_ci_contracts.py
+  s_f2099073b55301::t_a4f9dd02bc7882 4292,4294,4314
+.github/workflows/gui.yml
+  s_f2099073b55301::t_f8c75ba28fc69d 603,1380
+scripts/ci-rust-tools.py
+  s_f2099073b55301::t_68f68197cedb9a 29-31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "2c5f2cbaffb51d6a0be96666fff8d5b50726cabe",
+  "prompts": {},
+  "sessions": {
+    "s_f2099073b55301": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "aa94bf51-eb74-428a-9eb4-b0ee958c0185",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_28a511f271664d": 1,
+    "t_495246f44d3cd3": 1,
+    "t_53f7c573734a9c": 1,
+    "t_68f68197cedb9a": 1,
+    "t_8c5997b584e027": 1,
+    "t_9b7821f6a22e6a": 1,
+    "t_a4f9dd02bc7882": 1,
+    "t_b74a45dedbb2c5": 1,
+    "t_f8c75ba28fc69d": 1
+  }
+}

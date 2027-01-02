@@ -1,0 +1,28 @@
+clients/nsh/tests/domainTransportAndDevLoop.test.mjs
+  s_8bab3c215ab1c2::t_7a86d77beb0bee 982-1053
+clients/nsh/features/settings/NativeSettingsWindow.tsx
+  s_8bab3c215ab1c2::t_f6b672cebfa74b 8
+clients/nsh/shared/domainTransport.ts
+  s_8bab3c215ab1c2::t_8e14470ae1855b 525-531,571,580-581
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "301a670dec009eb3834baf05f70f257ddb9e31cb",
+  "prompts": {},
+  "sessions": {
+    "s_8bab3c215ab1c2": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "f3b2a042-54c1-4145-bd40-dcda8194f2f2",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7a86d77beb0bee": 2,
+    "t_8e14470ae1855b": 2,
+    "t_f6b672cebfa74b": 2
+  }
+}

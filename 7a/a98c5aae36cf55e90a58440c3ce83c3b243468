@@ -1,0 +1,28 @@
+clients/nsh/tests/DeferredRace.test.ts
+  s_c0091c78dce068::t_7f58e41c42d817 4-5
+  s_c0091c78dce068::t_a183c319cf4a6c 187-241
+clients/nsh/features/chat/composer/deferredDraft.ts
+  s_c0091c78dce068::t_a183c319cf4a6c 46-48,178-183
+  s_c0091c78dce068::t_d31a1439c35c02 156,177,184,189-190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7aa98c5aae36cf55e90a58440c3ce83c3b243468",
+  "prompts": {},
+  "sessions": {
+    "s_c0091c78dce068": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2be88-16c8-7d00-b969-f8d9f2c328e1",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7f58e41c42d817": 2,
+    "t_a183c319cf4a6c": 2,
+    "t_d31a1439c35c02": 2
+  }
+}

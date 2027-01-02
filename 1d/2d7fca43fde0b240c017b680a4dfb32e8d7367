@@ -1,0 +1,53 @@
+core/engine/src/agents/tests/wait_tests.rs
+  s_4063e356dfec40::t_63b7a73cde46c8 23-24,286-287,289-294
+  s_4063e356dfec40::t_6c25bdad8b99df 1-22,25-32,43-112,139-189,265-285,288,295-304
+  s_4063e356dfec40::t_41c5d20f77e7ee 33-42,114-138,192-264
+  s_4063e356dfec40::t_2446f296d5fa6d 113,190-191
+core/engine/src/delegation.rs
+  s_4063e356dfec40::t_6c25bdad8b99df 1005-1010
+  s_4063e356dfec40::t_41c5d20f77e7ee 6-7
+  s_4063e356dfec40::t_c76a4e4c789f4b 8-9,1002-1004
+core/engine/src/agents.rs
+  s_4063e356dfec40::t_6c25bdad8b99df 206-208,211-213
+  s_4063e356dfec40::t_c76a4e4c789f4b 205,209-210,214,606-607,609-612
+  s_4063e356dfec40::t_41c5d20f77e7ee 114-115,608
+  s_4063e356dfec40::t_feeb16502dacaa 935
+  s_4063e356dfec40::t_fbb77b1e887e39 936
+docs/api/core.en.md
+  s_4063e356dfec40::t_61a52d1c210904 324
+  s_4063e356dfec40::t_fcf430d6bd1c5e 331
+  s_4063e356dfec40::t_41c5d20f77e7ee 333
+  s_4063e356dfec40::t_95049ca82e75ac 332
+core/engine/tests/delegation.rs
+  s_4063e356dfec40::t_fcf430d6bd1c5e 34,699,725-730,740-744,774-776,1087,1149-1153,1155-1157,1174,1185
+  s_4063e356dfec40::t_790a25c437854d 92
+  s_4063e356dfec40::t_41c5d20f77e7ee 1196-1199
+core/engine/src/delegation/handoff_wait.rs
+  s_4063e356dfec40::t_41c5d20f77e7ee 1-137
+docs/api/core.md
+  s_4063e356dfec40::t_61a52d1c210904 319
+  s_4063e356dfec40::t_fcf430d6bd1c5e 326
+  s_4063e356dfec40::t_41c5d20f77e7ee 328
+  s_4063e356dfec40::t_917c2f669e16ef 327
+core/engine/tests/goals.rs
+  s_4063e356dfec40::t_1d536dc5efa603 1516
+  s_4063e356dfec40::t_6ddbc9bedc4fcb 1466-1515,1517-1561
+core/engine/tests/fixtures/model-input-budget.json
+  s_4063e356dfec40::t_d1af1043169bbe 33,35,103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "1d2d7fca43fde0b240c017b680a4dfb32e8d7367",
+  "prompts": {},
+  "sessions": {
+    "s_4063e356dfec40": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e04-8ab4-77e1-b509-2159b68471ec",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "IF007 <44497574+IF007@users.noreply.github.com>"
+    }
+  }
+}

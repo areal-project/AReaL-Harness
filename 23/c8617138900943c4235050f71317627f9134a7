@@ -1,0 +1,23 @@
+scripts/host-lifetime-smoke.py
+  s_13dba5232ee144::t_eb698143a91f4d 214
+  s_13dba5232ee144::t_e62228163a20c9 2,107-110,112,114,116-123,126,128-135,138-168,172-186,188-197,199-205,207-213,215,217-250,253-257
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "23c8617138900943c4235050f71317627f9134a7",
+  "prompts": {},
+  "sessions": {
+    "s_13dba5232ee144": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbb8-08a8-7ed2-8f50-f4fcf17131b4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_eb698143a91f4d": 2
+  }
+}

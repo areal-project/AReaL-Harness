@@ -1,0 +1,16 @@
+clients/nsh/features/chat/Transcript.tsx
+  h_6273be3493c652 156-173,221-228,260,533-534,1286,1514
+clients/nsh/types/generated/areal-nsh-native.d.ts
+  h_6273be3493c652 120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a4c42e04327852ce06fea663bbf3afd9c217b625",
+  "prompts": {},
+  "humans": {
+    "h_6273be3493c652": {
+      "author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  }
+}

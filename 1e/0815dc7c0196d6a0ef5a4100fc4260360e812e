@@ -1,0 +1,26 @@
+runtime/client/Cargo.toml
+  s_13dba5232ee144::t_238af8ed9911f6 13
+runtime/client/src/lib.rs
+  s_13dba5232ee144::t_238af8ed9911f6 142,291-301,303
+Cargo.lock
+  s_13dba5232ee144::t_4164d1a66ff5ad 491
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1e0815dc7c0196d6a0ef5a4100fc4260360e812e",
+  "prompts": {},
+  "sessions": {
+    "s_13dba5232ee144": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cbb8-08a8-7ed2-8f50-f4fcf17131b4",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_238af8ed9911f6": 1
+  }
+}

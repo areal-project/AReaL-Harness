@@ -1,0 +1,151 @@
+clients/gui/scripts/check-test-module-boundary.mts
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 18-19,21,61-65
+  s_391800aa5f6cfb::t_7b44a893bba21d 20
+clients/gui/scripts/automation-core-smoke.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 289-290,292
+.github/workflows/gui.yml
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 1232
+clients/gui/scripts/browser-command-audit.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 197
+clients/gui/renderer/src/browserModeBControl.test.ts
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 2
+packages/browser-automation/acceptance/run.mjs
+  s_391800aa5f6cfb::t_2f1ab62c135715 1-6,8-13
+  s_391800aa5f6cfb::t_0253e6b163f618 7
+clients/gui/scripts/browser-task-benchmark.test.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 381,580,816
+scripts/tests/test_check_architecture.py
+  s_391800aa5f6cfb::t_043f04c720a110 443-444
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 399
+scripts/verification.py
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 453
+packages/browser-automation/src/modeBDesktop.ts
+  s_391800aa5f6cfb::t_2f1ab62c135715 1-179
+clients/gui/scripts/browser-network-policy.test.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 7-8,10,54,56
+  s_391800aa5f6cfb::t_030328f2ca706d 9,55
+scripts/tests/test_verification.py
+  s_391800aa5f6cfb::t_e6ce00cb303317 1030-1037
+clients/gui/scripts/package-build.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 181
+clients/gui/pnpm-workspace.yaml
+  s_391800aa5f6cfb::t_2f1ab62c135715 4
+clients/gui/scripts/check-test-module-boundary.test.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 72
+packages/browser-automation/src/modeBWorker.ts
+  s_391800aa5f6cfb::t_2f1ab62c135715 1,3-816
+  s_391800aa5f6cfb::t_d2b53113561d0c 2
+clients/gui/scripts/browser-task-benchmark.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 244,247-250,253
+clients/gui/scripts/gui-health.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 133,157-159,175,485-487
+clients/gui/scripts/html-document.test.cjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 17
+clients/gui/scripts/package.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 229
+clients/gui/scripts/browser-runtime.mts
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 212
+scripts/check-changed.py
+  s_391800aa5f6cfb::t_e6ce00cb303317 702-704
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 185,595,648
+clients/gui/vite.config.mts
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 272-274,390
+scripts/shared-host-schedule-smoke.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 360
+scripts/tests/test_check_changed.py
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 1095
+clients/gui/scripts/test-manifest.test.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 815-819
+  s_391800aa5f6cfb::t_e6ce00cb303317 813-814
+clients/gui/scripts/html-document-smoke.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 6
+.gitignore
+  s_391800aa5f6cfb::t_2f1ab62c135715 34-35
+clients/gui/scripts/browser-task-paired.test.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 374,959
+clients/gui/scripts/support/cockpit/live-faults.mts
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 168,170
+clients/nsh/verification/browser-provider.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 13
+scripts/ci-scope.py
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 32,61,363,1342
+  s_391800aa5f6cfb::t_e6ce00cb303317 20-25,490-492,1320
+scripts/tests/test_ci_contracts.py
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 1885,2061,2064-2067,3555,3725,5050
+clients/gui/scripts/browser-worker.test.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 30,33,63,611,613
+  s_391800aa5f6cfb::t_800432fc829d09 612
+clients/gui/scripts/journey-manifest.json
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 151-152
+clients/gui/scripts/browser-observation-privacy.test.cjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 4,371,420-421
+clients/gui/scripts/support/test-browser-args.test.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 23,30
+scripts/ci-preflight.py
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 40,737-740,742
+clients/gui/scripts/browser-navigation.test.cjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 5
+clients/gui/scripts/browser-read-contract.test.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 6
+clients/gui/scripts/browser-task-external-sources.test.mjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 419
+clients/gui/oxlint-plugin-areal/rules/no-silent-catch-fallback.ts
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 18-29
+clients/gui/scripts/support/cockpit/live.mts
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 111-112
+  s_391800aa5f6cfb::t_78eaa97bcae7f9 113-115
+packages/browser-automation/package.json
+  s_391800aa5f6cfb::t_2f1ab62c135715 1-59
+clients/gui/package.json
+  s_391800aa5f6cfb::t_b6e814fb319871 115-116,156
+scripts/tests/test_pre_review.py
+  s_391800aa5f6cfb::t_e6ce00cb303317 167-175
+clients/gui/scripts/preview-pure.test.cjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 5
+scripts/pre-review.py
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 331-333,336,342,348
+  s_391800aa5f6cfb::t_e6ce00cb303317 191-195
+scripts/tests/test_ci_scope.py
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 43
+clients/gui/scripts/browser-diagnostics-contract.test.cjs
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 4-5,36-37
+clients/gui/renderer/src/host-browser-preview.test.ts
+  s_391800aa5f6cfb::t_fc5bd0ddb1c524 5
+clients/gui/pnpm-lock.yaml
+  s_391800aa5f6cfb::t_d7d3f70db5f8dd 112-136,157
+clients/gui/scripts/check.mjs
+  s_391800aa5f6cfb::t_2c0e460cb1bc81 9
+clients/nsh/README.md
+  s_391800aa5f6cfb::t_5e2edf36d6a0bf 146
+docs/development/guardrails.en.md
+  s_391800aa5f6cfb::t_d7a2553ce31576 45
+docs/development/guardrails.md
+  s_391800aa5f6cfb::t_ce21fa61f177c9 45
+packages/browser-automation/src/logger.ts
+  s_391800aa5f6cfb::t_2fd08d4e675785 1-2
+packages/browser-automation/tsconfig.json
+  s_391800aa5f6cfb::t_5b697c4f05d98f 2-11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ef345429863070e262c59a341847a0f9db0a1a49",
+  "prompts": {},
+  "sessions": {
+    "s_391800aa5f6cfb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b938-e0c9-7cc1-a479-949779133307",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_043f04c720a110": 1,
+    "t_2f1ab62c135715": 1,
+    "t_b6e814fb319871": 1,
+    "t_e6ce00cb303317": 1,
+    "t_fc5bd0ddb1c524": 1
+  }
+}

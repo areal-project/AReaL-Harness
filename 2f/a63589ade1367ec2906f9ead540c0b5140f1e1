@@ -1,0 +1,78 @@
+scripts/tests/test_git_hooks.py
+  s_0eb68c43de699b::t_8439eefdaad8e2 40
+scripts/tests/test_ci_scope.py
+  s_0eb68c43de699b::t_e3f431a91dea98 173-174
+  s_0eb68c43de699b::t_b05553a2980d23 175-177
+  s_0eb68c43de699b::t_6882af3fb5cfab 154,164,166-167,171-172
+scripts/pre-review.py
+  s_0eb68c43de699b::t_dbc136f58209e8 286-288
+scripts/ci-scope.py
+  s_0eb68c43de699b::t_00aaf7904cf9e4 19,547-554,1511,1513,1521
+  s_0eb68c43de699b::t_65b3eb0eaeaf5b 1523
+  s_0eb68c43de699b::t_936161454adc2d 555-559,1516
+scripts/check-oracle-escalation.py
+  s_0eb68c43de699b::t_0ae522396773d5 167,170,174,181-182
+  s_0eb68c43de699b::t_bbcb2f6051763e 21-24,68,82,121,152-155,159-161,173,175-176,193,202,206
+  s_0eb68c43de699b::t_a750089d8f9884 31-35,42,62-63,71,75,80,84,91,116,133,151,162-166,168-169,171
+  s_0eb68c43de699b::t_5842250fb0d7a4 18,51,54,99,103,106,156,158,191-192
+  s_0eb68c43de699b::t_34a028c4072fc0 52-53,64-65,147-150,157
+  s_0eb68c43de699b::t_f569b88a7a66df 134-138,179,184-185,188-189
+  s_0eb68c43de699b::t_2fdb0ce37aec04 19-20
+scripts/check-gate-delta.py
+  s_0eb68c43de699b::t_b8e08e566f5fda 181,203-210
+scripts/tests/test_oracle_escalation.py
+  s_0eb68c43de699b::t_7e9c85e72217f7 62,68-72,75-76,78,81,83,108,124,133,141-142,145
+  s_0eb68c43de699b::t_3b79426e6d1ca8 9
+  s_0eb68c43de699b::t_c704c14e3127ee 127,140
+  s_0eb68c43de699b::t_bdc92e53f90b2f 54,113-117,158-169,171-172,175
+  s_0eb68c43de699b::t_984cdde8d15a57 58,64,105,112,155,170
+  s_0eb68c43de699b::t_b7d04374e0ee99 131-132,143,173-174
+  s_0eb68c43de699b::t_15abfdf432287d 134-136
+  s_0eb68c43de699b::t_7e76c08fe29e7d 67,73-74,102-103,110,119-122,128-130,137-139,144,153
+  s_0eb68c43de699b::t_f4c242a17a0663 157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "2fa63589ade1367ec2906f9ead540c0b5140f1e1",
+  "prompts": {},
+  "sessions": {
+    "s_0eb68c43de699b": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "31b9ba7b-e3e4-4d46-b4ff-d6c64c734559",
+        "model": "gemini-4-neon-high"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00aaf7904cf9e4": 1,
+    "t_0ae522396773d5": 1,
+    "t_11e89908445ddc": 1,
+    "t_15abfdf432287d": 1,
+    "t_34a028c4072fc0": 1,
+    "t_3b79426e6d1ca8": 1,
+    "t_5842250fb0d7a4": 1,
+    "t_5cb3f521129cc9": 1,
+    "t_65b3eb0eaeaf5b": 1,
+    "t_6882af3fb5cfab": 1,
+    "t_7e76c08fe29e7d": 1,
+    "t_7e9c85e72217f7": 1,
+    "t_8439eefdaad8e2": 1,
+    "t_8e473e462763b1": 1,
+    "t_936161454adc2d": 1,
+    "t_984cdde8d15a57": 1,
+    "t_a750089d8f9884": 1,
+    "t_b05553a2980d23": 1,
+    "t_b7d04374e0ee99": 1,
+    "t_b8e08e566f5fda": 1,
+    "t_bbcb2f6051763e": 1,
+    "t_bdc92e53f90b2f": 1,
+    "t_c704c14e3127ee": 1,
+    "t_dbc136f58209e8": 1,
+    "t_e3f431a91dea98": 1,
+    "t_f4c242a17a0663": 1,
+    "t_f569b88a7a66df": 1
+  }
+}

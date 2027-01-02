@@ -1,0 +1,53 @@
+clients/gui/renderer/src/settings/MobileSettings.tsx
+  s_d468e3bdc4fad1::t_b5e01876347e78 69
+clients/gui/oxlint-plugin-areal/rules/no-silent-catch-fallback.ts
+  s_d468e3bdc4fad1::t_b5e01876347e78 131,133,147
+  s_d468e3bdc4fad1::t_a3a4d072c13bbf 132
+clients/gui/renderer/src/desktop-response.ts
+  s_d468e3bdc4fad1::t_d9a289e4dcbf29 146
+clients/gui/renderer/src/settings/HooksSettings.tsx
+  s_d468e3bdc4fad1::t_d9a289e4dcbf29 64-71,336
+  s_d468e3bdc4fad1::t_b5e01876347e78 8,44,50-63,72,113,152,417,453,465-467,469,471
+  s_d468e3bdc4fad1::t_b62bbf96653621 468
+clients/gui/renderer/src/desktop-response.test.ts
+  s_d468e3bdc4fad1::t_d9a289e4dcbf29 2-5,7-13
+  s_d468e3bdc4fad1::t_3cdb79955039be 6
+clients/gui/renderer/src/settings/SessionSettings.tsx
+  s_d468e3bdc4fad1::t_b5e01876347e78 41,96-97,123-125,137,139,144,180,190,218-221,223-224,226-230,232-234,240-241,270-273,288-289
+  s_d468e3bdc4fad1::t_0f039744017d23 222,225,231
+clients/gui/renderer/src/settings/plugin-center/usePluginCatalog.ts
+  s_d468e3bdc4fad1::t_d9a289e4dcbf29 12,113,119-137
+clients/gui/renderer/src/services.ts
+  s_d468e3bdc4fad1::t_d9a289e4dcbf29 165
+clients/gui/renderer/src/UpdateIndicator.tsx
+  s_d468e3bdc4fad1::t_d9a289e4dcbf29 31,60-82,84,96,401-403,433-441
+  s_d468e3bdc4fad1::t_e041d2e507856f 400,404
+clients/gui/oxlint-plugin-areal/rules.test.ts
+  s_d468e3bdc4fad1::t_0ce6a271d50e6b 935-946
+clients/gui/renderer/src/StandaloneSurface.browser.test.tsx
+  s_d468e3bdc4fad1::t_f9f880ae0178c3 1901-1902,1913-1914,1920-1921,1926
+clients/gui/renderer/src/settings/ScopedSettingsWorkspace.tsx
+  s_d468e3bdc4fad1::t_174eb5ebb26e54 13-22,2116-2120,2127-2133,2137,2140-2142,2144,2153-2156,2159-2160,2165,2185-2189,2191,2219-2223,2381-2385
+clients/gui/renderer/src/settings/SettingsHonesty.browser.test.tsx
+  s_d468e3bdc4fad1::t_b4c5211288ca7d 349,499-746
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "4ee1bde64fd3fc6551cdbe560dde56167efccab4",
+  "prompts": {},
+  "sessions": {
+    "s_d468e3bdc4fad1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2de-92bc-7620-a841-415309dd6d90",
+        "model": "codex/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_b5e01876347e78": 2,
+    "t_d9a289e4dcbf29": 2
+  }
+}

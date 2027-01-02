@@ -1,0 +1,44 @@
+clients/nsh/features/settings/crud/models.ts
+  s_23e1988c6d4228::t_c3ebc83f12440e 273
+clients/nsh/tests/SettingsCrud.test.ts
+  s_23e1988c6d4228::t_c3ebc83f12440e 177-194
+clients/gui/scripts/host-protocol-conformance.test.mjs
+  s_23e1988c6d4228::t_32c621a17d5782 835,887-890,1705
+  s_23e1988c6d4228::t_3eccc3047d0002 826-831,836-839,842-867,869-872,882-886,891-892,1689-1693,1699-1704
+  s_23e1988c6d4228::t_ae34929c049c42 832-834,840-841,868
+  s_23e1988c6d4228::t_655999bc1f05ef 873-881,1694-1698
+core/http/src/lib.rs
+  s_23e1988c6d4228::t_edb57f6a89fddc 53-56,58-61,79-80
+  s_23e1988c6d4228::t_93af46018eb7ff 3,45,52,57,62-63,65
+  s_23e1988c6d4228::t_ff0ea72eee2f9a 75-78,81-84
+  s_23e1988c6d4228::t_4e946f81f96fd8 74
+clients/gui/scripts/host-protocol-conformance-manifest.mts
+  s_23e1988c6d4228::t_32c621a17d5782 18-19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8bf205e05f306d367d2c65559e5acfe9ca24080b",
+  "prompts": {},
+  "sessions": {
+    "s_23e1988c6d4228": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d66c-f874-7f72-b8d7-0ef7f1ba3368",
+        "model": "arena/gpt-6.3-astra"
+      },
+      "human_author": "成易 <chengyi.zc@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_32c621a17d5782": 2,
+    "t_3eccc3047d0002": 2,
+    "t_513983a9861edb": 2,
+    "t_655999bc1f05ef": 2,
+    "t_93af46018eb7ff": 1,
+    "t_ae34929c049c42": 2,
+    "t_c3ebc83f12440e": 1,
+    "t_edb57f6a89fddc": 1,
+    "t_ff0ea72eee2f9a": 1
+  }
+}
